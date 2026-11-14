@@ -1,8 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { connectSocket, getSocket } from '@/utils/socket';
-import { getTier, type TierDef } from '@/lib/liveEffects/catalog';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
+import {
+  useStageStore,
+  playEntranceLocally,
+  selectEffectiveCapability,
+  selectReduced,
+} from '@/components/live-effects/glb/stageStore';
 import { trackPlusPromptShown } from '@/lib/analytics';
 import PlusBadge from '@/components/plus/PlusBadge';
 
@@ -24,6 +29,12 @@ const EntranceFlourish = lazy(() =>
  * border and glow stay the creator-tier colour — the two things mean different
  * things and must never merge.
  *
+ * The 3D flourish (a small crown for Plus, a star tinted violet for VIP and
+ * amber for Inner Circle, swooping along the stage rule) is played by the
+ * shared GLB stage: the socket handler hands the join to the stage store via
+ * `playEntranceLocally`, exactly like the Effects Lab does, and the store
+ * queues it behind any takeover. The Lottie flourish remains the fallback.
+ *
  * Decorative: `pointer-events-none`, honors reduced-motion (static rule, no
  * motes, no sheen). The one exception is the Plus chip, which is a real
  * button and only ever appears AFTER an entrance has left the screen.
@@ -40,19 +51,6 @@ interface ViewerJoined {
   at?: string;
 }
 
-interface Entrance {
-  key: number;
-  name: string;
-  avatarUrl: string | null;
-  /** null = untiered viewer or guest — gets a neutral pill, no flourish */
-  tier: TierDef | null;
-  /** Wealth level 0..5 — a big spender's arrival is an event the creator greets */
-  level: number;
-  club: boolean;
-  /** Be With Me Plus — gold tile, gold rule, gold motes. */
-  plus: boolean;
-}
-
 interface Props {
   streamId?: string;
 }
@@ -66,10 +64,10 @@ const GOLD = '#F5C044';
 let entranceChipUsed = false;
 
 export function EntranceLayer({ streamId }: Props) {
-  const [entrances, setEntrances] = useState<Entrance[]>([]);
+  const entrances = useStageStore((s) => s.entrances);
+  const capability = useStageStore(selectEffectiveCapability);
+  const reduceMotion = useStageStore(selectReduced);
   const [showPlusChip, setShowPlusChip] = useState(false);
-  const reduceMotion = useReducedMotion();
-  const counter = useRef(0);
   const { plus, plusPurchasable } = usePlus();
 
   // Hooks stay above every branch; the latest values are read from refs inside
@@ -90,40 +88,20 @@ export function EntranceLayer({ streamId }: Props) {
     const onJoin = (data: ViewerJoined) => {
       if (!data) return;
       if (data.streamId && data.streamId !== streamId) return; // ignore other rooms (shared socket)
-      // EVERY join gets a moment now — a quiet room where friends arrive
-      // invisibly reads as a dead app (first real session feedback). Tiered
-      // subscribers keep the flashy branded entrance; everyone else gets a
-      // neutral pill with a shorter life.
-      const rawTier = data.isGuest ? null : getTier(data.tier);
-      const tier = rawTier && rawTier.entrance ? rawTier : null;
+      // EVERY join gets a moment — a quiet room where friends arrive invisibly
+      // reads as a dead app. The store decides the pill's life, caps the queue
+      // (a raid can't flood the screen) and plays the 3D flourish for
+      // Plus / VIP / Inner Circle on the shared stage.
       const isPlus = !data.isGuest && !!data.plus;
-
-      const entrance: Entrance = {
-        key: ++counter.current,
-        name: data.isGuest
-          ? 'Someone'
-          : data.user?.displayName || data.user?.username || 'A member',
-        avatarUrl: data.isGuest ? null : data.user?.avatarUrl ?? null,
-        tier,
-        level: data.isGuest ? 0 : data.level || 0,
-        club: data.isGuest ? false : !!data.club,
+      const ttl = playEntranceLocally({
+        name: data.user?.displayName || data.user?.username || 'A member',
+        avatarUrl: data.user?.avatarUrl ?? null,
+        tier: data.tier,
+        level: data.level || 0,
+        club: !!data.club,
         plus: isPlus,
-      };
-      // Cap the queue so a raid can't flood the screen.
-      setEntrances((prev) => [...prev.slice(-2), entrance]);
-      // High-spend arrivals linger like top-tier subs — greet-the-whale time.
-      const ttl = tier
-        ? tier.rank >= 3
-          ? 5200
-          : 4200
-        : entrance.plus
-          ? 4200
-          : entrance.level >= 3
-            ? 4200
-            : 2600;
-      setTimeout(() => {
-        setEntrances((prev) => prev.filter((e) => e.key !== entrance.key));
-      }, ttl);
+        isGuest: !!data.isGuest,
+      });
 
       // Envy, once. A non-member who just watched a gold walk-in gets one
       // chip — after the pill leaves, never over it (two-speed rule).
@@ -160,8 +138,8 @@ export function EntranceLayer({ streamId }: Props) {
             transition={{ type: 'spring', stiffness: 300, damping: 26 }}
             className="relative flex flex-col items-center justify-center"
           >
-            {/* Lottie flourish blooms behind the pill (lazy; VIP+ only) */}
-            {!reduceMotion && e.tier && (e.tier.id === 'VIP' || e.tier.id === 'INNER_CIRCLE') && (
+            {/* Lottie flourish — fallback only; the GLB stage plays the 3D swoop otherwise */}
+            {!reduceMotion && capability !== 'glb' && e.tier && (e.tier.id === 'VIP' || e.tier.id === 'INNER_CIRCLE') && (
               <Suspense fallback={null}>
                 <EntranceFlourish tier={e.tier.id} />
               </Suspense>

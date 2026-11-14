@@ -1,0 +1,94 @@
+{
+  "heart": {
+    "model": "/gifts/models/heart.glb",
+    "thumb": "/gifts/thumbs/heart.png",
+    "bytes": 55192,
+    "bounds": {
+      "x": 1.0,
+      "y": 0.9993,
+      "z": 0.4299
+    },
+    "upAxis": "y",
+    "tint": "#FF2866"
+  },
+  "rose": {
+    "model": "/gifts/models/rose.glb",
+    "thumb": "/gifts/thumbs/rose.png",
+    "bytes": 117308,
+    "bounds": {
+      "x": 0.5283,
+      "y": 1.0,
+      "z": 0.4483
+    },
+    "upAxis": "y",
+    "tint": "#E8293F"
+  },
+  "outfit": {
+    "model": "/gifts/models/outfit.glb",
+    "thumb": "/gifts/thumbs/outfit.png",
+    "bytes": 25188,
+    "bounds": {
+      "x": 1.0,
+      "y": 0.9639,
+      "z": 0.3929
+    },
+    "upAxis": "y",
+    "tint": "#F5C044"
+  },
+  "spotlight": {
+    "model": "/gifts/models/spotlight.glb",
+    "thumb": "/gifts/thumbs/spotlight.png",
+    "bytes": 145772,
+    "bounds": {
+      "x": 1.0,
+      "y": 0.8281,
+      "z": 0.6213
+    },
+    "upAxis": "y",
+    "tint": "#FF6A3D"
+  },
+  "fireworks": {
+    "model": null,
+    "thumb": "/gifts/thumbs/fireworks.png",
+    "bytes": 0,
+    "bounds": null,
+    "upAxis": "y",
+    "tint": "#FF9737"
+  },
+  "crown": {
+    "model": "/gifts/models/crown.glb",
+    "thumb": "/gifts/thumbs/crown.png",
+    "bytes": 143988,
+    "bounds": {
+      "x": 0.9993,
+      "y": 0.679,
+      "z": 1.0
+    },
+    "upAxis": "y",
+    "tint": "#F5C044"
+  },
+  "halo": {
+    "model": "/gifts/models/halo.glb",
+    "thumb": "/gifts/thumbs/halo.png",
+    "bytes": 66796,
+    "bounds": {
+      "x": 0.9679,
+      "y": 1.0,
+      "z": 0.2347
+    },
+    "upAxis": "y",
+    "tint": "#FFD98E"
+  },
+  "diamond": {
+    "model": "/gifts/models/diamond.glb",
+    "thumb": "/gifts/thumbs/diamond.png",
+    "bytes": 56992,
+    "bounds": {
+      "x": 0.9996,
+      "y": 0.8588,
+      "z": 1.0
+    },
+    "upAxis": "y",
+    "tint": "#22E0D6"
+  }
+}

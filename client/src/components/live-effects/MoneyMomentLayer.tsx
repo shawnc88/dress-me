@@ -4,6 +4,7 @@ import { connectSocket, getSocket } from '@/utils/socket';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
 import { track } from '@/lib/analytics';
+import { useStageStore } from '@/components/live-effects/glb/stageStore';
 
 // ─── Money moments — CREATOR-ONLY overlays ──────────────────────
 // A gift is an abstract coin count until the creator sees it as money.
@@ -28,6 +29,16 @@ const GIFT_NAMES: Record<string, string> = {
 export function MoneyMomentLayer({ streamId }: { streamId?: string }) {
   const [toasts, setToasts] = useState<MoneyToast[]>([]);
   const [bigMoment, setBigMoment] = useState<'first-gift' | 'first-dollar' | null>(null);
+  // Effects Lab: "first gift ever" / "first dollar" fire through the stage
+  // store (no socket), so Shawn can see the creator's two big moments.
+  const labMoment = useStageStore((s) => s.moneyMoment);
+  useEffect(() => {
+    if (!labMoment) return;
+    haptic('heavy');
+    setBigMoment(labMoment.kind);
+    const t = setTimeout(() => setBigMoment((m) => (m === labMoment.kind ? null : m)), 5000);
+    return () => clearTimeout(t);
+  }, [labMoment]);
 
   useEffect(() => {
     if (!streamId) return;

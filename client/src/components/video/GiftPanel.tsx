@@ -8,6 +8,9 @@ import { GIFTS_BY_COST, getGift, type GiftDef } from '@/lib/liveEffects/catalog'
 import { approxFanUsd } from '@/lib/money';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
 import PlusBadge from '@/components/plus/PlusBadge';
+// Gift artwork + reveal preloading. These helpers carry no three.js — the
+// stage itself loads lazily the first time a gift plays.
+import { preloadGiftManifest, preloadGiftModel, thumbUrl, markThumbMissing, onManifestChange } from '@/components/live-effects/glb';
 // Club pools (wave 2) — the sheets mount from here so the panel keeps owning
 // the balance and the top-up path; `usePool` hides itself when the server has
 // no pools endpoint.
@@ -85,6 +88,42 @@ function writePending(p: PendingSend | null) {
 export function hasArmedGift(streamId: string): boolean {
   const p = readPending();
   return !!p && p.streamId === streamId && p.armed;
+}
+
+/**
+ * Tile artwork — the authored 256² render from public/gifts/thumbs/<id>.png
+ * (manifest-aware). A 404 falls back to the emoji for the session, so a tile
+ * is never blank.
+ */
+function GiftArt({ gift, size = 40 }: { gift: GiftDef; size?: number }) {
+  const [, bump] = useState(0);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => onManifestChange(() => bump((n) => n + 1)), []);
+  const src = failed ? null : thumbUrl(gift.id);
+  if (!src) {
+    return (
+      <span className="block leading-none" style={{ fontSize: size * 0.6 }} aria-hidden>
+        {gift.emoji}
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt=""
+      width={size}
+      height={size}
+      decoding="async"
+      draggable={false}
+      className="mx-auto block object-contain"
+      style={{ width: size, height: size, filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.45))' }}
+      onError={() => {
+        markThumbMissing(gift.id);
+        setFailed(true);
+      }}
+    />
+  );
 }
 
 interface GiftPanelProps {
@@ -386,6 +425,10 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
 
   // Changing gifts ends the combo run — changing the MULTIPLIER never does.
   useEffect(() => { setCombo(0); }, [selected]);
+  // Reveal readiness: manifest when the sheet opens, the model the moment a
+  // tile is picked — so the 3D reveal is instant when the send lands.
+  useEffect(() => { preloadGiftManifest(); }, []);
+  useEffect(() => { if (selected) preloadGiftModel(selected); }, [selected]);
   useEffect(() => { setPackChoice(0); }, [selected, quantity]);
   useEffect(() => () => { if (comboTimerRef.current) clearTimeout(comboTimerRef.current); }, []);
   useEffect(() => {
@@ -608,7 +651,13 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
                   ×{combo}
                 </span>
               )}
-              <span className="block text-2xl leading-none" aria-hidden>{gift.emoji}</span>
+              {/* idle gold sheen on the chosen tile — the one place the panel glints */}
+              {isSelected && !locked && (
+                <span aria-hidden className="tile-sheen pointer-events-none absolute inset-0 rounded-2xl" />
+              )}
+              <span className="relative block">
+                <GiftArt gift={gift} size={40} />
+              </span>
               <span className="mt-1.5 block text-[13px] font-bold text-white">{gift.label}</span>
               <span className="mt-0.5 block text-[13px] font-extrabold tabular-nums text-gold-300">
                 {gift.cost.toLocaleString()}

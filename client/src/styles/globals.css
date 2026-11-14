@@ -374,6 +374,34 @@
     animation: glistenSweep 9s ease-in-out infinite;
   }
 
+  /* .tile-sheen = a slow idle gold pass across the selected gift tile. Lives
+     on its own absolutely-positioned, clipped span so the Plus tag that rides
+     the tile's top edge is never clipped. */
+  .tile-sheen {
+    overflow: hidden;
+    isolation: isolate;
+    -webkit-mask-image: -webkit-radial-gradient(white, black);
+  }
+  .tile-sheen::after {
+    content: '';
+    position: absolute;
+    inset: -30%;
+    background: linear-gradient(115deg,
+      transparent 40%,
+      rgba(255, 217, 142, 0.16) 47%,
+      rgba(245, 192, 68, 0.34) 50%,
+      rgba(255, 217, 142, 0.16) 53%,
+      transparent 60%);
+    mix-blend-mode: screen;
+    transform: translateX(-70%);
+    animation: tileSheen 3.4s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
+  }
+  @keyframes tileSheen {
+    0%   { transform: translateX(-70%); }
+    40%  { transform: translateX(70%); }
+    100% { transform: translateX(70%); }
+  }
+
   @keyframes glimmerSweep {
     0%   { transform: translateX(-140%); opacity: 0; }
     12%  { opacity: 1; }
@@ -733,7 +761,8 @@ a, button, input, select, textarea, [role="button"] {
   .btn-couture::after,
   .grain::before,
   .glimmer::after,
-  .glisten::before {
+  .glisten::before,
+  .tile-sheen::after {
     animation: none !important;
     opacity: 0 !important;
   }

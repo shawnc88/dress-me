@@ -38,6 +38,7 @@ const TAB_BAR_HIDDEN = new Set([
   '/admin',
   '/admin/reports',
   '/admin/users',
+  '/admin/effects',
   '/become-creator',
   '/founding',
   '/feed',

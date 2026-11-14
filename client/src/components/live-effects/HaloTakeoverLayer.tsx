@@ -1,63 +1,67 @@
-import { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { connectSocket, getSocket } from '@/utils/socket';
+import { motion, AnimatePresence } from 'framer-motion';
+import { useStageStore, selectEffectiveCapability, selectReduced } from '@/components/live-effects/glb/stageStore';
+import { HALO } from '@/components/live-effects/glb/choreography';
 
 /**
  * HaloTakeoverLayer — the one beat that belongs to Be With Me Plus.
  *
- * A Halo is already a `takeover` in the catalog, so the room dim, the heavy
- * haptic and the Lottie burst come from the existing GiftAnimationOverlay
- * pipeline unchanged. This layer adds the single thing that makes a Halo read
- * as a Halo and not as another gold explosion: a ring that grows out of the
- * creator's face until it frames the whole video, hangs there turning slowly,
- * then dissolves.
+ * The ring itself is now the GLB halo model, grown around the creator's frame
+ * centre by the stage (TakeoverScene → HaloTakeover). This layer keeps the
+ * Halo's own state (which plays are halos, how long) and adds the thing a
+ * mesh cannot: the inner soft light that washes the creator's face while the
+ * ring hangs. On the Lottie fallback path the original CSS ring returns, so
+ * a Halo never reads as "another gold explosion" on any device.
  *
- * Decorative and inert (`pointer-events-none`). Under reduced motion the ring
- * renders at full size with no scale, spin or dissolve animation.
+ * Decorative and inert (`pointer-events-none`). Under reduced motion the
+ * light renders at rest and the CSS ring (if shown) does not scale or spin.
  */
 
 interface Props {
   streamId?: string;
 }
 
-interface Takeover {
-  id: number;
-  sender: string;
-}
+const HALO_TTL_MS = HALO.grow + HALO.hang + HALO.dissolve;
 
-/** 900ms grow · 1200ms hang · 400ms dissolve (Plus doc §1.3). */
-const HALO_TTL_MS = 2500;
+export function HaloTakeoverLayer(_: Props) {
+  const plays = useStageStore((s) => s.plays);
+  const lottiePlays = useStageStore((s) => s.lottiePlays);
+  const capability = useStageStore(selectEffectiveCapability);
+  const reduceMotion = useStageStore(selectReduced);
 
-export function HaloTakeoverLayer({ streamId }: Props) {
-  const [takeovers, setTakeovers] = useState<Takeover[]>([]);
-  const reduceMotion = useReducedMotion();
-  const counter = useRef(0);
-
-  useEffect(() => {
-    if (!streamId) return;
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!token) return;
-
-    const socket = getSocket() ?? connectSocket(token);
-
-    const onGift = (data: any) => {
-      if (!data || data.giftType !== 'halo') return;
-      if (data.streamId && data.streamId !== streamId) return;
-      const t: Takeover = { id: ++counter.current, sender: data.sender || 'Someone' };
-      setTakeovers((prev) => [...prev.slice(-1), t]);
-      setTimeout(() => setTakeovers((prev) => prev.filter((x) => x.id !== t.id)), HALO_TTL_MS);
-    };
-
-    socket.on('gift-received', onGift);
-    return () => { socket.off('gift-received', onGift); };
-  }, [streamId]);
+  const halos = plays.filter((p) => p.gift.id === 'halo');
+  const cssRings = capability === 'glb' ? [] : lottiePlays.filter((p) => p.giftId === 'halo');
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-[44] overflow-hidden" aria-hidden>
+    <div className="pointer-events-none absolute inset-0 z-[41] overflow-hidden" aria-hidden>
+      {/* inner soft light — the face the ring crowns gets lit */}
       <AnimatePresence>
-        {takeovers.map((t) => (
+        {halos.map((h) => (
           <motion.div
-            key={t.id}
+            key={h.key}
+            className="absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2 rounded-full"
+            style={{
+              width: 'min(70vw, 420px)',
+              height: 'min(70vw, 420px)',
+              background: 'radial-gradient(circle, rgba(255,217,142,0.55) 0%, rgba(245,192,68,0.22) 38%, rgba(245,192,68,0) 70%)',
+              filter: 'blur(6px)',
+            }}
+            initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.6 }}
+            animate={h.mode === 'static' ? { opacity: 0.7, scale: 1 } : { opacity: [0, 0.85, 0.75, 0], scale: [0.6, 1, 1.04, 1.1] }}
+            exit={{ opacity: 0 }}
+            transition={
+              h.mode === 'static'
+                ? { duration: 0.6 }
+                : { duration: HALO_TTL_MS / 1000, times: [0, 0.36, 0.84, 1], ease: [0.2, 0.8, 0.2, 1] }
+            }
+          />
+        ))}
+      </AnimatePresence>
+
+      {/* Lottie path: the CSS ring, as before */}
+      <AnimatePresence>
+        {cssRings.map((t) => (
+          <motion.div
+            key={`ring-${t.id}`}
             className="absolute left-1/2 top-[38%] -translate-x-1/2 -translate-y-1/2"
             style={{ width: 'min(96vw, 560px)', height: 'min(96vw, 560px)' }}
             initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.2 }}
@@ -73,13 +77,11 @@ export function HaloTakeoverLayer({ streamId }: Props) {
                 : { duration: HALO_TTL_MS / 1000, times: [0, 0.36, 0.84, 1], ease: [0.2, 0.8, 0.2, 1] }
             }
           >
-            {/* the ring itself — a squashed gold ellipse, crowning the frame */}
             <div
               className="absolute left-0 top-1/2 h-[46%] w-full -translate-y-1/2 rounded-[50%]"
               style={{
                 border: '10px solid rgba(245,192,68,0.92)',
-                boxShadow:
-                  '0 0 40px rgba(245,192,68,0.55), inset 0 0 28px rgba(255,217,142,0.45)',
+                boxShadow: '0 0 40px rgba(245,192,68,0.55), inset 0 0 28px rgba(255,217,142,0.45)',
               }}
             />
             <div
