@@ -3,6 +3,12 @@
 // is set in Vercel. Exactly six events get tracked — signup,
 // onboarding_completed, stream_joined, gift_sent, paywall_viewed,
 // purchase_completed. Six you read beat sixty you never open.
+//
+// Plus adds exactly one seventh event, `plus_prompt_shown`, and reuses
+// `paywall_viewed` with `{ plus: true, source }`. The pair answers the only
+// question that matters about the upsells: of the prompts we showed, how many
+// opened the sheet, and of those how many bought. Fire them through the two
+// helpers at the bottom of this file so the property names can't drift.
 
 const PH_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 const PH_HOST = process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com';
@@ -103,4 +109,20 @@ export function track(event: string, props: Record<string, unknown> = {}): void 
       }).catch(() => {});
     }
   } catch {}
+}
+
+// ─── Plus events ────────────────────────────────────────────────────────────
+
+/**
+ * An upsell prompt was put in front of someone (the in-room chip, the
+ * BuyCoins row, the fan-club line, the profile card). NOT the paywall itself.
+ * `source` is the PlusSource that will be passed to the paywall if they tap.
+ */
+export function trackPlusPromptShown(source: string, props: Record<string, unknown> = {}): void {
+  track('plus_prompt_shown', { ...props, source });
+}
+
+/** The Plus paywall sheet opened. Reuses the existing paywall_viewed event. */
+export function trackPlusPaywallViewed(source: string, props: Record<string, unknown> = {}): void {
+  track('paywall_viewed', { ...props, plus: true, source });
 }

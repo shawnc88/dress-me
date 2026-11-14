@@ -14,6 +14,15 @@ const nextConfig = {
       { protocol: 'https', hostname: 'www.bewithme.live' },
     ],
   },
+  // Links that have been handed out (ads, DMs, old posts) but were never
+  // pages. `/` already opens on the Live tab, so `/?tab=live` lands correctly
+  // without touching pages/index.tsx.
+  async redirects() {
+    return [
+      { source: '/live', destination: '/?tab=live', permanent: false },
+      { source: '/explore', destination: '/search', permanent: false },
+    ];
+  },
   async rewrites() {
     // Only proxy in development
     if (process.env.NODE_ENV === 'development') {

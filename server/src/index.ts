@@ -37,6 +37,7 @@ import { creatorGrowthRouter } from './routes/creatorGrowth';
 import { messageRouter } from './routes/messages';
 import { creatorTierRouter } from './routes/creatorTiers';
 import { fanSubscriptionRouter } from './routes/fanSubscriptions';
+import { plusRouter } from './routes/plus';
 import { suiteRouter } from './routes/suite';
 import { monetizationRouter } from './routes/monetization';
 import { noteRouter } from './routes/notes';
@@ -186,6 +187,11 @@ const webhookLimiter = rateLimit({
 app.use('/api/fan-subscriptions/checkout', checkoutLimiter);
 app.use('/api/fan-subscriptions/webhook', webhookLimiter);
 app.use('/api/fan-subscriptions', fanSubscriptionRouter);
+
+// Be With Me Plus — same checkout rate limit as the membership rail.
+// Plus webhooks ride the existing fan-subscription webhook routes.
+app.use('/api/plus/checkout', checkoutLimiter);
+app.use('/api/plus', plusRouter);
 
 app.use('/api/streams', suiteRouter);
 

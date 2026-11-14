@@ -1,0 +1,29 @@
+/**
+ * Money display helpers — the ONE place Threads become dollars on the client.
+ *
+ * Two rules, never blended (server/src/utils/revenue.ts):
+ *   - creatorUsd: what a creator RECEIVES — 210 Threads = $1, no fee at gift time.
+ *   - approxFanUsd: what a FAN roughly PAYS — priced at the $9.99 / 1,200 pack
+ *     ($0.0083 per Thread). Fan-facing tiles use this; creator surfaces use creatorUsd.
+ */
+export const CREATOR_PAYOUT_RATE = 210; // threads per $1 (mirror of server)
+export const FAN_PACK_RATE_USD_PER_THREAD = 9.99 / 1200;
+
+export function threadsToCreatorCents(threads: number): number {
+  return Math.round((threads * 100) / CREATOR_PAYOUT_RATE);
+}
+
+/** "$2.38" — what the creator receives for `threads`. */
+export function creatorUsd(threads: number): string {
+  return `$${(threadsToCreatorCents(threads) / 100).toFixed(2)}`;
+}
+
+/** "≈$4.16" (or "≈1¢" below a dollar) — what a fan roughly pays for `threads`. */
+export function approxFanUsd(threads: number): string {
+  const usd = threads * FAN_PACK_RATE_USD_PER_THREAD;
+  if (usd < 1) {
+    const cents = Math.max(1, Math.round(usd * 100));
+    return `≈${cents}¢`;
+  }
+  return `≈$${usd.toFixed(2)}`;
+}

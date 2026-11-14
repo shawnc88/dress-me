@@ -6,6 +6,8 @@ import { ReelActions } from './ReelActions';
 import { Volume2, VolumeX, Heart, ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react';
 import { ReelSpendingPrompt } from '@/components/monetization/ReelSpendingPrompt';
 import { ReportSheet } from '@/components/ui/ReportSheet';
+import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
+import { Portrait, Threads } from '@/components/gift/primitives';
 
 // Lazy-load the Mux player (~hundreds of KB) so the reel chunk paints its
 // branded backdrop/poster first instead of blocking on the player bundle.
@@ -30,6 +32,10 @@ interface ReelData {
   sharesCount: number;
   viewsCount: number;
   creator: { id: string; username: string; displayName: string; avatarUrl?: string } | null;
+  /** Gift totals — present only once the reels payload carries them. */
+  giftCount?: number;
+  giftThreads?: number;
+  giftFans?: Array<{ id: string; displayName: string; avatarUrl?: string | null }>;
 }
 
 interface ReelCardProps {
@@ -44,6 +50,10 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
   const router = useRouter();
   const cardRef = useRef<HTMLDivElement>(null);
   const [showReport, setShowReport] = useState(false);
+  const [showGift, setShowGift] = useState(false);
+  // The feed keeps several cards alive at once — the sheet is only mounted on
+  // the card where someone actually reached for it.
+  const [giftMounted, setGiftMounted] = useState(false);
   const [liked, setLiked] = useState(false);
   const [likesCount, setLikesCount] = useState(reel.likesCount);
   const [soundOn, setSoundOn] = useState(globalSoundOn);
@@ -403,6 +413,12 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
           onComment={onComment}
           onShare={handleShare}
           onFollow={handleFollow}
+          onGift={reel.creator ? () => {
+            if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+            setGiftMounted(true);
+            setShowGift(true);
+          } : undefined}
+          giftCount={reel.giftCount}
         />
       </div>
 
@@ -415,6 +431,31 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
             className="text-white text-sm font-bold mb-1 text-left"
           >
             @{reel.creator.username}
+          </button>
+        )}
+
+        {/* Gift strip — public proof this reel got paid for. Rendered only
+            when the reel payload actually reports gift totals. */}
+        {!!reel.giftCount && reel.giftCount > 0 && (
+          <button
+            onClick={() => {
+              if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+              setGiftMounted(true);
+              setShowGift(true);
+            }}
+            className="mb-1.5 flex items-center gap-1.5 rounded-full border border-accent-amber/30 bg-accent-amber/[0.10] px-2.5 py-1 min-h-[32px] text-[11px] font-semibold text-accent-amber"
+          >
+            {reel.giftFans && reel.giftFans.length > 0 && (
+              <span className="flex items-center -space-x-1.5 mr-0.5" aria-hidden>
+                {reel.giftFans.slice(0, 3).map(f => (
+                  <Portrait key={f.id} src={f.avatarUrl} size={16} accent="#FFB020" />
+                ))}
+              </span>
+            )}
+            {reel.giftCount} {reel.giftCount === 1 ? 'gift' : 'gifts'} on this reel
+            {typeof reel.giftThreads === 'number' && (
+              <span className="text-gold-400"><Threads value={reel.giftThreads} glyph={9} /></span>
+            )}
           </button>
         )}
 
@@ -552,6 +593,19 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
         targetName={reel.creator?.username}
         onBlocked={({ creatorId }) => { if (creatorId) onBlocked?.(creatorId); }}
       />
+
+      {reel.creator && giftMounted && (
+        <OffStageGiftSheet
+          open={showGift}
+          onClose={() => setShowGift(false)}
+          creatorId={reel.creatorId}
+          creatorUserId={reel.creator.id}
+          creatorName={reel.creator.displayName}
+          creatorAvatarUrl={reel.creator.avatarUrl}
+          surface="reel"
+          postId={reel.id}
+        />
+      )}
     </div>
   );
 }

@@ -142,7 +142,7 @@ monetizationRouter.get('/upgrade-hint/:creatorId', authenticate, async (req: Req
       // Not subscribed — check engagement signals for subscribe prompt
       const [giftCount, viewSessions] = await Promise.all([
         prisma.gift.count({
-          where: { senderId: userId, stream: { creatorId } },
+          where: { senderId: userId, creatorId },
         }),
         prisma.feedEvent.count({
           where: { userId, creatorId, event: { in: ['stream_join', 'view_join'] } },
@@ -169,7 +169,7 @@ monetizationRouter.get('/upgrade-hint/:creatorId', authenticate, async (req: Req
       prisma.gift.count({
         where: {
           senderId: userId,
-          stream: { creatorId },
+          creatorId,
           createdAt: { gte: new Date(Date.now() - 30 * 86400000) },
         },
       }),

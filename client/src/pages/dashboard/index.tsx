@@ -10,6 +10,9 @@ import { AnnounceCard } from '@/components/creator/AnnounceCard';
 import { LiveStreamMetrics } from '@/components/ui/LiveStreamMetrics';
 import { CreatorEarningsCard } from '@/components/ui/CreatorEarningsCard';
 import { CreatorPlaybookCard } from '@/components/creator/CreatorPlaybookCard';
+import AwayGiftsCard from '@/components/gift/AwayGiftsCard';
+import ThankYouCard from '@/components/gift/ThankYouCard';
+import DoubleImpactSetting from '@/components/gift/DoubleImpactSetting';
 import {
   Radio, Eye, Heart, MessageCircle, DollarSign, TrendingUp, Zap,
   ChevronRight, BarChart3, UserPen, Settings, Gift, Tv, Sparkles,
@@ -171,6 +174,12 @@ export default function Dashboard() {
           </div>
         </div>
 
+        {/* ─── Money first: the gifts that landed while the room was dark ─── */}
+        {isCreator && <AwayGiftsCard />}
+
+        {/* ─── Gratitude as a post — the card fans reshare ─── */}
+        {isCreator && <ThankYouCard username={data.user.username} displayName={data.user.displayName} />}
+
         {/* ─── Today's plan — playbook, surfaced (was a buried page) ─── */}
         {isCreator && <TodaysPlanCard />}
 
@@ -331,6 +340,9 @@ export default function Dashboard() {
             <CreatorEarningsCard />
           </div>
         )}
+
+        {/* ─── One hour a week where Plus gifts count double ─── */}
+        {isCreator && <DoubleImpactSetting />}
 
         {/* ─── Quick Actions ─── */}
         <div className="animate-rise">

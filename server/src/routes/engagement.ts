@@ -53,7 +53,7 @@ engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res:
         // flashier arrival. Additive fields — existing clients ignore them.
         const [tier, flair] = await Promise.all([
           stream ? getSubscriptionBadge(userId, stream.creatorId) : null,
-          stream ? getViewerFlair(userId, stream.creatorId) : { level: 0, club: false },
+          stream ? getViewerFlair(userId, stream.creatorId) : { level: 0, club: false, plus: false },
         ]);
         const io = req.app.locals.io;
         io?.to(`stream:${streamId}`).emit('viewer:joined', {
@@ -62,6 +62,7 @@ engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res:
           tier, // 'SUPPORTER' | 'VIP' | 'INNER_CIRCLE' | null
           level: flair.level, // wealth level 0..5 — big spenders arrive as an event
           club: flair.club,
+          plus: flair.plus, // Plus members get the gold entrance flourish
           at: new Date().toISOString(),
         });
       }
@@ -427,12 +428,27 @@ engagementRouter.get('/earnings-summary', authenticate, async (req: Request, res
       take: 50,
     });
 
-    // Total gift revenue across all streams
+    // Total gift revenue — keyed on creatorId so off-live gifts count.
     const totalGifts = await prisma.gift.aggregate({
-      where: { stream: { creatorId: creator.id } },
+      where: { creatorId: creator.id },
       _sum: { threads: true },
       _count: true,
     });
+
+    // Off-live gifts hold OFFLIVE_HOLD_DAYS before they're withdrawable.
+    const nowForHold = new Date();
+    const [heldAgg, nextHold] = await Promise.all([
+      prisma.gift.aggregate({
+        where: { creatorId: creator.id, holdUntil: { gt: nowForHold } },
+        _sum: { threads: true },
+      }),
+      prisma.gift.findFirst({
+        where: { creatorId: creator.id, holdUntil: { gt: nowForHold } },
+        orderBy: { holdUntil: 'asc' },
+        select: { holdUntil: true },
+      }),
+    ]);
+    const heldThreads = heldAgg._sum.threads || 0;
 
     const totalThreads = totalGifts._sum.threads || 0;
     const totalGrossCents = threadsToCents(totalThreads);
@@ -482,6 +498,10 @@ engagementRouter.get('/earnings-summary', authenticate, async (req: Request, res
         totalGrossUsd: (totalGrossCents / 100).toFixed(2),
         totalNetUsd: (totalNetCents / 100).toFixed(2),
         threadBalance: creator.threadBalance,
+        // Additive: what is still clearing, and when the next tranche frees up.
+        heldThreads,
+        nextClearAt: nextHold?.holdUntil ? nextHold.holdUntil.toISOString() : null,
+        withdrawable: Math.max(0, creator.threadBalance - heldThreads),
         platformFeeRate: '0% on gifts — 210 threads = $1, all yours',
       },
       bestStream,

@@ -2,7 +2,9 @@ import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Send, Loader2, Smile } from 'lucide-react';
+import { ArrowLeft, Send, Loader2, Smile, Gift } from 'lucide-react';
+import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
+import { getGift } from '@/lib/liveEffects/catalog';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -33,6 +35,11 @@ export default function ChatPage() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
+  const [showGift, setShowGift] = useState(false);
+  const [giftToast, setGiftToast] = useState('');
+  // The other party's public creator record — the gift affordance only exists
+  // when there is somewhere for the money to land.
+  const [otherCreator, setOtherCreator] = useState<{ creatorId: string; live: boolean; liveStreamId?: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [myUserId, setMyUserId] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -67,6 +74,27 @@ export default function ChatPage() {
     pollRef.current = setInterval(fetchMessages, 5000);
     return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, [conversationId, router]);
+
+  // Resolve the other party's creator profile once we know who they are.
+  useEffect(() => {
+    if (!otherUser?.username) { setOtherCreator(null); return; }
+    let cancelled = false;
+    fetch(`${API_URL}/api/users/profile/${encodeURIComponent(otherUser.username)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (cancelled || !d?.user) return;
+        const cp = d.user.creatorProfile;
+        // `isOnboarded` isn't in this payload today; treat only an explicit
+        // false as "not set up" and let the gift route be the authority.
+        if (d.user.isCreator && cp?.id && cp.isOnboarded !== false) {
+          setOtherCreator({ creatorId: cp.id, live: !!d.liveStream, liveStreamId: d.liveStream?.id });
+        } else {
+          setOtherCreator(null);
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [otherUser?.username]);
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -218,6 +246,16 @@ export default function ChatPage() {
             </div>
           )}
           <div className="flex items-center gap-2.5">
+            {otherCreator && (
+              <button
+                type="button"
+                onClick={() => setShowGift(true)}
+                aria-label={`Send a gift to ${otherUser?.displayName || 'this creator'}`}
+                className="w-11 h-11 min-w-[44px] rounded-full flex items-center justify-center border border-accent-amber/30 bg-accent-amber/[0.10] text-accent-amber transition-all no-select hover:bg-accent-amber/[0.18]"
+              >
+                <Gift className="w-5 h-5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setShowEmoji(v => !v)}
@@ -252,6 +290,34 @@ export default function ChatPage() {
             </motion.button>
           </div>
         </div>
+
+        {giftToast && (
+          <div
+            role="status"
+            className="pointer-events-none absolute bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full border border-gold-400/35 bg-ink-950/90 px-4 py-2 text-[13px] font-semibold text-gold-400 backdrop-blur-xl"
+          >
+            {giftToast}
+          </div>
+        )}
+
+        {otherCreator && otherUser && (
+          <OffStageGiftSheet
+            open={showGift}
+            onClose={() => setShowGift(false)}
+            creatorId={otherCreator.creatorId}
+            creatorUserId={otherUser.id}
+            creatorName={otherUser.displayName}
+            creatorAvatarUrl={otherUser.avatarUrl}
+            surface="dm"
+            conversationId={String(conversationId || '')}
+            isLive={otherCreator.live}
+            liveStreamId={otherCreator.liveStreamId}
+            onSent={({ giftType }) => {
+              setGiftToast(`You sent a ${getGift(giftType).label}`);
+              setTimeout(() => setGiftToast(''), 3000);
+            }}
+          />
+        )}
       </div>
     </>
   );

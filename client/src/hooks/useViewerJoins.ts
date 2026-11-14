@@ -11,6 +11,14 @@ export interface ViewerJoinEvent {
   };
   at: string;
   isGuest?: boolean;
+  /** Creator-tier relationship with THIS room (SUPPORTER | VIP | INNER_CIRCLE). */
+  tier?: string | null;
+  /** Wealth level 0..5 from lifetime gift spend. */
+  level?: number;
+  /** Fan-club member of this room's creator. */
+  club?: boolean;
+  /** Be With Me Plus — drives the gold entrance flourish + the tile. */
+  plus?: boolean;
   // Local-only: used to animate in/out without React key collisions
   localId: string;
 }

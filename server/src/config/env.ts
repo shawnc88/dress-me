@@ -84,6 +84,19 @@ const envSchema = z.object({
   // iOS bundle ID — when set, Apple IAP webhook rejects transactions from
   // other apps as a defense against cross-app transaction replay.
   IOS_BUNDLE_ID: z.string().optional(),
+
+  // ─── Be With Me Plus ───────────────────────────────────────────────
+  // PLUS_SALES_ENABLED is the kill switch: anything but the literal
+  // 'false' leaves the sale on. The spec holds the Plus sale until
+  // gifting has a pulse, so Render sets it to 'false' until then.
+  PLUS_SALES_ENABLED: z.string().default('true'),
+  PLUS_PRICE_CENTS: z.coerce.number().int().min(0).default(799),
+  PLUS_YEARLY_CENTS: z.coerce.number().int().min(0).default(7999),
+  // 500 Threads = $2.38 of payout liability per member per month. This is
+  // the only perk with a hard recurring cost — never raise it casually.
+  PLUS_DROP_THREADS: z.coerce.number().int().min(0).default(500),
+  // Off-live gifts are withdrawable only after this hold (anti-laundering).
+  OFFLIVE_HOLD_DAYS: z.coerce.number().int().min(0).default(14),
 });
 
 export const env = envSchema.parse(process.env);

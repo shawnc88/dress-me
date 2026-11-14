@@ -6,12 +6,13 @@ import { Layout } from '@/components/layout/Layout';
 import { UserPlus, UserCheck, Radio, Film, Grid3X3, Loader2, ArrowLeft, Gift, MessageCircle, Play, Star, TrendingUp, Zap } from 'lucide-react';
 import Link from 'next/link';
 import { SubscribeTierSheet } from '@/components/subscription/SubscribeTierSheet';
-import { SupporterLeaderboard } from '@/components/monetization/SupporterLeaderboard';
 import { VipValueCard } from '@/components/monetization/VipValueCard';
 import { TierComparisonSheet } from '@/components/monetization/TierComparisonSheet';
 import { VipBadge } from '@/components/ui/VipBadge';
 import { TiltCard } from '@/components/3d/couture/TiltCard';
 import { ShareProfileButton, shareProfileUrl } from '@/components/ui/ShareProfileButton';
+import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
+import GiftWall from '@/components/gift/GiftWall';
 import { fetchWithTimeout } from '@/utils/api';
 import type { GetServerSideProps } from 'next';
 
@@ -94,7 +95,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [error, setError] = useState('');
   const [following, setFollowing] = useState(false);
   const [tab, setTab] = useState<'reels' | 'posts'>('reels');
-  const [showGiftNotice, setShowGiftNotice] = useState(false);
+  const [showGift, setShowGift] = useState(false);
+  const [giftWallKey, setGiftWallKey] = useState(0);
+  const [reminded, setReminded] = useState(false);
   const [showSubscribe, setShowSubscribe] = useState(false);
   const [showTierCompare, setShowTierCompare] = useState(false);
   const [mySubscription, setMySubscription] = useState<any>(null);
@@ -162,6 +165,37 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
       .then(r => { if (!r.ok) throw new Error(`follow ${r.status}`); })
       .catch(() => setFollowing(prev => !prev));
   }
+
+  // Reuses the existing scheduled-stream RSVP (same rail that fires the T-15
+  // push) — "Remind me" is not a second notification system.
+  useEffect(() => {
+    if (!nextShow?.id) { setReminded(false); return; }
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    let cancelled = false;
+    fetchWithTimeout(`${API_URL}/api/streams/${nextShow.id}/rsvps`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!cancelled && d) setReminded(!!d.mine); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [nextShow?.id]);
+
+  function remindMe() {
+    if (!nextShow?.id) return;
+    const token = localStorage.getItem('token');
+    if (!token) { router.push('/auth/login'); return; }
+    const next = !reminded;
+    setReminded(next);
+    fetch(`${API_URL}/api/streams/${nextShow.id}/rsvp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    })
+      .then(r => { if (!r.ok) throw new Error('rsvp'); return r.json(); })
+      .then(d => setReminded(!!d.going))
+      .catch(() => setReminded(!next));
+  }
+
+  const giftable = !!(user?.isCreator && user?.creatorProfile?.id && user?.creatorProfile?.isOnboarded !== false);
 
   // ─── Loading ───
   if (loading) {
@@ -255,19 +289,41 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                 <span className="w-2 h-2 rounded-full bg-live animate-pulse" />
                 <span className="text-white text-[13px] font-bold">LIVE now — join the room</span>
               </button>
-            ) : nextShow?.scheduledFor ? (
-              <button
-                onClick={() => router.push(`/class/${nextShow.id}`)}
-                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 mb-3 rounded-full bg-accent-cyan/10 border border-accent-cyan/40 animate-rise opacity-0 no-select"
+            ) : user.isCreator ? (
+              /* Off stage is the normal state — say so plainly, and keep the
+                 appointment: back-at time + one tap for the reminder. */
+              <div
+                className="inline-flex items-center gap-1 min-h-[44px] px-1 mb-3 rounded-full bg-white/[0.04] border border-white/[0.10] animate-rise opacity-0 no-select"
                 style={{ animationDelay: '80ms' }}
               >
-                <span className="text-accent-cyan text-[13px] font-bold">
-                  Next show:{' '}
-                  {new Date(nextShow.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
-                  {new Date(nextShow.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                <span className="flex items-center gap-1.5 pl-3 pr-1 text-[13px] font-bold text-secondary">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white/30" aria-hidden />
+                  Off stage
                 </span>
-                <span className="text-secondary text-[13px] font-medium">· I&apos;m going</span>
-              </button>
+                {nextShow?.scheduledFor ? (
+                  <>
+                    <button
+                      onClick={() => router.push(`/class/${nextShow.id}`)}
+                      className="min-h-[44px] px-1 text-[13px] font-medium text-tertiary hover:text-white transition-colors"
+                    >
+                      &middot; back{' '}
+                      {new Date(nextShow.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
+                      {new Date(nextShow.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </button>
+                    <button
+                      onClick={remindMe}
+                      aria-pressed={reminded}
+                      className={`min-h-[44px] px-3 ml-0.5 rounded-full text-[13px] font-bold transition-colors ${
+                        reminded ? 'text-accent-cyan' : 'text-gold-400 hover:brightness-110'
+                      }`}
+                    >
+                      {reminded ? "You're on the list" : 'Remind me'}
+                    </button>
+                  </>
+                ) : (
+                  <span className="pr-3 text-[13px] text-tertiary">&middot; follow for the next one</span>
+                )}
+              </div>
             ) : null}
             {user.bio ? (
               <p className="text-secondary text-sm max-w-xs mx-auto leading-relaxed mb-4 animate-rise opacity-0" style={{ animationDelay: '110ms' }}>{user.bio}</p>
@@ -333,22 +389,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               >
                 <MessageCircle className="w-4 h-4 inline mr-1" /> Message
               </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                onClick={() => {
-                  if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
-                  if (liveStream) {
-                    router.push(`/stream/${liveStream.id}`);
-                  } else {
-                    setShowGiftNotice(true);
-                    setTimeout(() => setShowGiftNotice(false), 3000);
-                  }
-                }}
-                aria-label="Send a gift"
-                className="w-11 h-11 rounded-full bg-accent-amber/10 border border-accent-amber/30 shadow-glow-amber flex items-center justify-center flex-shrink-0"
-              >
-                <Gift className="w-5 h-5 text-accent-amber" />
-              </motion.button>
+              {giftable && (
+                <motion.button
+                  whileTap={{ scale: 0.95 }}
+                  onClick={() => {
+                    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+                    if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
+                    setShowGift(true);
+                  }}
+                  aria-label={`Send a gift to ${user.displayName}`}
+                  className="w-11 h-11 rounded-full bg-accent-amber/10 border border-accent-amber/30 shadow-glow-amber flex items-center justify-center flex-shrink-0"
+                >
+                  <Gift className="w-5 h-5 text-accent-amber" />
+                </motion.button>
+              )}
               <ShareProfileButton
                 username={user.username}
                 displayName={user.displayName}
@@ -427,6 +481,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         {/* Content leads; ONE membership card follows the grid. The old page
             stacked six monetization modules before a single reel — that reads
             as pressure, not curation, and buried the only real proof. */}
+
+        {/* ─── GIFT WALL — public status for gifting, live or not ─── */}
+        {giftable && (
+          <GiftWall
+            username={String(username)}
+            creatorName={user.displayName}
+            refreshKey={giftWallKey}
+            onGift={() => {
+              if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+              if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
+              setShowGift(true);
+            }}
+          />
+        )}
 
         {/* ─── CONTENT TABS: always renders ─── */}
         <div className="flex border-b border-white/[0.06]">
@@ -536,18 +604,27 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           </div>
         )}
 
-        {/* Top supporters — social proof under the membership card */}
-        {user.isCreator && user.creatorProfile && (
-          <div className="mt-4 p-4 glass-couture !rounded-3xl">
-            <SupporterLeaderboard creatorId={user.creatorProfile.id} />
-          </div>
-        )}
-
         {/* Joined date: always renders */}
         <p className="text-tertiary text-[11px] text-center mt-8 mb-4">
           Joined {new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
         </p>
       </div>
+
+      {/* Off-stage gifting — the Gift circle finally does something */}
+      {giftable && (
+        <OffStageGiftSheet
+          open={showGift}
+          onClose={() => setShowGift(false)}
+          creatorId={user.creatorProfile.id}
+          creatorUserId={user.id}
+          creatorName={user.displayName}
+          creatorAvatarUrl={user.avatarUrl}
+          surface="profile"
+          isLive={!!liveStream}
+          liveStreamId={liveStream?.id}
+          onSent={() => setGiftWallKey(k => k + 1)}
+        />
+      )}
 
       {/* Subscription Sheet */}
       {user.isCreator && user.creatorProfile && (

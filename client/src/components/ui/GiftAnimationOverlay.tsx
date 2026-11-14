@@ -37,11 +37,11 @@ interface GiftAnimation {
 }
 
 const GIFT_EMOJI: Record<string, string> = {
-  heart: '❤️', rose: '🌹', outfit: '👗', spotlight: '🔥', fireworks: '🎆', crown: '👑', diamond: '💎',
+  heart: '❤️', rose: '🌹', outfit: '👗', spotlight: '🔥', fireworks: '🎆', crown: '👑', halo: '😇', diamond: '💎',
 };
 
 const GIFT_NAMES: Record<string, string> = {
-  heart: 'Heart', rose: 'Rose', outfit: 'Outfit', spotlight: 'Spotlight', fireworks: 'Fireworks', crown: 'VIP Crown', diamond: 'Diamond',
+  heart: 'Heart', rose: 'Rose', outfit: 'Outfit', spotlight: 'Spotlight', fireworks: 'Fireworks', crown: 'VIP Crown', halo: 'Halo', diamond: 'Diamond',
 };
 
 /** Ladder → haptic weight. Escalation must be FELT, not just seen. */

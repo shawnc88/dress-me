@@ -118,6 +118,11 @@ export function setupChatSocket(io: SocketServer) {
     const joinedStreams = new Set<string>();
     let currentStreamCreatorId: string | null = null;
 
+    // Every authenticated socket joins its own room. Server-side events aimed
+    // at ONE person (the Plus monthly drop, an off-live gift landing on a
+    // creator who isn't in any stream room) emit to `user:${id}`.
+    socket.join(`user:${user.userId}`);
+
     logger.debug(`Chat connected: ${user.username}`);
 
     // Join a stream's chat room
@@ -156,6 +161,7 @@ export function setupChatSocket(io: SocketServer) {
         badge,
         club: flair.club,
         level: flair.level,
+        plus: flair.plus, // gold entrance flourish is driven off this
       });
     });
 
@@ -204,6 +210,7 @@ export function setupChatSocket(io: SocketServer) {
         badge,
         club: flair.club,
         level: flair.level,
+        plus: flair.plus,
         content: moderation.sanitized,
         timestamp: message.createdAt,
       });

@@ -21,6 +21,10 @@ model User {
   role          UserRole @default(VIEWER)
   isVerified    Boolean  @default(false)
   threadBalance Int      @default(0)
+  // Shadow-hide from every PUBLIC list (search, explore, featured, top
+  // creators, top gifters, gift walls). The account still logs in and uses
+  // the app normally — a curation switch, not a ban.
+  hiddenFromPublic Boolean @default(false)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -71,6 +75,14 @@ model CreatorProfile {
   tierElitePrice  Int      @default(2999) // cents/month, 0 = disabled
   payoutMethod    String?  // 'wise' | 'payoneer' | 'bank' — remembered from last request
   payoutHandle    String?  // Wise/Payoneer email or bank note
+  // Double Impact Hour — the one creator-declared hour a week where a Plus
+  // member's gifts count DOUBLE on the goal bar + leaderboard. Score only;
+  // Threads are never minted (BWM-PLUS-GIFTING §2 P4).
+  doubleImpactDay  Int?      // 0=Sun … 6=Sat
+  doubleImpactHour Int?      // 0–23, in doubleImpactTz
+  doubleImpactTz   String?   // IANA tz; defaults to America/New_York
+  // Last time the creator opened "while you were away" (off-live gifts).
+  lastAwaySeenAt   DateTime?
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -95,17 +107,68 @@ model Subscription {
   stripeSubId       String?
   currentPeriodEnd  DateTime?
   cancelAtPeriodEnd Boolean          @default(false)
+  // ─── Plus (repurposed from the dormant BASIC/PREMIUM/ELITE table) ───
+  // Copied from FanSubscription so the same webhook plumbing works:
+  // provider 'STRIPE' | 'APPLE_IAP'; appleAccountToken maps an Apple server
+  // notification back to this user; source/grantedById carry gifted Plus.
+  provider               String?
+  providerSubscriptionId String?
+  appleAccountToken      String?   @unique
+  billingInterval        String?   // 'month' | 'year'
+  lastDropAt             DateTime?
+  source                 String    @default("SELF") // 'SELF' | 'GIFT'
+  grantedById            String?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
   @@index([userId])
   @@index([stripeCustomerId])
+  @@index([providerSubscriptionId])
+  @@index([tier, status])
 }
 
 enum SubscriptionTier {
   BASIC
   PREMIUM
   ELITE
+  // Be With Me Plus. BASIC/PREMIUM/ELITE stay so historical/dev rows still
+  // resolve (same precedent as the legacy Apple product IDs).
+  PLUS
+}
+
+// A creator answering the founding-creator pitch (pages/founding.tsx). Public
+// endpoint, so it is deliberately a flat record with no FK to User — most
+// applicants don't have an account yet. `attribution` holds the page's
+// first-touch utm/referrer blob.
+model FoundingApplication {
+  id          String   @id @default(cuid())
+  name        String
+  handle      String
+  platform    String
+  cityTz      String
+  streams     String
+  contact     String
+  attribution Json?
+  status      String   @default("NEW") // NEW | CONTACTED | ONBOARDED | PASSED
+  createdAt   DateTime @default(now())
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+// Monthly Plus Threads drop ledger. This table IS the idempotency guard:
+// webhooks retry and a double drop is real money (500 Threads = $2.38 of
+// payout liability). periodKey = `${provider}:${periodStartISO.slice(0,10)}`.
+model ThreadDrop {
+  id        String   @id @default(cuid())
+  userId    String
+  threads   Int
+  reason    String   @default("plus_monthly")
+  periodKey String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, periodKey])
+  @@index([userId])
 }
 
 enum SubStatus {
@@ -113,6 +176,10 @@ enum SubStatus {
   PAST_DUE
   CANCELED
   TRIALING
+  // Purchase started but not confirmed yet — the Plus /prepare-iap row that
+  // carries appleAccountToken until Apple's notification promotes it.
+  // Mirrors FanSubStatus.INCOMPLETE.
+  INCOMPLETE
 }
 
 // ─── Streams ─────────────────────────────────────────────────────
@@ -200,17 +267,36 @@ enum MessageType {
 
 model Gift {
   id        String   @id @default(cuid())
-  streamId  String
-  stream    Stream   @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  // Nullable since off-live gifting: a gift on a profile / reel / DM / replay
+  // has no stream. `creatorId` is the ledger key and is ALWAYS set.
+  streamId  String?
+  stream    Stream?  @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  // CreatorProfile.id — a gift must always land on a creator profile, never a
+  // plain user: creatorProfile.threadBalance IS the payout ledger.
+  creatorId String
   senderId  String
   sender    User     @relation("GiftSender", fields: [senderId], references: [id])
   giftType  String
-  threads   Int      // cost in Threads
+  threads   Int      // total cost in Threads (unit price × quantity)
+  quantity  Int      @default(1)
+  surface   String   @default("live") // 'live' | 'profile' | 'reel' | 'dm' | 'replay'
+  postId         String?
+  conversationId String?
+  poolId         String?  // set when a club pool fired this gift
+  // 2 when the sender was Plus inside the creator's Double Impact window.
+  // Score only — payout math always sums `threads`.
+  scoreMultiplier Int     @default(1)
+  // Off-live gifts hold OFFLIVE_HOLD_DAYS before they're withdrawable
+  // (anti-laundering: coins on a stolen card → self-gift → payout).
+  holdUntil DateTime?
   message   String?
   createdAt DateTime @default(now())
 
   @@index([streamId])
   @@index([senderId])
+  @@index([creatorId])
+  @@index([creatorId, createdAt])
+  @@index([holdUntil])
 }
 
 model ThreadPurchase {

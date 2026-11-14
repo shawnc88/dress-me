@@ -96,10 +96,14 @@ raffleRouter.post(
           throw new AppError(400, 'Raffle is cancelled');
         }
 
-        // Get eligible subscribers: active subscriptions for this creator's viewers
-        // The Subscription model is per-user (platform-wide tier), so we use it as entitlements
+        // Eligible pool = Be With Me Plus members. The platform Subscription
+        // table used to hold BASIC/PREMIUM/ELITE rows that production could
+        // never create, which is why every live draw failed with "no eligible
+        // subscribers". Plus is a real, purchasable entitlement, so pointing
+        // the pool at tier PLUS revives raffles at zero build cost.
         const subs = await tx.subscription.findMany({
           where: {
+            tier: 'PLUS',
             status: 'ACTIVE',
             OR: [
               { currentPeriodEnd: null },

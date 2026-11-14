@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Crown, Coins } from 'lucide-react';
+import PlusBadge from '@/components/plus/PlusBadge';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -9,6 +10,12 @@ interface LeaderEntry {
   user: { username: string; displayName: string; avatarUrl?: string | null };
   totalThreads: number;
   giftCount: number;
+  /**
+   * Σ threads × scoreMultiplier — Double Impact counts here and nowhere else.
+   * Absent on older responses, in which case the board is plain Threads.
+   */
+  score?: number;
+  plus?: boolean;
 }
 
 export function GiftLeaderboard({ streamId }: { streamId: string }) {
@@ -52,11 +59,16 @@ export function GiftLeaderboard({ streamId }: { streamId: string }) {
             )}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-white text-xs font-semibold truncate">{entry.user.displayName}</p>
+            <p className="flex items-center gap-1 text-white text-xs font-semibold truncate">
+              {entry.plus && <PlusBadge size="sm" />}
+              {entry.user.displayName}
+            </p>
           </div>
           <div className="flex items-center gap-1">
             <Coins className="w-3 h-3 text-amber-400" />
-            <span className="text-amber-400 text-xs font-bold">{entry.totalThreads.toLocaleString()}</span>
+            <span className="text-amber-400 text-xs font-bold">
+              {(entry.score ?? entry.totalThreads).toLocaleString()}
+            </span>
           </div>
         </motion.div>
       ))}

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { Crown } from 'lucide-react';
+import PlusBadge from '@/components/plus/PlusBadge';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -11,9 +12,22 @@ interface Leader {
   rank: number;
   user: { username: string; displayName: string; avatarUrl?: string | null } | null;
   totalThreads: number;
+  /** Σ threads × scoreMultiplier when the server sends it; Threads otherwise. */
+  score?: number;
+  plus?: boolean;
 }
 
-export function TopGifters({ streamId, onOpen }: { streamId: string; onOpen: () => void }) {
+interface Props {
+  streamId: string;
+  onOpen: () => void;
+  /**
+   * Usernames wearing a Halo ring right now (username → expiry ms). A Halo
+   * buys 60 seconds of being the most visible person in the room.
+   */
+  haloRings?: Record<string, number>;
+}
+
+export function TopGifters({ streamId, onOpen, haloRings }: Props) {
   const [leaders, setLeaders] = useState<Leader[]>([]);
 
   useEffect(() => {
@@ -41,18 +55,36 @@ export function TopGifters({ streamId, onOpen }: { streamId: string; onOpen: () 
     >
       <Crown className="w-3.5 h-3.5 text-accent-amber flex-shrink-0" />
       <div className="flex -space-x-2">
-        {leaders.map(l => (
-          <div key={l.rank} className="w-7 h-7 rounded-full overflow-hidden border-2 border-ink-950 bg-ink-800">
-            {l.user?.avatarUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={l.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-primary">
-                {(l.user?.displayName || '?').charAt(0)}
+        {leaders.map(l => {
+          const uname = l.user?.username || '';
+          const haloed = !!uname && !!haloRings?.[uname] && haloRings[uname] > Date.now();
+          return (
+            <div key={l.rank} className="relative">
+              <div
+                className="w-7 h-7 rounded-full overflow-hidden border-2 border-ink-950 bg-ink-800"
+                style={
+                  haloed
+                    ? { boxShadow: '0 0 0 1.5px #FFD98E, 0 0 14px rgba(245,192,68,.9)' }
+                    : undefined
+                }
+              >
+                {l.user?.avatarUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={l.user.avatarUrl} alt="" className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-primary">
+                    {(l.user?.displayName || '?').charAt(0)}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        ))}
+              {l.plus && (
+                <span className="absolute -bottom-0.5 -right-0.5 block origin-bottom-right scale-[0.86]">
+                  <PlusBadge size="sm" />
+                </span>
+              )}
+            </div>
+          );
+        })}
       </div>
       <span className="text-primary text-[11px] font-bold">Top fans</span>
     </motion.button>

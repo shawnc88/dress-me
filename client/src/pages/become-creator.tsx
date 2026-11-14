@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useRef, ChangeEvent } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -20,6 +21,7 @@ export default function BecomeCreator() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loggedOut, setLoggedOut] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Profile fields
@@ -43,7 +45,9 @@ export default function BecomeCreator() {
 
   useEffect(() => {
     const t = localStorage.getItem('token');
-    if (!t) { router.push('/auth/login'); return; }
+    // A logged-out visitor is almost always someone who tapped an ad or a DM
+    // link. Bouncing them to /auth/login loses them; show the pitch instead.
+    if (!t) { setLoggedOut(true); setLoading(false); return; }
     setToken(t);
 
     fetch(`${API_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${t}` } })
@@ -159,6 +163,62 @@ export default function BecomeCreator() {
           <div className="absolute inset-4 rounded-full neon-hairline animate-float" />
         </div>
       </div>
+    );
+  }
+
+  // ─── Logged out: the public pitch, not a login wall ───
+  if (loggedOut) {
+    return (
+      <>
+        <Head>
+          <title>Stream on Be With Me · Founding 25</title>
+          <meta
+            name="description"
+            content="Set up a live room where the people who already watch you can pay you. A 1,000-coin gift pays you $4.76."
+          />
+        </Head>
+        <div className="dark min-h-screen bg-ink-950 text-white">
+          <div className="relative overflow-hidden px-5 pt-16 pb-10">
+            <div
+              className="pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[480px] -translate-x-1/2 rounded-full blur-3xl"
+              style={{ background: 'radial-gradient(circle, rgba(245,192,68,0.16), transparent 70%)' }}
+              aria-hidden
+            />
+            <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-gold-400/60 to-transparent" aria-hidden />
+            <div className="relative mx-auto max-w-[560px]">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.34em] text-gold-400">Create on Be With Me</p>
+              <h1 className="mt-4 font-display text-[38px] font-extrabold leading-[1.0] tracking-tight">
+                Your room, your people,
+                <br />
+                paid in the room.
+              </h1>
+              <p className="mt-5 text-[15px] leading-relaxed text-secondary">
+                Setting up takes five steps and about ten minutes: a photo, a bio, your membership tiers, your stream
+                key, live. The first 25 creators keep 80% of net on memberships and the full coin rate on gifts, locked
+                twelve months.
+              </p>
+              <div className="mt-7 flex flex-wrap gap-2.5">
+                <Link href="/founding" className="btn-couture flex min-h-[48px] items-center justify-center !px-6 !py-3 text-sm">
+                  Read the founding offer
+                </Link>
+                <Link
+                  href="/auth/login"
+                  className="btn-couture-ghost flex min-h-[48px] items-center justify-center !px-6 !py-3 text-sm"
+                >
+                  Log in to apply
+                </Link>
+              </div>
+              <p className="mt-6 text-[13px] text-tertiary">
+                New here?{' '}
+                <Link href="/auth/signup" className="font-semibold text-gold-400">
+                  Make an account first
+                </Link>{' '}
+                — it takes a minute, and the setup wizard picks up where you left off.
+              </p>
+            </div>
+          </div>
+        </div>
+      </>
     );
   }
 

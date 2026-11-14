@@ -11,6 +11,7 @@ import {
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { ShareProfileButton } from '@/components/ui/ShareProfileButton';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
+import { PlusCard } from '@/components/plus/PlusCard';
 import { fetchWithTimeout } from '@/utils/api';
 import { useAuthStore } from '@/store/authStore';
 
@@ -238,6 +239,11 @@ export default function Profile() {
                 Buy Threads
               </motion.button>
             </div>
+
+            {/* Plus — the membership card sits directly under the money row,
+                its natural neighbour. Renders the member hub, the one-line
+                join card, or nothing at all (not on sale / iOS pre-approval). */}
+            <PlusCard className="mt-2.5" />
           </div>
 
           {/* Stats — glass tilt tiles */}

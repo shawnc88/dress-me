@@ -64,7 +64,11 @@ messageRouter.get('/:conversationId', authenticate, async (req: Request, res: Re
     const otherUserId = conv.user1Id === userId ? conv.user2Id : conv.user1Id;
     const otherUser = await prisma.user.findUnique({
       where: { id: otherUserId },
-      select: { id: true, username: true, displayName: true, avatarUrl: true },
+      select: {
+        id: true, username: true, displayName: true, avatarUrl: true,
+        // The DM gift button needs the creator ledger id + readiness.
+        creatorProfile: { select: { id: true, isOnboarded: true } },
+      },
     });
 
     // Mark unread messages as read

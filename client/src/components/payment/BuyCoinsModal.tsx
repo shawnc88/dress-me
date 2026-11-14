@@ -5,6 +5,8 @@ import { isIAPAvailable, purchaseThreads, syncThreadPurchaseToBackend } from '@/
 import { useIAPStore } from '@/store/iapStore';
 import { haptic } from '@/utils/native';
 import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
+import { usePlus, openPlusPaywall } from '@/lib/plus';
+import PlusBadge from '@/components/plus/PlusBadge';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -92,6 +94,10 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
   const useAppleIAP = isIAPAvailable();
   const iapStore = useIAPStore();
   const { track } = useMonetizationEvents();
+  // The monthly version of this exact decision. Members never see it, and
+  // neither does an iOS build whose Plus product doesn't exist yet.
+  const { plus, plusPurchasable } = usePlus();
+  const showPlusRow = !plus && plusPurchasable;
 
   useEffect(() => {
     if (open && useAppleIAP && !iapStore.available) {
@@ -233,6 +239,39 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
             <span className="text-white/10">·</span>
             <span className="flex items-center gap-1"><Sparkles className="w-3 h-3 text-brand-400" /> Top supporter</span>
           </div>
+
+          {/* ─── Plus, above the packs ───
+              The honest side-by-side: the $4.99 pack below is still the
+              fastest fix and still first; this is the monthly version of it.
+              No "best value" sticker, no comparison table, no pre-selection —
+              tapping it closes this sheet and opens the paywall, so there are
+              never two purchase surfaces stacked on each other. */}
+          {showPlusRow && (
+            <div className="px-5 pb-3">
+              <div className="relative flex items-center gap-3 p-4 rounded-2xl plus-metal-card">
+                <div className="relative w-11 h-11 rounded-xl plus-tile flex items-center justify-center flex-shrink-0">
+                  <PlusBadge size="lg" glow={false} />
+                </div>
+                <div className="relative flex-1 min-w-0">
+                  <p className="text-white font-extrabold text-base leading-tight">Plus · 500 Threads every month</p>
+                  <p className="text-tertiary text-[11px] mt-1 leading-relaxed">
+                    $7.99/mo · plus Halo, the gold badge, Double Impact
+                  </p>
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => {
+                    haptic('light');
+                    onClose();
+                    openPlusPaywall('balance');
+                  }}
+                  className="relative min-h-[44px] px-4 rounded-full flex-shrink-0 plus-tile text-[12px] font-extrabold"
+                >
+                  Join Plus
+                </motion.button>
+              </div>
+            </div>
+          )}
 
           {/* Package list — vertical cards, larger tap targets */}
           <div className="px-5 space-y-2.5 pb-3">

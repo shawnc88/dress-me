@@ -201,7 +201,7 @@ growthRouter.get('/discovery', async (_req: Request, res: Response, next: NextFu
 
     const risingCreators = risingCreatorIds.length > 0
       ? await prisma.creatorProfile.findMany({
-          where: { id: { in: risingCreatorIds } },
+          where: { id: { in: risingCreatorIds }, user: { hiddenFromPublic: false, avatarUrl: { not: null } } },
           include: { user: { select: { username: true, displayName: true, avatarUrl: true } } },
         })
       : [];
@@ -218,7 +218,10 @@ growthRouter.get('/discovery', async (_req: Request, res: Response, next: NextFu
 
     const trendingCreators = trendingFollows.length > 0
       ? await prisma.creatorProfile.findMany({
-          where: { id: { in: trendingFollows.map((f) => f.creatorId) } },
+          where: {
+            id: { in: trendingFollows.map((f) => f.creatorId) },
+            user: { hiddenFromPublic: false, avatarUrl: { not: null } },
+          },
           include: { user: { select: { username: true, displayName: true, avatarUrl: true } } },
         })
       : [];
@@ -226,7 +229,10 @@ growthRouter.get('/discovery', async (_req: Request, res: Response, next: NextFu
     // New Faces: creators who joined in the last 14 days
     const twoWeeksAgo = new Date(Date.now() - 14 * 24 * 60 * 60 * 1000);
     const newCreators = await prisma.creatorProfile.findMany({
-      where: { createdAt: { gte: twoWeeksAgo } },
+      where: {
+        createdAt: { gte: twoWeeksAgo },
+        user: { hiddenFromPublic: false, avatarUrl: { not: null } },
+      },
       include: { user: { select: { username: true, displayName: true, avatarUrl: true } } },
       orderBy: { createdAt: 'desc' },
       take: 10,
@@ -255,7 +261,8 @@ growthRouter.get('/vip-status/:creatorId', authenticate, async (req: Request, re
 
     // Calculate total gifts sent to this creator
     const giftTotal = await prisma.gift.aggregate({
-      where: { senderId: userId, stream: { creatorId } },
+      // creatorId (not stream.creatorId) so off-live gifts count too
+      where: { senderId: userId, creatorId },
       _sum: { threads: true },
       _count: true,
     });
@@ -285,7 +292,7 @@ growthRouter.get('/vip-status/:creatorId', authenticate, async (req: Request, re
     // Get rank among fans
     const allGifters = await prisma.gift.groupBy({
       by: ['senderId'],
-      where: { stream: { creatorId } },
+      where: { creatorId },
       _sum: { threads: true },
       orderBy: { _sum: { threads: 'desc' } },
     });
@@ -310,18 +317,31 @@ growthRouter.get('/top-fans/:creatorId', async (req: Request, res: Response, nex
   try {
     const creatorId = req.params.creatorId;
 
-    const topGifters = await prisma.gift.groupBy({
-      by: ['senderId'],
-      where: { stream: { creatorId } },
-      _sum: { threads: true },
-      _count: true,
-      orderBy: { _sum: { threads: 'desc' } },
-      take: 10,
+    // Score = Σ threads × scoreMultiplier (Double Impact Hour doubles the
+    // SCORE only — payout math everywhere else still sums raw threads).
+    // groupBy can't multiply two columns, so aggregate the rows in memory;
+    // the per-creator gift volume at this scale is small and indexed.
+    const giftRows = await prisma.gift.findMany({
+      where: { creatorId },
+      select: { senderId: true, threads: true, scoreMultiplier: true },
     });
+    const totals = new Map<string, { threads: number; score: number; count: number }>();
+    for (const g of giftRows) {
+      const row = totals.get(g.senderId) || { threads: 0, score: 0, count: 0 };
+      row.threads += g.threads;
+      row.score += g.threads * (g.scoreMultiplier || 1);
+      row.count += 1;
+      totals.set(g.senderId, row);
+    }
+    const topGifters = [...totals.entries()]
+      .map(([senderId, row]) => ({ senderId, ...row }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 10);
 
     const userIds = topGifters.map((g) => g.senderId);
     const users = await prisma.user.findMany({
-      where: { id: { in: userIds } },
+      // Hidden accounts never appear on a public leaderboard.
+      where: { id: { in: userIds }, hiddenFromPublic: false },
       select: { id: true, username: true, displayName: true, avatarUrl: true },
     });
     const userMap = new Map(users.map((u) => [u.id, u]));
@@ -337,22 +357,28 @@ growthRouter.get('/top-fans/:creatorId', async (req: Request, res: Response, nex
       badgeMap.get(b.userId)!.push(b.badge);
     });
 
-    const leaderboard = topGifters.map((g, i) => {
-      const totalThreads = g._sum.threads || 0;
-      let tier = 'supporter';
-      if (totalThreads >= 5000) tier = 'inner_circle';
-      else if (totalThreads >= 1000) tier = 'elite';
-      else if (totalThreads >= 200) tier = 'vip';
+    const leaderboard = topGifters
+      .filter((g) => userMap.has(g.senderId))
+      .map((g, i) => {
+        const totalThreads = g.threads;
+        let tier = 'supporter';
+        if (totalThreads >= 5000) tier = 'inner_circle';
+        else if (totalThreads >= 1000) tier = 'elite';
+        else if (totalThreads >= 200) tier = 'vip';
 
-      return {
-        rank: i + 1,
-        user: userMap.get(g.senderId),
-        totalThreads,
-        giftCount: g._count,
-        tier,
-        badges: badgeMap.get(g.senderId) || [],
-      };
-    });
+        return {
+          rank: i + 1,
+          user: userMap.get(g.senderId),
+          totalThreads,
+          // Additive: `score` is what the ranking used; `threads`/`totalThreads`
+          // stay the payout-true number.
+          threads: totalThreads,
+          score: g.score,
+          giftCount: g.count,
+          tier,
+          badges: badgeMap.get(g.senderId) || [],
+        };
+      });
 
     res.json({ leaderboard });
   } catch (err) {

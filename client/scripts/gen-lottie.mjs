@@ -98,6 +98,47 @@ const ellipseGroup = (dia, [r, g, b]) => ({
   ],
 });
 
+/**
+ * Ring group — an ellipse drawn as a STROKE (no fill) with a trim path, so it
+ * sweeps on like a drawn circle. The Halo's whole identity is this one shape.
+ */
+const ringGroup = (dia, [r, g, b], width, sweepFrom, sweepTo, startFrame, endFrame) => ({
+  ty: 'gr',
+  nm: 'ring',
+  it: [
+    { ty: 'el', d: 1, p: { a: 0, k: [0, 0] }, s: { a: 0, k: [r2(dia), r2(dia)] } },
+    {
+      ty: 'tm',
+      s: { a: 0, k: 0 },
+      e: {
+        a: 1,
+        k: [
+          { t: startFrame, s: [r2(sweepFrom)] },
+          { t: endFrame, s: [r2(sweepTo)] },
+        ],
+      },
+      o: { a: 0, k: 0 },
+      m: 1,
+    },
+    {
+      ty: 'st',
+      c: { a: 0, k: [r, g, b, 1] },
+      o: { a: 0, k: 100 },
+      w: { a: 0, k: r2(width) },
+      lc: 2,
+      lj: 1,
+    },
+    {
+      ty: 'tr',
+      p: { a: 0, k: [0, 0] },
+      a: { a: 0, k: [0, 0] },
+      s: { a: 0, k: [100, 100] },
+      r: { a: 0, k: 0 },
+      o: { a: 0, k: 100 },
+    },
+  ],
+});
+
 // ---------------------------------------------------------------------------
 // Particle layer
 // ---------------------------------------------------------------------------
@@ -216,6 +257,161 @@ const riseLayers = (count, baseRgb) => {
   return layers;
 };
 
+/**
+ * Halo — the Plus gift. A gold ring sweeps on, tilts, hangs, and lets a few
+ * motes rise through it. Play-once, square-safe, no fill anywhere on the ring
+ * itself. Deterministic like every other spec in this file.
+ */
+const haloLayers = (count, baseRgb) => {
+  const layers = [];
+  const highlight = tint(baseRgb);
+
+  // 1 — the halo: a wide gold ring, tilted -16°, sweeping on over 24 frames.
+  layers.push({
+    ddd: 0,
+    ind: 1,
+    ty: 4,
+    nm: 'halo',
+    sr: 1,
+    ks: {
+      o: {
+        a: 1,
+        k: [
+          { t: 0, s: [0] },
+          { t: 8, s: [100] },
+          { t: 66, s: [100] },
+          { t: 90, s: [0] },
+        ],
+      },
+      r: {
+        a: 1,
+        k: [
+          { t: 0, s: [-16] },
+          { t: 90, s: [-6] },
+        ],
+      },
+      p: { a: 0, k: [CX, CY] },
+      a: { a: 0, k: [0, 0] },
+      s: {
+        a: 1,
+        k: [
+          { t: 0, s: [34, 34] },
+          { t: 26, s: [106, 106] },
+          { t: 40, s: [100, 100] },
+          { t: 90, s: [118, 118] },
+        ],
+      },
+    },
+    // squashed vertically so the ring reads as a halo seen on edge, not a circle
+    shapes: [
+      {
+        ty: 'gr',
+        nm: 'tilt',
+        it: [
+          ringGroup(300, baseRgb, 14, 0, 100, 0, 26),
+          {
+            ty: 'tr',
+            p: { a: 0, k: [0, 0] },
+            a: { a: 0, k: [0, 0] },
+            s: { a: 0, k: [100, 46] },
+            r: { a: 0, k: 0 },
+            o: { a: 0, k: 100 },
+          },
+        ],
+      },
+    ],
+    ip: 0,
+    op: 90,
+    st: 0,
+    bm: 0,
+  });
+
+  // 2 — the highlight arc: a thin bright ring sweeping the top-left quadrant.
+  layers.push({
+    ddd: 0,
+    ind: 2,
+    ty: 4,
+    nm: 'arc',
+    sr: 1,
+    ks: {
+      o: {
+        a: 1,
+        k: [
+          { t: 4, s: [0] },
+          { t: 14, s: [100] },
+          { t: 58, s: [70] },
+          { t: 90, s: [0] },
+        ],
+      },
+      r: {
+        a: 1,
+        k: [
+          { t: 0, s: [-16] },
+          { t: 90, s: [-6] },
+        ],
+      },
+      p: { a: 0, k: [CX, CY] },
+      a: { a: 0, k: [0, 0] },
+      s: {
+        a: 1,
+        k: [
+          { t: 0, s: [34, 34] },
+          { t: 26, s: [106, 106] },
+          { t: 40, s: [100, 100] },
+          { t: 90, s: [118, 118] },
+        ],
+      },
+    },
+    shapes: [
+      {
+        ty: 'gr',
+        nm: 'tilt',
+        it: [
+          ringGroup(300, highlight, 5, 0, 34, 4, 30),
+          {
+            ty: 'tr',
+            p: { a: 0, k: [0, 0] },
+            a: { a: 0, k: [0, 0] },
+            s: { a: 0, k: [100, 46] },
+            r: { a: 0, k: 0 },
+            o: { a: 0, k: 100 },
+          },
+        ],
+      },
+    ],
+    ip: 0,
+    op: 90,
+    st: 0,
+    bm: 0,
+  });
+
+  // 3..n — motes rising through the ring, staggered, small, gold.
+  for (let i = 0; i < count; i++) {
+    const st = 12 + Math.round((i / count) * 24);
+    const startX = CX + (rand(i * 3.7 + 5) - 0.5) * 230;
+    const startY = CY + 86 + rand(i + 17) * 40;
+    const endX = startX + (rand(i + 37) - 0.5) * 60;
+    const endY = CY - 120 - rand(i + 57) * 70;
+    const dia = 7 + rand(i + 71) * 7; // 7..14
+    layers.push(
+      particleLayer({
+        ind: i + 3,
+        st,
+        spin: i % 2 === 0 ? 24 : -24,
+        startX,
+        startY,
+        endX,
+        endY,
+        peakScale: 100,
+        endScale: 20,
+        shape: ellipseGroup(dia, i % 3 === 2 ? highlight : baseRgb),
+      })
+    );
+  }
+
+  return layers;
+};
+
 // ---------------------------------------------------------------------------
 // File specs
 // ---------------------------------------------------------------------------
@@ -226,13 +422,20 @@ const SPECS = [
   { file: 'star.json', name: 'star', style: 'burst', count: 20, color: '#FFD84D' },
   { file: 'spotlight.json', name: 'spotlight', style: 'burst', count: 22, color: '#FF7A2F' },
   { file: 'fireworks.json', name: 'fireworks', style: 'burst', count: 30, color: '#F038FF' },
+  // Halo = Be With Me Plus. Gold is the one approved exception for gift art.
+  { file: 'halo.json', name: 'halo', style: 'halo', count: 10, color: '#F5C044' },
   { file: 'entrance-vip.json', name: 'entrance-vip', style: 'burst', count: 18, color: '#7C5CFF' },
   { file: 'entrance-inner.json', name: 'entrance-inner', style: 'burst', count: 20, color: '#FFB020' },
 ];
 
 const buildAnimation = ({ name, style, count, color }) => {
   const rgb = hexToRgb(color);
-  const layers = style === 'burst' ? burstLayers(count, rgb) : riseLayers(count, rgb);
+  const layers =
+    style === 'burst'
+      ? burstLayers(count, rgb)
+      : style === 'halo'
+        ? haloLayers(count, rgb)
+        : riseLayers(count, rgb);
   return {
     v: '5.9.0',
     fr: 60,
@@ -273,7 +476,7 @@ const validate = () => {
     const problems = [];
     try {
       const raw = fs.readFileSync(outPath);
-      if (raw.length >= 60 * 1024) problems.push(`file size ${raw.length} >= 60KB`);
+      if (raw.length > 50 * 1024) problems.push(`file size ${raw.length} > 50KB`);
       const j = JSON.parse(raw.toString());
       for (const k of ['fr', 'op', 'w', 'h']) {
         if (typeof j[k] !== 'number') problems.push(`root.${k} not numeric`);
@@ -295,7 +498,13 @@ const validate = () => {
                 return;
               }
               if (g.it[g.it.length - 1].ty !== 'tr') problems.push(`layer ${li} group ${gi} last item not tr`);
-              if (!g.it.some((s) => s.ty === 'fl')) problems.push(`layer ${li} group ${gi} has no fl`);
+              // A group paints with a fill, a stroke, or nests groups that do
+              // (the Halo's ring is a stroked ellipse — no fill anywhere).
+              const paints = (items) =>
+                items.some(
+                  (s) => s.ty === 'fl' || s.ty === 'st' || (s.ty === 'gr' && Array.isArray(s.it) && paints(s.it))
+                );
+              if (!paints(g.it)) problems.push(`layer ${li} group ${gi} has no fl/st`);
             });
           }
         });

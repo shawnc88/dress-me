@@ -6,6 +6,10 @@ import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
+import { sendModerationAlert } from '../services/email';
+import { getDoubleImpactWindow } from '../services/plus';
+import { threadsToCents } from '../utils/revenue';
+import rateLimit from 'express-rate-limit';
 
 export const creatorRouter = Router();
 
@@ -139,16 +143,18 @@ creatorRouter.get('/suggested', async (req: Request, res: Response, next: NextFu
       category: true,
       user: { select: { username: true, displayName: true, avatarUrl: true } },
     };
+    // Hidden accounts never appear, and a suggestion tile needs a portrait.
+    const visible = { user: { hiddenFromPublic: false, avatarUrl: { not: null } } };
     const matched = cats.length
       ? await prisma.creatorProfile.findMany({
-          where: { category: { in: cats } },
+          where: { category: { in: cats }, ...visible },
           orderBy: { totalEarnings: 'desc' },
           take: 9,
           select,
         })
       : [];
     const fill = await prisma.creatorProfile.findMany({
-      where: { id: { notIn: matched.map(m => m.id) } },
+      where: { id: { notIn: matched.map(m => m.id) }, ...visible },
       orderBy: { totalEarnings: 'desc' },
       take: Math.max(0, 9 - matched.length),
       select,
@@ -173,7 +179,8 @@ creatorRouter.get('/me', authenticate, async (req: Request, res: Response, next:
     });
 
     const giftAgg = await prisma.gift.aggregate({
-      where: { stream: { creatorId: creator.id } },
+      // creatorId, not stream.creatorId — off-live gifts count too
+      where: { creatorId: creator.id },
       _sum: { threads: true },
     });
 
@@ -282,7 +289,7 @@ creatorRouter.get('/analytics', authenticate, async (req: Request, res: Response
     const giftsByType = await prisma.gift.groupBy({
       by: ['giftType'],
       where: {
-        stream: { creatorId: creator.id },
+        creatorId: creator.id, // includes off-live gifts
         createdAt: { gte: sinceDate },
       },
       _sum: { threads: true },
@@ -383,6 +390,212 @@ creatorRouter.get('/stream-key', authenticate, async (req: Request, res: Respons
     });
     if (!creator) throw new AppError(403, 'Creator profile required');
     res.json({ streamKey: creator.streamKey });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── PUT /api/creators/me/double-impact ───────────────────────────────────
+// The creator declares ONE hour a week where a Plus member's gifts count
+// double. Score only — Threads are never minted (BWM-PLUS-GIFTING §2 P4).
+creatorRouter.put('/me/double-impact', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { day, hour, tz } = z.object({
+      day: z.number().int().min(0).max(6).nullable(),
+      hour: z.number().int().min(0).max(23).nullable(),
+      tz: z.string().min(1).max(64).optional(),
+    }).parse(req.body ?? {});
+
+    const creator = await prisma.creatorProfile.findUnique({
+      where: { userId: req.user!.userId },
+      select: { id: true },
+    });
+    if (!creator) throw new AppError(403, 'Creator profile required');
+
+    // Both or neither — a day without an hour isn't a window.
+    const clear = day === null || hour === null;
+
+    // Reject a tz Intl can't resolve, or the window would silently fall back.
+    if (!clear && tz) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date());
+      } catch {
+        throw new AppError(400, `Unknown time zone: ${tz}`);
+      }
+    }
+
+    const updated = await prisma.creatorProfile.update({
+      where: { id: creator.id },
+      data: clear
+        ? { doubleImpactDay: null, doubleImpactHour: null, doubleImpactTz: null }
+        : { doubleImpactDay: day, doubleImpactHour: hour, ...(tz ? { doubleImpactTz: tz } : {}) },
+      select: { doubleImpactDay: true, doubleImpactHour: true, doubleImpactTz: true },
+    });
+
+    res.json({ ...updated, window: getDoubleImpactWindow(updated) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── GET /api/creators/:username/gift-wall ────────────────────────────────
+// Public proof that gifting happens here. Hidden accounts are excluded, and
+// a top gifter needs a real portrait to show up (letter avatars read as bots).
+creatorRouter.get('/:username/gift-wall', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const username = String(req.params.username || '').trim();
+    const user = await prisma.user.findUnique({
+      where: { username },
+      select: { id: true, hiddenFromPublic: true, creatorProfile: { select: { id: true, isLive: true } } },
+    });
+    if (!user || user.hiddenFromPublic || !user.creatorProfile) {
+      throw new AppError(404, 'Creator not found');
+    }
+    const creatorId = user.creatorProfile.id;
+    const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    const [weekGifts, topTypes, liveStream, nextStream] = await Promise.all([
+      prisma.gift.findMany({
+        where: { creatorId, createdAt: { gte: weekAgo } },
+        select: { senderId: true, threads: true, scoreMultiplier: true },
+      }),
+      prisma.gift.groupBy({
+        by: ['giftType'],
+        where: { creatorId, createdAt: { gte: weekAgo } },
+        _count: true,
+        orderBy: { _count: { giftType: 'desc' } },
+        take: 5,
+      }),
+      prisma.stream.findFirst({
+        where: { creatorId, status: 'LIVE' },
+        select: { id: true, title: true },
+      }),
+      prisma.stream.findFirst({
+        where: { creatorId, status: 'SCHEDULED', scheduledFor: { gte: new Date() } },
+        orderBy: { scheduledFor: 'asc' },
+        select: { id: true, title: true, scheduledFor: true },
+      }),
+    ]);
+
+    const weekThreads = weekGifts.reduce((sum, g) => sum + g.threads, 0);
+
+    // All-time top gifters, scored (threads x multiplier) so Double Impact
+    // shows up where fans compete. Payout math still sums raw threads.
+    const gifters = await prisma.gift.findMany({
+      where: { creatorId },
+      select: { senderId: true, threads: true, scoreMultiplier: true },
+    });
+    const totals = new Map<string, { threads: number; score: number }>();
+    for (const g of gifters) {
+      const row = totals.get(g.senderId) || { threads: 0, score: 0 };
+      row.threads += g.threads;
+      row.score += g.threads * (g.scoreMultiplier || 1);
+      totals.set(g.senderId, row);
+    }
+    const ranked = [...totals.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 24);
+    const gifterUsers = ranked.length
+      ? await prisma.user.findMany({
+          where: {
+            id: { in: ranked.map(([id]) => id) },
+            hiddenFromPublic: false,
+            avatarUrl: { not: null },
+            username: { not: { startsWith: 'deleted_' } },
+          },
+          select: { id: true, username: true, displayName: true, avatarUrl: true },
+        })
+      : [];
+    const gifterMap = new Map(gifterUsers.map((u) => [u.id, u]));
+
+    res.json({
+      week: {
+        threads: weekThreads,
+        cents: threadsToCents(weekThreads),
+        fans: new Set(weekGifts.map((g) => g.senderId)).size,
+      },
+      topGifts: topTypes.map((t) => ({ giftType: t.giftType, count: t._count })),
+      topGifters: ranked
+        .map(([id, row]) => {
+          const u = gifterMap.get(id);
+          if (!u) return null;
+          return {
+            userId: u.id,
+            username: u.username,
+            displayName: u.displayName,
+            avatarUrl: u.avatarUrl,
+            threads: row.threads,
+            score: row.score,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 10),
+      live: !!liveStream,
+      liveStreamId: liveStream?.id ?? null,
+      nextShow: nextStream
+        ? { id: nextStream.id, title: nextStream.title, scheduledFor: nextStream.scheduledFor }
+        : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── POST /api/creators/founding-apply ────────────────────────────────────
+// The founding-creator pitch form (pages/founding.tsx). PUBLIC on purpose —
+// almost nobody applying has an account yet — so it is rate-limited per IP
+// and every field is length-capped. It persists the row AND emails the owner,
+// because a founding application that sits unseen for a week is a lost
+// creator (white-glove onboarding is the whole offer).
+const foundingApplyLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, // 1 hour
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { message: 'Too many applications from this network. Try again later.', statusCode: 429 } },
+});
+
+const foundingApplySchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  handle: z.string().trim().min(1).max(200),
+  platform: z.string().trim().min(1).max(200),
+  cityTz: z.string().trim().min(1).max(200),
+  streams: z.string().trim().min(1).max(200),
+  contact: z.string().trim().min(1).max(200),
+  // First-touch utm/referrer blob from the page. Capped on serialize so a
+  // public endpoint can't be used to store arbitrary payloads.
+  attribution: z.record(z.any()).optional(),
+});
+
+creatorRouter.post('/founding-apply', foundingApplyLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = foundingApplySchema.parse(req.body ?? {});
+    const attribution =
+      data.attribution && JSON.stringify(data.attribution).length <= 2000 ? data.attribution : undefined;
+
+    const row = await prisma.foundingApplication.create({
+      data: {
+        name: data.name,
+        handle: data.handle,
+        platform: data.platform,
+        cityTz: data.cityTz,
+        streams: data.streams,
+        contact: data.contact,
+        attribution: attribution as any,
+      },
+      select: { id: true },
+    });
+
+    sendModerationAlert(`FOUNDING APPLICATION \u00b7 ${data.handle}`, [
+      `Name: ${data.name}`,
+      `Handle: ${data.handle}`,
+      `Platform: ${data.platform}`,
+      `City / timezone: ${data.cityTz}`,
+      `Streams: ${data.streams}`,
+      `Contact: ${data.contact}`,
+      attribution ? `Attribution: ${JSON.stringify(attribution)}` : 'Attribution: —',
+      `Application: ${row.id}`,
+    ]).catch(() => {});
+
+    res.status(201).json({ ok: true });
   } catch (err) {
     next(err);
   }

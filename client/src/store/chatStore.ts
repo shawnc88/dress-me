@@ -10,10 +10,13 @@ export interface ChatMessage {
   badge?: string | null; // SUPPORTER, VIP, INNER_CIRCLE
   club?: boolean;        // fan-club member of this room's creator
   level?: number;        // wealth level 0..5 from lifetime gift spend
+  plus?: boolean;        // Be With Me Plus — gold tile, rendered BEFORE the name
   content: string;
   // Gift-specific fields
   giftType?: string;
   threads?: number;
+  quantity?: number;       // ×10 / ×99 multiples
+  scoreMultiplier?: number; // 2 during the creator's Double Impact window
   timestamp: string;
 }
 

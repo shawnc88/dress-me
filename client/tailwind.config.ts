@@ -87,7 +87,13 @@ const config: Config = {
       },
       fontFamily: {
         sans: ['var(--font-inter)', 'Inter', 'system-ui', '-apple-system', 'sans-serif'],
-        display: ['var(--font-playfair)', 'Playfair Display', 'Georgia', 'serif'],
+        // ONE display face with character: Bricolage Grotesque (variable —
+        // opsz 12–96, wdth 75–100, wght 200–800). A grotesque with a hand in
+        // its curves, so it reads editorial rather than sports-poster, and it
+        // is not an AI default. Retired Playfair Display here; the legacy
+        // `--font-playfair` variable is aliased to `--font-display` in
+        // _app.tsx so nothing that still reads it breaks.
+        display: ['var(--font-display)', 'Bricolage Grotesque', 'Inter', 'system-ui', 'sans-serif'],
       },
       // One type scale, enforced. `micro` (11px) is the HARD floor — sub-11px
       // was a Guideline 4 App Review rejection; never go below it.

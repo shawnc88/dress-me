@@ -3,7 +3,7 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { motion } from 'framer-motion';
-import { Shield, ChevronLeft, Search, UserCog, Trash2, Crown, Eye, Star } from 'lucide-react';
+import { Shield, ChevronLeft, Search, UserCog, Trash2, Crown, Eye, EyeOff, Star } from 'lucide-react';
 import { apiFetch } from '@/utils/api';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -16,6 +16,7 @@ interface AdminUser {
   role: string;
   isVerified: boolean;
   threadBalance: number;
+  hiddenFromPublic?: boolean;
   createdAt: string;
   _count: { posts: number; sentGifts: number; chatMessages: number };
 }
@@ -69,6 +70,20 @@ export default function AdminUsers() {
         body: JSON.stringify({ role: newRole }),
       });
       setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role: newRole } : u)));
+    } catch {}
+    setActionLoading(null);
+  }
+
+  // Hide a test/demo account from every public list (search, explore, shelves,
+  // gift walls) without deleting it. Hidden users still log in and use the app.
+  async function toggleHidden(userId: string, hidden: boolean) {
+    setActionLoading(userId);
+    try {
+      await apiFetch(`/api/admin/users/${userId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ hiddenFromPublic: hidden }),
+      });
+      setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, hiddenFromPublic: hidden } : u)));
     } catch {}
     setActionLoading(null);
   }
@@ -179,6 +194,11 @@ export default function AdminUsers() {
                           {isCurrentUser && (
                             <span className="text-[11px] text-decorative">(you)</span>
                           )}
+                          {u.hiddenFromPublic && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border border-white/[0.12] bg-white/[0.05] text-tertiary">
+                              Hidden from public
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-tertiary mt-0.5">@{u.username} &middot; {u.email}</p>
                         <div className="flex items-center gap-3 mt-1 text-[11px] text-decorative">
@@ -203,6 +223,20 @@ export default function AdminUsers() {
                               <option key={r} value={r}>{r}</option>
                             ))}
                           </select>
+
+                          <button
+                            onClick={() => toggleHidden(u.id, !u.hiddenFromPublic)}
+                            disabled={actionLoading === u.id}
+                            className={`p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border transition-all disabled:opacity-40 ${
+                              u.hiddenFromPublic
+                                ? 'bg-amber-400/15 text-amber-300 border-amber-400/30 hover:bg-amber-400/25'
+                                : 'bg-white/[0.04] text-tertiary border-white/[0.08] hover:text-white hover:border-white/[0.16]'
+                            }`}
+                            title={u.hiddenFromPublic ? 'Show in public lists' : 'Hide from public lists (test/demo account)'}
+                            aria-pressed={!!u.hiddenFromPublic}
+                          >
+                            {u.hiddenFromPublic ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
 
                           {currentUser?.role === 'ADMIN' && (
                             <button

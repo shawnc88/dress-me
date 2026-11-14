@@ -1,12 +1,15 @@
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
-import { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
-import { Inter, Playfair_Display } from 'next/font/google';
+import { Inter, Bricolage_Grotesque } from 'next/font/google';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { useNativePush } from '@/hooks/useNativePush';
+import { PlusPaywallSheet } from '@/components/plus/PlusPaywallSheet';
+import { PlusDropMoment } from '@/components/plus/PlusDropMoment';
+import type { PlusSource } from '@/lib/plus';
 import { InstallPrompt } from '@/components/ui/InstallPrompt';
 import { initNativePlugins } from '@/utils/native';
 import { registerServiceWorker } from '@/utils/pwa';
@@ -16,7 +19,13 @@ import { captureFirstTouch } from '@/lib/analytics';
 import '@/styles/globals.css';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
-const playfair = Playfair_Display({ subsets: ['latin'], variable: '--font-playfair' });
+// The app's single display face. Variable, so one file covers the Plus
+// wordmark (wdth 75 / wght 800 / opsz 96), section heads and the drop number.
+const bricolage = Bricolage_Grotesque({
+  subsets: ['latin'],
+  axes: ['opsz', 'wdth'],
+  variable: '--font-display',
+});
 
 // The bottom tab bar lives HERE — once, above the page swap — so switching
 // tabs never unmounts it (no flicker/jump, and the active pill animates
@@ -30,6 +39,7 @@ const TAB_BAR_HIDDEN = new Set([
   '/admin/reports',
   '/admin/users',
   '/become-creator',
+  '/founding',
   '/feed',
   '/invite/[code]',
   '/messages/[id]',
@@ -46,6 +56,24 @@ export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
   // Real APNs registration on native iOS (no-op on web / logged out)
   useNativePush();
+
+  // ─── Plus paywall, mounted once above the page swap ───
+  // Any surface anywhere opens it with openPlusPaywall(source) from lib/plus,
+  // which dispatches `bwm:plus-paywall`. One sheet, one listener, so no lane
+  // has to import another lane's component.
+  const [plusPaywall, setPlusPaywall] = useState<{ open: boolean; source: PlusSource }>({
+    open: false,
+    source: 'manual',
+  });
+
+  useEffect(() => {
+    function onPaywall(e: Event) {
+      const source = ((e as CustomEvent).detail?.source as PlusSource) || 'manual';
+      setPlusPaywall({ open: true, source });
+    }
+    window.addEventListener('bwm:plus-paywall', onPaywall);
+    return () => window.removeEventListener('bwm:plus-paywall', onPaywall);
+  }, []);
   // Hydrate identity once for the whole app: seeds from the localStorage
   // snapshot for instant paint, then refreshes from /api/auth/me.
   useEffect(() => {
@@ -80,11 +108,24 @@ export default function App({ Component, pageProps }: AppProps) {
           content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
         />
       </Head>
-      <div className={`${inter.variable} ${playfair.variable} font-sans`}>
+      <div
+        className={`${inter.variable} ${bricolage.variable} font-sans`}
+        /* Legacy alias: anything still reading --font-playfair now gets the
+           new display face instead of falling back to Georgia. */
+        style={{ ['--font-playfair' as string]: 'var(--font-display)' } as React.CSSProperties}
+      >
         <ErrorBoundary>
           <Component {...pageProps} />
           {/* Native-style drop-down notification banner — global, swipe-up to dismiss */}
           <NotificationBanner />
+          {/* Plus — the paywall any surface can open, and the monthly drop
+              moment (socket-driven, so it has to be mounted app-wide). */}
+          <PlusPaywallSheet
+            isOpen={plusPaywall.open}
+            source={plusPaywall.source}
+            onClose={() => setPlusPaywall((s) => ({ ...s, open: false }))}
+          />
+          <PlusDropMoment />
           {!TAB_BAR_HIDDEN.has(router.pathname) && (
             <BottomTabBar floating={TAB_BAR_FLOATING.has(router.pathname)} />
           )}

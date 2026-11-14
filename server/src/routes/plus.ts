@@ -1,0 +1,282 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { z } from 'zod';
+import Stripe from 'stripe';
+import { prisma } from '../utils/prisma';
+import { authenticate, optionalAuth } from '../middleware/auth';
+import { AppError } from '../middleware/error';
+import { env } from '../config/env';
+import { logger } from '../utils/logger';
+import {
+  APPLE_PLUS_PRODUCTS,
+  PLUS_SALES_ENABLED,
+  ensurePlusPrices,
+  getDoubleImpactWindow,
+  getPlusMe,
+  getPlusSubscription,
+  invalidatePlus,
+} from '../services/plus';
+
+export const plusRouter = Router();
+
+// Same lazy-client pattern as threads.ts / fanSubscriptions.ts — Plus must
+// degrade to 503 rather than crash the process when Stripe isn't configured.
+const stripe = env.STRIPE_SECRET_KEY
+  ? new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-03-31.basil' as any })
+  : null;
+
+/** The sale is gated until gifting has a pulse (spec §6 W2). */
+function assertSalesEnabled() {
+  if (!PLUS_SALES_ENABLED) {
+    throw new AppError(403, 'Plus is not on sale yet.').withCode('PLUS_SALES_DISABLED');
+  }
+}
+
+function requireStripe(): Stripe {
+  if (!stripe) throw new AppError(503, 'Payment provider not configured');
+  return stripe;
+}
+
+// ─── GET /api/plus/me ─────────────────────────────────────────────────────
+
+plusRouter.get('/me', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    res.json(await getPlusMe(req.user!.userId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── POST /api/plus/checkout — Stripe Checkout, mode subscription ─────────
+
+plusRouter.post('/checkout', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    assertSalesEnabled();
+    const { interval, source } = z
+      .object({
+        interval: z.enum(['month', 'year']).optional(),
+        source: z.string().max(40).optional(),
+      })
+      .parse(req.body ?? {});
+    const chosen = interval || 'month';
+    const client = requireStripe();
+
+    const existing = await getPlusSubscription(req.user!.userId);
+    if (existing && existing.status === 'ACTIVE' && !existing.cancelAtPeriodEnd) {
+      throw new AppError(400, 'You already have Plus.').withCode('ALREADY_PLUS');
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.userId },
+      select: { email: true },
+    });
+
+    // Prices do not exist in the dashboard — they're created on first use and
+    // found by lookup_key after that.
+    const prices = await ensurePlusPrices(client);
+    const priceId = chosen === 'year' ? prices.yearly : prices.monthly;
+
+    const clientUrl = env.CLIENT_URL || 'https://bewithme.live';
+    const metadata = {
+      kind: 'plus',
+      userId: req.user!.userId,
+      interval: chosen,
+      ...(source ? { source } : {}),
+    };
+
+    const session = await client.checkout.sessions.create({
+      mode: 'subscription',
+      payment_method_types: ['card'],
+      line_items: [{ price: priceId, quantity: 1 }],
+      ...(user?.email ? { customer_email: user.email } : {}),
+      metadata,
+      // The subscription carries the same metadata so every later
+      // subscription.* / invoice.* event can be routed back to Plus.
+      subscription_data: { metadata },
+      success_url: `${clientUrl}/payment/success?type=plus`,
+      cancel_url: `${clientUrl}/payment/cancel`,
+    });
+
+    logger.info(`Plus checkout created: ${session.id} user=${req.user!.userId} interval=${chosen}`);
+    res.json({ sessionId: session.id, url: session.url });
+  } catch (err: any) {
+    if (err instanceof AppError) return next(err);
+    logger.error(`Plus checkout error: ${err?.message}`);
+    next(new AppError(err?.statusCode || 500, err?.message || 'Checkout failed'));
+  }
+});
+
+// ─── POST /api/plus/cancel · POST /api/plus/resume ────────────────────────
+
+async function setCancelAtPeriodEnd(userId: string, cancel: boolean) {
+  const sub = await getPlusSubscription(userId);
+  if (!sub) throw new AppError(404, 'No Plus membership found');
+  if (sub.provider === 'APPLE_IAP') {
+    // Apple owns the renewal switch; changing it here would desync the badge.
+    throw new AppError(409, 'Manage this membership in the App Store.').withCode('MANAGE_IN_APP_STORE');
+  }
+  if (stripe && sub.providerSubscriptionId) {
+    await stripe.subscriptions.update(sub.providerSubscriptionId, { cancel_at_period_end: cancel });
+  }
+  const updated = await prisma.subscription.update({
+    where: { userId },
+    data: { cancelAtPeriodEnd: cancel },
+    select: { cancelAtPeriodEnd: true, currentPeriodEnd: true },
+  });
+  invalidatePlus(userId);
+  return updated;
+}
+
+plusRouter.post('/cancel', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updated = await setCancelAtPeriodEnd(req.user!.userId, true);
+    res.json({
+      ok: true,
+      cancelAtPeriodEnd: true,
+      currentPeriodEnd: updated.currentPeriodEnd ? updated.currentPeriodEnd.toISOString() : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+plusRouter.post('/resume', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const updated = await setCancelAtPeriodEnd(req.user!.userId, false);
+    res.json({
+      ok: true,
+      cancelAtPeriodEnd: false,
+      currentPeriodEnd: updated.currentPeriodEnd ? updated.currentPeriodEnd.toISOString() : null,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── POST /api/plus/prepare-iap ───────────────────────────────────────────
+//
+// StoreKit 2 requires appAccountToken to be a UUID, so the mapping
+// (token → user) must live in our DB before the purchase — same flow as
+// fanSubscriptions /prepare-iap. The client may send its own UUID; if it
+// doesn't, we mint one and hand it back.
+
+plusRouter.post('/prepare-iap', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    assertSalesEnabled();
+    const { productId, appAccountToken } = z
+      .object({
+        productId: z.enum(['bwm_plus_monthly', 'bwm_plus_yearly']),
+        appAccountToken: z.string().uuid().optional(),
+      })
+      .parse(req.body ?? {});
+
+    const token = appAccountToken || (await import('crypto')).randomUUID();
+    const interval = APPLE_PLUS_PRODUCTS[productId];
+    const userId = req.user!.userId;
+
+    const existing = await prisma.subscription.findUnique({ where: { userId } });
+
+    if (existing && existing.tier === 'PLUS' && existing.status === 'ACTIVE') {
+      // Renewal / plan change — just attach the new token.
+      await prisma.subscription.update({
+        where: { userId },
+        data: { appleAccountToken: token, billingInterval: interval, provider: 'APPLE_IAP' },
+      });
+    } else {
+      await prisma.subscription.upsert({
+        where: { userId },
+        update: {
+          tier: 'PLUS',
+          status: 'INCOMPLETE',
+          provider: 'APPLE_IAP',
+          billingInterval: interval,
+          appleAccountToken: token,
+        },
+        create: {
+          userId,
+          tier: 'PLUS',
+          status: 'INCOMPLETE',
+          provider: 'APPLE_IAP',
+          billingInterval: interval,
+          appleAccountToken: token,
+        },
+      });
+    }
+
+    invalidatePlus(userId);
+    logger.info(`Plus IAP prepared: user=${userId}, product=${productId}, token=${token}`);
+    res.status(201).json({ ok: true, appAccountToken: token });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── Double Impact Hour ───────────────────────────────────────────────────
+
+// GET /api/plus/double-impact?creatorId=  (public — the in-room badge needs it)
+plusRouter.get('/double-impact', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const creatorId = String(req.query.creatorId || '').trim();
+    if (!creatorId) throw new AppError(400, 'creatorId required');
+
+    const creator = await prisma.creatorProfile.findUnique({
+      where: { id: creatorId },
+      select: { doubleImpactDay: true, doubleImpactHour: true, doubleImpactTz: true },
+    });
+    res.json(getDoubleImpactWindow(creator));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/plus/double-impact/upcoming — windows for creators the user follows
+plusRouter.get('/double-impact/upcoming', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const follows = await prisma.userFollow.findMany({
+      where: { followerId: req.user!.userId },
+      select: { creatorId: true },
+      take: 500,
+    });
+    if (follows.length === 0) return res.json([]);
+
+    const creators = await prisma.creatorProfile.findMany({
+      where: {
+        id: { in: follows.map((f) => f.creatorId) },
+        doubleImpactDay: { not: null },
+        doubleImpactHour: { not: null },
+        user: { hiddenFromPublic: false },
+      },
+      select: {
+        id: true,
+        doubleImpactDay: true,
+        doubleImpactHour: true,
+        doubleImpactTz: true,
+        user: { select: { username: true, displayName: true, avatarUrl: true } },
+      },
+    });
+
+    const now = new Date();
+    const horizon = now.getTime() + 7 * 24 * 60 * 60 * 1000;
+    const items = creators
+      .map((c) => {
+        const w = getDoubleImpactWindow(c, now);
+        if (!w.startsAt) return null;
+        if (new Date(w.startsAt).getTime() > horizon) return null;
+        return {
+          creatorId: c.id,
+          username: c.user?.username ?? null,
+          displayName: c.user?.displayName ?? null,
+          avatarUrl: c.user?.avatarUrl ?? null,
+          startsAt: w.startsAt,
+          endsAt: w.endsAt,
+          label: w.label,
+          active: w.active,
+        };
+      })
+      .filter(Boolean) as Array<{ startsAt: string }>;
+
+    items.sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+    res.json(items);
+  } catch (err) {
+    next(err);
+  }
+});

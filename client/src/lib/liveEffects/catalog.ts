@@ -49,6 +49,12 @@ export interface GiftDef {
   color: string;
   /** Celebration-ladder rung — drives overlay treatment + haptics. */
   intensity: GiftIntensity;
+  /**
+   * Entitlement gate — Be With Me Plus members only. The server is
+   * authoritative (PLUS_ONLY_GIFTS → 403 PLUS_REQUIRED); this flag only
+   * decides whether the tile renders locked or live.
+   */
+  plusOnly?: boolean;
 }
 
 /**
@@ -63,8 +69,14 @@ export const GIFTS: GiftDef[] = [
   { id: 'spotlight', label: 'Spotlight', emoji: '🔥', cost: 200,  tier: 'silver', renderer: 'lottie', r3f: 'explosion', color: '#FF7A2F', intensity: 'sweep' },
   { id: 'fireworks', label: 'Fireworks', emoji: '🎆', cost: 300,  tier: 'silver', renderer: 'lottie', r3f: 'explosion', color: '#F038FF', intensity: 'sweep' },
   { id: 'crown',     label: 'Crown',     emoji: '👑', cost: 500,  tier: 'gold',   renderer: 'r3f', r3f: 'explosion', color: '#FFB020', intensity: 'takeover' },
+  // Halo — the Plus signature object. Gold is the approved exception to
+  // "gift art uses the other hues": Halo IS Plus. Lottie, not r3f.
+  { id: 'halo',      label: 'Halo',      emoji: '😇', cost: 750,  tier: 'gold',   renderer: 'lottie', r3f: 'explosion', color: '#F5C044', intensity: 'takeover', plusOnly: true },
   { id: 'diamond',   label: 'Diamond',   emoji: '💎', cost: 1000, tier: 'gold',   renderer: 'r3f', r3f: 'diamond',   color: '#22E0D6', intensity: 'takeover-pin' },
 ];
+
+/** Panel order — price ascending. The ladder has to read as a ladder. */
+export const GIFTS_BY_COST: GiftDef[] = [...GIFTS].sort((a, b) => a.cost - b.cost);
 
 const GIFT_BY_ID: Record<string, GiftDef> = Object.fromEntries(GIFTS.map((g) => [g.id, g]));
 

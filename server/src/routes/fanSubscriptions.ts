@@ -8,6 +8,11 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { verifyAppleNotification, verifyAppleTransaction } from '../services/appleIap';
 import { creatorNetCents } from '../utils/revenue';
+import {
+  handlePlusAppleNotification,
+  handlePlusStripeEvent,
+  isApplePlusProduct,
+} from '../services/plus';
 
 export const fanSubscriptionRouter = Router();
 
@@ -520,6 +525,21 @@ fanSubscriptionRouter.post(
     }
 
     try {
+      // ─── Be With Me Plus rides this same webhook ──────────────────────
+      // Plus events are tagged metadata.kind = 'plus' (set on both the
+      // Checkout Session and the Subscription in routes/plus.ts), so they
+      // never collide with fan_subscription events below. Handled first and
+      // returned early; the fan-subscription switch is untouched.
+      const plusHandled = await handlePlusStripeEvent(event);
+      if (plusHandled) {
+        if (eventId) {
+          await prisma.webhookEventLog.create({
+            data: { id: eventId, provider: 'stripe', eventType: event.type },
+          }).catch(() => {});
+        }
+        return res.json({ received: true, plus: true });
+      }
+
       switch (event.type) {
         case 'customer.subscription.created':
         case 'customer.subscription.updated': {
@@ -780,6 +800,26 @@ fanSubscriptionRouter.post(
       if (existing) {
         logger.info(`Apple webhook event ${eventId} already processed`);
         return res.json({ received: true, duplicate: true });
+      }
+
+      // ─── Be With Me Plus rides this handler too ───────────────────────
+      // Plus lives in its own ASC subscription group (bwm_plus_*), so it is
+      // never in APPLE_PRODUCT_TIER_MAP and would be dropped as "unknown
+      // product" below. Branch it out early; all Plus logic is in
+      // services/plus.ts so this file keeps its shape.
+      if (isApplePlusProduct(productId)) {
+        await handlePlusAppleNotification({
+          notificationType,
+          subtype,
+          productId,
+          originalTransactionId,
+          expiresDate,
+          appAccountToken,
+        });
+        await prisma.webhookEventLog.create({
+          data: { id: eventId, provider: 'apple', eventType: `${notificationType}_${subtype || ''}` },
+        }).catch(() => {});
+        return res.json({ received: true, plus: true });
       }
 
       // Map Apple product ID to tier

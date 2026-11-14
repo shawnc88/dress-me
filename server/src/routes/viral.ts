@@ -139,29 +139,45 @@ viralRouter.get('/stats', authenticate, async (req: Request, res: Response, next
 // GET /api/viral/leaderboard — Gift leaderboard for a stream
 viralRouter.get('/leaderboard/:streamId', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const gifts = await prisma.gift.groupBy({
-      by: ['senderId'],
+    // Ranked by SCORE = Σ threads × scoreMultiplier, so Double Impact Hour
+    // shows up exactly where fans compete. `threads`/`totalThreads` stay the
+    // payout-true number. groupBy can't multiply two columns, so the rows are
+    // folded in memory (one stream's gifts, indexed by streamId).
+    const giftRows = await prisma.gift.findMany({
       where: { streamId: req.params.streamId },
-      _sum: { threads: true },
-      _count: true,
-      orderBy: { _sum: { threads: 'desc' } },
-      take: 10,
+      select: { senderId: true, threads: true, scoreMultiplier: true },
     });
+    const totals = new Map<string, { threads: number; score: number; count: number }>();
+    for (const g of giftRows) {
+      const row = totals.get(g.senderId) || { threads: 0, score: 0, count: 0 };
+      row.threads += g.threads;
+      row.score += g.threads * (g.scoreMultiplier || 1);
+      row.count += 1;
+      totals.set(g.senderId, row);
+    }
+    const gifts = [...totals.entries()]
+      .map(([senderId, row]) => ({ senderId, ...row }))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 10);
 
-    // Get user details
+    // Get user details — hidden accounts never appear on a public board.
     const userIds = gifts.map(g => g.senderId);
     const users = await prisma.user.findMany({
-      where: { id: { in: userIds } },
+      where: { id: { in: userIds }, hiddenFromPublic: false },
       select: { id: true, username: true, displayName: true, avatarUrl: true },
     });
     const userMap = new Map(users.map(u => [u.id, u]));
 
-    const leaderboard = gifts.map((g, i) => ({
-      rank: i + 1,
-      user: userMap.get(g.senderId) || { username: 'unknown', displayName: 'Unknown' },
-      totalThreads: g._sum.threads || 0,
-      giftCount: g._count,
-    }));
+    const leaderboard = gifts
+      .filter(g => userMap.has(g.senderId))
+      .map((g, i) => ({
+        rank: i + 1,
+        user: userMap.get(g.senderId) || { username: 'unknown', displayName: 'Unknown' },
+        totalThreads: g.threads,
+        threads: g.threads,
+        score: g.score,
+        giftCount: g.count,
+      }));
 
     res.json({ leaderboard });
   } catch (err) {

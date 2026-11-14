@@ -83,7 +83,9 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
         role: true,
         createdAt: true,
         creatorProfile: {
-          select: { id: true, category: true, isLive: true, totalEarnings: true },
+          // isOnboarded gates the off-live Gift button: Threads piling up on
+          // someone with no payout method is a liability we can't settle.
+          select: { id: true, category: true, isLive: true, isOnboarded: true, totalEarnings: true },
         },
       },
     });

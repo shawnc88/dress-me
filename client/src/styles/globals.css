@@ -397,21 +397,105 @@
       linear-gradient(180deg, #0D0B18 0%, #07060E 100%);
   }
 
-  /* Editorial display heading — the couture voice */
+  /* Editorial display heading — the couture voice. The display face is
+     Bricolage Grotesque (variable: opsz 12–96, wdth 75–100, wght 200–800);
+     it ships normal-only, so this sets width + optical size instead of the
+     old synthetic italic. */
   .editorial {
     @apply font-display tracking-editorial;
-    font-style: italic;
+    font-variation-settings: 'wdth' 85, 'opsz' 48;
     line-height: 0.98;
   }
 
-  /* Molten-gold hairline text (creator names, tier labels) */
-  .text-couture-gold {
+  /* Molten-gold hairline text (creator names, tier labels).
+     .text-plus-gold is the Plus alias — SAME gradient, so the wordmark, the
+     badge and every gold label in the app read as one metal. */
+  .text-couture-gold,
+  .text-plus-gold {
     background: linear-gradient(100deg, #FFE9BE 0%, #F5C044 30%, #FFF3D6 50%, #F5C044 70%, #D99B21 100%);
     background-size: 200% auto;
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
     animation: goldShimmer 5s linear infinite;
+  }
+
+  /* ─── Be With Me PLUS ───
+     One face, one metal, one filled badge. The display face at width 75 /
+     weight 800 is the Plus voice and nothing else in the app sets it. */
+
+  /* The wordmark setting. Never render below 28px — under that the face
+     loses its character and the tile should be used instead. */
+  .font-plus {
+    @apply font-display;
+    font-stretch: 75%;
+    font-variation-settings: 'wdth' 75, 'opsz' 96;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    line-height: 0.9;
+  }
+
+  /* The ONLY solid-fill badge surface in the app: molten gold, dark ink —
+     the same signature as .btn-couture. Plus literally wears the CTA.
+     Standing rule: no other badge or tier pill may ever be a solid fill. */
+  .plus-tile {
+    background: linear-gradient(135deg, #FFD98E 0%, #F5C044 55%, #EE9E28 100%);
+    color: #2A1804;
+    box-shadow: 0 0 0 1px rgba(255, 217, 142, 0.3) inset;
+  }
+
+  /* The membership card — a metal card, not a glass panel: gold hairline
+     drawn with a mask so the border itself is a gradient, warm bloom off the
+     top-right corner. Children need `relative` to sit above ::after. */
+  .plus-metal-card {
+    position: relative;
+    overflow: hidden;
+    border-radius: 24px;
+    background: linear-gradient(160deg, #1A1426 0%, #0F0C1C 55%, #140F24 100%);
+  }
+  .plus-metal-card::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    padding: 1px;
+    background: linear-gradient(120deg, rgba(245,192,68,0.75), rgba(255,255,255,0.08) 40%, rgba(245,192,68,0.25) 75%, rgba(255,217,142,0.6));
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .plus-metal-card::after {
+    content: '';
+    position: absolute;
+    top: -40px;
+    right: -30px;
+    width: 170px;
+    height: 170px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(245,192,68,0.22), transparent 70%);
+    pointer-events: none;
+  }
+
+  /* The gold stage rule — drawn under a Plus member's entrance pill, and the
+     divider under the Plus wordmark on the manage page. Decorative: it draws
+     from the centre, and renders static at full width under reduced motion. */
+  .plus-stage-rule {
+    height: 1.5px;
+    width: 210px;
+    max-width: 100%;
+    border-radius: 2px;
+    background: linear-gradient(90deg, transparent, #FFD98E 20%, #F5C044 50%, #FFD98E 80%, transparent);
+    box-shadow: 0 0 10px rgba(245, 192, 68, 0.7);
+    transform-origin: center;
+    animation: plusRuleDraw 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s both;
+  }
+
+  @keyframes plusRuleDraw {
+    0% { transform: scaleX(0); opacity: 0; }
+    100% { transform: scaleX(1); opacity: 1; }
   }
 
   /* Couture glass — deeper, warmer, gold-hairline framed */
@@ -634,8 +718,16 @@ a, button, input, select, textarea, [role="button"] {
   .animate-glow-breathe,
   .animate-float,
   .text-couture-gold,
+  .text-plus-gold,
   .ring-creator {
     animation: none !important;
+  }
+  /* The stage rule is decorative, but hiding it would leave a gap under the
+     entrance pill — render it at its final width instead. */
+  .plus-stage-rule {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
   }
   /* Purely decorative pseudo-elements — safe to hide entirely. */
   .btn-couture::after,
@@ -645,7 +737,8 @@ a, button, input, select, textarea, [role="button"] {
     animation: none !important;
     opacity: 0 !important;
   }
-  .text-couture-gold {
+  .text-couture-gold,
+  .text-plus-gold {
     background-position: 50% 50%;
   }
   html { scroll-behavior: auto; }

@@ -112,10 +112,23 @@ export const THREAD_PRODUCT_MAP: Record<string, number> = {
   threads_11500: 8000,
 };
 
+// Be With Me Plus — the platform membership (NOT a creator membership).
+// It MUST live in its own App Store Connect subscription group: Apple allows
+// one active subscription per group per Apple ID, so putting Plus in a
+// membership slot group (bwm2_*, bwm_s2..s5_*) would make buying Plus
+// *replace* whichever creator membership the fan already has.
+export const PLUS_PRODUCT_IDS = [
+  'bwm_plus_monthly',
+  'bwm_plus_yearly',
+] as const;
+
+export const PLUS_MONTHLY_PRODUCT_ID = 'bwm_plus_monthly';
+
 // Combined product IDs for loading
 export const PRODUCT_IDS = [
   ...SUBSCRIPTION_PRODUCT_IDS,
   ...THREAD_PRODUCT_IDS,
+  ...PLUS_PRODUCT_IDS,
 ] as const;
 
 // Map product IDs to tier names and billing intervals.
@@ -218,6 +231,11 @@ export function isIAPAvailable(): boolean {
   return Capacitor.getPlatform() === 'ios' && StoreKit !== null;
 }
 
+// The last successful getProducts() result. Lets any caller ask "did
+// StoreKit return product X?" without going through the zustand store (which
+// a hook in lib/plus.ts cannot import without dragging React state in).
+let lastLoadedProducts: StoreKitProduct[] = [];
+
 /**
  * Load subscription products from Apple.
  */
@@ -225,7 +243,8 @@ export async function loadProducts(): Promise<StoreKitProduct[]> {
   if (!StoreKit) return [];
   try {
     const result = await StoreKit.getProducts({ productIds: [...PRODUCT_IDS] });
-    return result.products || [];
+    lastLoadedProducts = result.products || [];
+    return lastLoadedProducts;
   } catch (err) {
     console.error('Failed to load IAP products:', err);
     return [];
@@ -281,6 +300,127 @@ export async function purchaseProduct(
   return result;
 }
 
+
+// ─── Be With Me Plus ────────────────────────────────────────────────────────
+// Everything below mirrors the creator-membership flow above
+// (prepare-iap → StoreKit → server verify), with two differences: the server
+// mints the appAccountToken (there is no creator/tier to bind), and the
+// product is checked for existence before any Plus UI is shown — until
+// `bwm_plus_monthly` is approved in App Store Connect, StoreKit returns
+// nothing for it and every Plus purchase path on iOS hides itself.
+
+/** The Plus product StoreKit actually returned, if any. */
+export function getPlusProduct(
+  productId: string = PLUS_MONTHLY_PRODUCT_ID,
+): StoreKitProduct | undefined {
+  return lastLoadedProducts.find(p => p.id === productId);
+}
+
+/**
+ * Is there a real, purchasable Plus product on this device? False on web and
+ * on any iOS build whose ASC product isn't approved yet. Synchronous — call
+ * `ensurePlusProductLoaded()` first if products may not be loaded.
+ */
+export function isPlusProductAvailable(
+  productId: string = PLUS_MONTHLY_PRODUCT_ID,
+): boolean {
+  return !!getPlusProduct(productId);
+}
+
+/** Load products if needed, then answer `isPlusProductAvailable()`. */
+export async function ensurePlusProductLoaded(
+  productId: string = PLUS_MONTHLY_PRODUCT_ID,
+): Promise<boolean> {
+  if (!isIAPAvailable()) return false;
+  if (lastLoadedProducts.length === 0) await loadProducts();
+  return isPlusProductAvailable(productId);
+}
+
+/**
+ * Buy Be With Me Plus through StoreKit.
+ *
+ * Flow (mirror of purchaseProduct):
+ *   1. POST /api/plus/prepare-iap → the server persists
+ *      (appAccountToken → userId, productId) and returns the token,
+ *   2. StoreKit.purchase with that token,
+ *   3. hand the signed transaction to the server so Plus turns on now instead
+ *      of whenever Apple's webhook arrives (the webhook is still the source
+ *      of truth, so a failed verify is logged, never fatal).
+ */
+export async function purchasePlus(
+  productId: string = PLUS_MONTHLY_PRODUCT_ID,
+): Promise<{ status: string; transaction?: StoreKitTransaction }> {
+  if (!StoreKit) {
+    throw new Error('In-App Purchases not available on this platform');
+  }
+
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  if (!token) throw new Error('Not authenticated');
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
+  const prepRes = await fetch(`${API_URL}/api/plus/prepare-iap`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ productId }),
+  });
+  if (!prepRes.ok) {
+    const msg = await prepRes.json().catch(() => ({}));
+    throw new Error(msg?.error?.message || 'Failed to prepare the Plus purchase');
+  }
+  const prep = await prepRes.json().catch(() => ({} as any));
+  // The server owns the token; fall back to a local UUID only if it didn't
+  // send one, so StoreKit still gets a well-formed value.
+  const appAccountToken: string = prep?.appAccountToken || generateRandomUUID();
+
+  const result = await StoreKit.purchase({ productId, appAccountToken });
+
+  if (result.status === 'success' && result.transaction) {
+    try {
+      await verifyPlusTransaction(result.transaction);
+    } catch (err) {
+      console.error('Failed to verify Plus purchase (Apple webhook will catch up):', err);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Hand a Plus StoreKit transaction to the server for verification.
+ * Shares the subscription restore endpoint — the server maps
+ * `bwm_plus_*` product ids to the PLUS tier, so no creatorId is sent.
+ */
+export async function verifyPlusTransaction(tx: StoreKitTransaction): Promise<void> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  if (!token) throw new Error('Not authenticated');
+  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
+  const res = await fetch(`${API_URL}/api/fan-subscriptions/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      signedTransactions: [{ signedTransaction: tx.signedTransactionInfo ?? tx }],
+    }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({} as any));
+    throw new Error(data?.error?.message || 'Plus verification failed');
+  }
+}
+
+/**
+ * Restore a previously-bought Plus subscription. Returns true when a Plus
+ * transaction was found and accepted by the server.
+ */
+export async function restorePlus(): Promise<boolean> {
+  const transactions = await restorePurchases();
+  const plusTx = transactions.filter(t => (PLUS_PRODUCT_IDS as readonly string[]).includes(t.productId));
+  if (plusTx.length === 0) return false;
+  for (const tx of plusTx) {
+    await verifyPlusTransaction(tx);
+  }
+  return true;
+}
 
 /**
  * Purchase threads (consumable IAP).

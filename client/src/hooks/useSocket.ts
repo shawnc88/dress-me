@@ -52,9 +52,12 @@ export function useStreamSocket(streamId: string | undefined, token: string | nu
         badge: data.senderTier,
         club: data.senderClub,
         level: data.senderLevel,
+        plus: data.senderPlus,
         content: data.message || '',
         giftType: data.giftType,
         threads: data.threads,
+        quantity: data.quantity,
+        scoreMultiplier: data.scoreMultiplier,
         timestamp: new Date().toISOString(),
       });
     };

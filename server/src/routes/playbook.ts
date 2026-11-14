@@ -386,7 +386,7 @@ playbookRouter.get('/stats', authenticate, async (req: Request, res: Response, n
     // Earnings this week (gifts received in threads, converted to USD)
     const weekGifts = await prisma.gift.aggregate({
       where: {
-        stream: { creatorId: creator.id },
+        creatorId: creator.id, // includes off-live gifts
         createdAt: { gte: weekStart },
       },
       _sum: { threads: true },

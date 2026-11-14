@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { Heart, MessageCircle, Share2 } from 'lucide-react';
+import { Heart, MessageCircle, Share2, Gift } from 'lucide-react';
 
 interface ReelActionsProps {
   liked: boolean;
@@ -11,6 +11,10 @@ interface ReelActionsProps {
   onShare: () => void;
   onFollow: () => void;
   showFollow?: boolean;
+  /** Omitted when this creator can't receive gifts — the rail then has no Gift rung. */
+  onGift?: () => void;
+  /** Only rendered when the reel payload actually carries a gift total. */
+  giftCount?: number;
 }
 
 function formatCount(n: number): string {
@@ -19,7 +23,7 @@ function formatCount(n: number): string {
   return String(n);
 }
 
-export function ReelActions({ liked, likesCount, commentsCount, sharesCount, onLike, onComment, onShare }: ReelActionsProps) {
+export function ReelActions({ liked, likesCount, commentsCount, sharesCount, onLike, onComment, onShare, onGift, giftCount }: ReelActionsProps) {
   return (
     <div className="flex flex-col items-center gap-5">
       {/* Like — min 44px tap target, glimmer on touch */}
@@ -67,6 +71,21 @@ export function ReelActions({ liked, likesCount, commentsCount, sharesCount, onL
         <Share2 className="w-6 h-6 text-accent-green" />
         <span className="text-[11px] text-primary font-semibold">{formatCount(sharesCount)}</span>
       </motion.button>
+
+      {/* Gift — sends to the creator whether or not they're live */}
+      {onGift && (
+        <motion.button
+          whileTap={{ scale: 0.8 }}
+          onClick={onGift}
+          className="flex flex-col items-center gap-1 min-w-[44px] min-h-[44px] justify-center glimmer rounded-2xl overflow-hidden"
+          aria-label="Send a gift"
+        >
+          <Gift className="w-6 h-6 text-accent-amber" />
+          {typeof giftCount === 'number' && (
+            <span className="text-[11px] text-primary font-semibold">{formatCount(giftCount)}</span>
+          )}
+        </motion.button>
+      )}
     </div>
   );
 }

@@ -137,6 +137,7 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
         avatarUrl: true,
         role: true,
         isVerified: true,
+        hiddenFromPublic: true,
         threadBalance: true,
         createdAt: true,
         _count: { select: { posts: true, sentGifts: true, chatMessages: true } },
@@ -153,6 +154,27 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
       users: items,
       nextCursor: hasMore ? items[items.length - 1].id : null,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PATCH /api/admin/users/:id — curation flags. Hidden users still log in and
+// use the app normally; they just stop appearing in public lists. ADMIN or
+// MODERATOR, same guard as the role patch (adminRouter.use above).
+adminRouter.patch('/users/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { hiddenFromPublic } = z.object({
+      hiddenFromPublic: z.boolean(),
+    }).parse(req.body ?? {});
+
+    const user = await prisma.user.update({
+      where: { id: req.params.id },
+      data: { hiddenFromPublic },
+      select: { id: true, username: true, displayName: true, hiddenFromPublic: true },
+    });
+
+    res.json({ user });
   } catch (err) {
     next(err);
   }
@@ -417,6 +439,21 @@ adminRouter.post('/payouts/:id/reject', async (req: Request, res: Response, next
 });
 
 // ─── Featured shelf (hand-curated Explore/editorial slots) ─────────────────
+
+// GET /api/admin/founding-applications — the founding-creator inbox,
+// newest first. Public form writes; only staff read it.
+adminRouter.get('/founding-applications', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const limit = Math.min(parseInt(req.query.limit as string) || 100, 200);
+    const applications = await prisma.foundingApplication.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    res.json({ applications });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // GET /api/admin/featured — current ordered list + creator info
 adminRouter.get('/featured', async (_req: Request, res: Response, next: NextFunction) => {

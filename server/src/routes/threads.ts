@@ -9,9 +9,10 @@ import { logger } from '../utils/logger';
 import { verifyAppleTransaction } from '../services/appleIap';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { notifyGiftReceived } from '../services/notifications';
-import { CREATOR_PAYOUT_RATE } from '../utils/revenue'; // 210 threads = $1
+import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue'; // 210 threads = $1
 import { getViewerFlair } from '../services/viewerFlair';
 import { sendModerationAlert } from '../services/email';
+import { OFFLIVE_HOLD_DAYS, handlePlusStripeEvent, isPlus, scoreMultiplierFor } from '../services/plus';
 
 export const threadRouter = Router();
 
@@ -63,8 +64,46 @@ const GIFT_PRICE_BY_TYPE: Record<string, number> = {
   spotlight: 200,
   fireworks: 300, // the "statement without $5" rung — 200→500 was too big a jump
   crown: 500,
+  halo: 750,      // Plus-exclusive; closes the 500→1000 cliff
   diamond: 1000,
 };
+
+/**
+ * Entitlement-gated gifts. The route only ever rejected UNKNOWN types, so
+ * adding `halo: 750` without this list would make the Plus-exclusive gift
+ * sendable by anyone with the Threads. Server-side check, never the client's.
+ */
+const PLUS_ONLY_GIFTS = ['halo'];
+
+/** Multi-send steps. Anything else is a client bug or an attack. */
+const GIFT_QUANTITIES = [1, 10, 99] as const;
+
+/** Where a gift was sent from. 'live' is the only one that needs a LIVE stream. */
+const GIFT_SURFACES = ['live', 'profile', 'reel', 'dm', 'replay'] as const;
+type GiftSurface = (typeof GIFT_SURFACES)[number];
+
+/** Threads a creator has received but can't withdraw yet (off-live hold). */
+async function heldThreadsFor(
+  creatorId: string,
+  client: { gift: { aggregate: Function; findFirst: Function } } = prisma as any,
+): Promise<{ heldThreads: number; nextClearAt: string | null }> {
+  const now = new Date();
+  const [agg, next] = await Promise.all([
+    client.gift.aggregate({
+      where: { creatorId, holdUntil: { gt: now } },
+      _sum: { threads: true },
+    }),
+    client.gift.findFirst({
+      where: { creatorId, holdUntil: { gt: now } },
+      orderBy: { holdUntil: 'asc' },
+      select: { holdUntil: true },
+    }),
+  ]);
+  return {
+    heldThreads: agg._sum.threads || 0,
+    nextClearAt: next?.holdUntil ? next.holdUntil.toISOString() : null,
+  };
+}
 
 // Get thread packages
 threadRouter.get('/packages', (_req: Request, res: Response) => {
@@ -293,6 +332,23 @@ threadRouter.post('/webhook', async (req: Request, res: Response) => {
     }
   }
 
+  // Plus subscription events may land on EITHER configured Stripe endpoint.
+  // Both routes share the WebhookEventLog guard, so handling Plus here too is
+  // idempotent and means a single-endpoint Stripe config still works.
+  try {
+    const plusHandled = await handlePlusStripeEvent(event);
+    if (plusHandled) {
+      if (eventId) {
+        await prisma.webhookEventLog.create({
+          data: { id: eventId, provider: 'stripe', eventType: event.type },
+        }).catch(() => {});
+      }
+      return res.json({ received: true, plus: true });
+    }
+  } catch (err: any) {
+    logger.error(`Plus webhook branch error: ${err?.message || err}`);
+  }
+
   if (event.type === 'checkout.session.completed') {
     const session = event.data.object as Stripe.Checkout.Session;
     const userId = session.metadata?.userId;
@@ -331,122 +387,341 @@ threadRouter.post('/webhook', async (req: Request, res: Response) => {
   res.json({ received: true });
 });
 
-// Send gift — emits directly to chat after DB transaction (no client socket needed)
+// ─── POST /api/threads/gift ───────────────────────────────────────────────
+// Emits directly to chat after the DB transaction (no client socket needed),
+// so only PAID gifts ever appear. Handles both rails:
+//   live    → streamId, stream must be LIVE, nothing held
+//   offlive → creatorId + surface (profile/reel/dm/replay), 14-day hold
 threadRouter.post('/gift', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     // Client-submitted `threads` is IGNORED — server uses canonical price map.
-    // Accept it in the schema for backwards compatibility but overwrite below.
     const data = z.object({
-      streamId: z.string(),
+      streamId: z.string().optional(),
+      creatorId: z.string().optional(),   // CreatorProfile.id (off-live rail)
+      surface: z.enum(GIFT_SURFACES).optional(),
+      postId: z.string().optional(),
+      conversationId: z.string().optional(),
+      quantity: z.number().int().optional(),
       giftType: z.string(),
       message: z.string().max(200).optional(),
     }).parse(req.body);
 
+    const senderId = req.user!.userId;
+
     // Server-authoritative price lookup. Rejects unknown gift types.
-    const cost = GIFT_PRICE_BY_TYPE[data.giftType];
-    if (!cost) {
+    const unitCost = GIFT_PRICE_BY_TYPE[data.giftType];
+    if (!unitCost) {
       throw new AppError(400, `Unknown gift type: ${data.giftType}`);
     }
 
-    const stream = await prisma.stream.findUnique({
-      where: { id: data.streamId },
-      include: { creator: true },
-    });
-    if (!stream || stream.status !== 'LIVE') {
-      throw new AppError(400, 'Stream not found or not live');
+    const quantity = data.quantity ?? 1;
+    if (!(GIFT_QUANTITIES as readonly number[]).includes(quantity)) {
+      throw new AppError(400, `Quantity must be one of ${GIFT_QUANTITIES.join(', ')}`);
     }
+    const cost = unitCost * quantity;
+
+    // Entitlement gate BEFORE any balance work — a non-member must never be
+    // able to spend Threads on a Plus-only gift.
+    if (PLUS_ONLY_GIFTS.includes(data.giftType) && !(await isPlus(senderId))) {
+      throw new AppError(403, 'Halo is a Plus gift.').withCode('PLUS_REQUIRED');
+    }
+
+    // 'live' is the default only when a stream was named; otherwise the
+    // caller must say which surface it came from.
+    const surface: GiftSurface = data.surface ?? (data.streamId ? 'live' : (undefined as any));
+    if (!surface) {
+      throw new AppError(400, 'surface is required when streamId is omitted');
+    }
+    const isOffLive = surface !== 'live';
+
+    // Resolve the stream (live + replay rails) and the creator ledger.
+    let stream: { id: string; creatorId: string; status: string } | null = null;
+    if (data.streamId) {
+      const found = await prisma.stream.findUnique({
+        where: { id: data.streamId },
+        select: { id: true, creatorId: true, status: true },
+      });
+      // Live path unchanged — same guard, same message.
+      if (!found || (surface === 'live' && found.status !== 'LIVE')) {
+        throw new AppError(400, 'Stream not found or not live');
+      }
+      stream = found;
+    }
+
+    const creatorId = stream?.creatorId || data.creatorId;
+    if (!creatorId) {
+      throw new AppError(400, 'streamId or creatorId is required');
+    }
+
+    // A gift must always land on a CreatorProfile, never a plain user:
+    // creatorProfile.threadBalance IS the payout ledger.
+    const creator = await prisma.creatorProfile.findUnique({
+      where: { id: creatorId },
+      select: {
+        id: true,
+        userId: true,
+        isOnboarded: true,
+        doubleImpactDay: true,
+        doubleImpactHour: true,
+        doubleImpactTz: true,
+        user: { select: { hiddenFromPublic: true } },
+      },
+    });
+    if (!creator) {
+      throw new AppError(400, 'This creator can\u2019t receive gifts yet.').withCode('CREATOR_NOT_READY');
+    }
+
+    // Hard-reject self-gifting on EVERY path. Off-live gifting would
+    // otherwise make the laundering loop frictionless: coins on a stolen
+    // card → self-gift from a second account → request payout.
+    if (creator.userId === senderId) {
+      throw new AppError(400, 'You can\u2019t gift yourself.').withCode('SELF_GIFT');
+    }
+
+    // Threads piling up on someone who never set a payout method is a
+    // liability we can't settle. Live gifting is unaffected (they're live).
+    if (isOffLive && (!creator.isOnboarded || creator.user?.hiddenFromPublic)) {
+      throw new AppError(400, 'This creator can\u2019t receive gifts yet.').withCode('CREATOR_NOT_READY');
+    }
+
+    // Double Impact: 2 only when the sender is Plus AND the creator's window
+    // is live. SCORE only — `threads` (the payout number) is never doubled.
+    const scoreMultiplier = await scoreMultiplierFor(senderId, creator);
+
+    const holdUntil = isOffLive
+      ? new Date(Date.now() + OFFLIVE_HOLD_DAYS * 24 * 60 * 60 * 1000)
+      : null;
 
     // Atomic balance check + deduction inside Serializable transaction
     // Prevents race condition where concurrent gifts overdraft balance
-    const sender = await prisma.$transaction(async (tx) => {
+    const { sender, gift } = await prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({
-        where: { id: req.user!.userId },
+        where: { id: senderId },
         select: { threadBalance: true, displayName: true, username: true, avatarUrl: true },
       });
-      if (!user || user.threadBalance < cost) {
-        throw new AppError(400, 'Insufficient Threads balance');
+      if (!user) throw new AppError(404, 'User not found');
+      if (user.threadBalance < cost) {
+        throw new AppError(402, `You need ${cost - user.threadBalance} more Threads.`)
+          .withCode('INSUFFICIENT_THREADS', { balance: user.threadBalance, needed: cost });
       }
 
       await tx.user.update({
-        where: { id: req.user!.userId },
+        where: { id: senderId },
         data: { threadBalance: { decrement: cost } },
       });
 
       await tx.creatorProfile.update({
-        where: { id: stream.creatorId },
+        where: { id: creator.id },
         data: { threadBalance: { increment: cost } },
       });
 
-      await tx.gift.create({
+      const created = await tx.gift.create({
         data: {
-          streamId: data.streamId,
-          senderId: req.user!.userId,
+          streamId: stream?.id ?? null,
+          creatorId: creator.id,
+          senderId,
           giftType: data.giftType,
           threads: cost,
+          quantity,
+          surface,
+          postId: data.postId ?? null,
+          conversationId: data.conversationId ?? null,
+          scoreMultiplier,
+          holdUntil,
           message: data.message,
         },
+        select: { id: true, giftType: true, threads: true, quantity: true, surface: true, scoreMultiplier: true, holdUntil: true },
       });
 
-      return user;
+      return { sender: user, gift: created };
     }, { isolationLevel: 'Serializable' });
 
-    // Persist gift message in chat history
-    const chatMsg = await prisma.chatMessage.create({
-      data: {
-        streamId: data.streamId,
-        userId: req.user!.userId,
-        type: 'GIFT',
-        content: `${sender.displayName} sent ${data.giftType} (${cost} threads)${data.message ? `: ${data.message}` : ''}`,
-      },
-    });
+    // Persist gift message in chat history (only when there IS a stream —
+    // an off-live gift is a chat-less record).
+    const chatMsg = stream
+      ? await prisma.chatMessage.create({
+          data: {
+            streamId: stream.id,
+            userId: senderId,
+            type: 'GIFT',
+            content: `${sender.displayName} sent ${data.giftType}${quantity > 1 ? ` x${quantity}` : ''} (${cost} threads)${data.message ? `: ${data.message}` : ''}`,
+          },
+        })
+      : null;
 
     // Resolve the sender's subscription tier so the Live Effects Engine can
     // play tier-aware gift effects (VIP/Inner Circle gifts hit harder).
     // Cached 60s in getSubscriptionBadge — safe to await here.
-    const senderTier = await getSubscriptionBadge(req.user!.userId, stream.creatorId);
-    const senderFlair = await getViewerFlair(req.user!.userId, stream.creatorId);
+    const senderTier = await getSubscriptionBadge(senderId, creator.id);
+    const senderFlair = await getViewerFlair(senderId, creator.id);
 
     // Money moments: is this the creator's FIRST gift ever, or the gift that
     // crosses their first full dollar (210 threads)? These two celebrations
     // are the moment a creator decides the platform is real.
+    // Keyed on creatorId now, so off-live gifts count too.
     const lifetimeThreads = await prisma.gift.aggregate({
-      where: { stream: { creatorId: stream.creatorId } },
+      where: { creatorId: creator.id },
       _sum: { threads: true },
     }).then(a => a._sum.threads || 0).catch(() => 0);
     const firstGiftForCreator = lifetimeThreads === cost;
     const firstDollarForCreator =
       lifetimeThreads >= CREATOR_PAYOUT_RATE && lifetimeThreads - cost < CREATOR_PAYOUT_RATE;
 
-    // Emit gift message to chat directly from the server
-    // This is the source of truth — only fires after payment succeeds
-    const { io } = await import('../index');
-    io.to(`stream:${data.streamId}`).emit('gift-received', {
-      id: chatMsg.id,
+    const payload = {
+      id: chatMsg?.id || gift.id,
       type: 'gift',
-      streamId: data.streamId, // lets clients ignore gifts leaked from another room
+      streamId: stream?.id ?? null, // lets clients ignore gifts leaked from another room
       sender: sender.displayName,
       senderUsername: sender.username,
       senderAvatar: sender.avatarUrl,
       senderTier, // 'SUPPORTER' | 'VIP' | 'INNER_CIRCLE' | null (additive; existing clients ignore)
       senderClub: senderFlair.club,
       senderLevel: senderFlair.level,
+      senderPlus: senderFlair.plus,
       giftType: data.giftType,
       threads: cost,
+      quantity,
+      scoreMultiplier,
+      surface,
       message: data.message,
       // Money-moment fields (additive) — the creator's client turns these
       // into "+$X.XX" toasts and first-gift/first-dollar celebrations.
-      creatorUserId: stream.creator.userId,
+      creatorUserId: creator.userId,
       firstGiftForCreator,
       firstDollarForCreator,
-    });
+    };
 
-    // Notify the creator in-app (bell) + push. Never notify self-gifting.
-    if (stream.creator.userId !== req.user!.userId) {
-      notifyGiftReceived(stream.creator.userId, sender.displayName, data.giftType, cost).catch(() => {});
+    // Emit gift message to chat directly from the server
+    // This is the source of truth — only fires after payment succeeds
+    const { io } = await import('../index');
+    if (stream) {
+      io.to(`stream:${stream.id}`).emit('gift-received', payload);
+    }
+    // Off-live: the creator isn't in a stream room, so reach them directly.
+    if (isOffLive) {
+      io.to(`user:${creator.userId}`).emit('gift-received-offstage', {
+        ...payload,
+        cents: threadsToCents(cost),
+        holdUntil: gift.holdUntil ? gift.holdUntil.toISOString() : null,
+      });
     }
 
-    logger.info(`Gift sent: ${req.user!.userId} → stream ${data.streamId}, ${data.giftType} (${cost} threads)`);
-    res.json({ success: true });
+    // Notify the creator in-app (bell) + push. Self-gifting is rejected above.
+    notifyGiftReceived(creator.userId, sender.displayName, data.giftType, cost).catch(() => {});
+
+    logger.info(`Gift sent: ${senderId} → creator ${creator.id} (${surface}${stream ? ` stream ${stream.id}` : ''}), ${data.giftType} x${quantity} (${cost} threads, x${scoreMultiplier} score)`);
+    res.json({
+      success: true,
+      balance: sender.threadBalance - cost,
+      gift: {
+        id: gift.id,
+        giftType: gift.giftType,
+        threads: gift.threads,
+        quantity: gift.quantity,
+        surface: gift.surface,
+        scoreMultiplier: gift.scoreMultiplier,
+        holdUntil: gift.holdUntil ? gift.holdUntil.toISOString() : null,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── GET /api/threads/away — "while you were away" ────────────────────────
+// Every off-live gift since the creator last looked. This is the surface that
+// makes off-live gifting feel received instead of silently banked.
+threadRouter.get('/away', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const creator = await prisma.creatorProfile.findUnique({
+      where: { userId: req.user!.userId },
+      select: { id: true, lastAwaySeenAt: true },
+    });
+    if (!creator) throw new AppError(403, 'Creator profile required');
+
+    // since = last time they looked → else the end of their last stream →
+    // else a week. (A creator who never streamed still gets a window.)
+    let since = creator.lastAwaySeenAt;
+    if (!since) {
+      const lastStream = await prisma.stream.findFirst({
+        where: { creatorId: creator.id, endedAt: { not: null } },
+        orderBy: { endedAt: 'desc' },
+        select: { endedAt: true },
+      });
+      since = lastStream?.endedAt ?? null;
+    }
+    if (!since) since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+
+    const gifts = await prisma.gift.findMany({
+      where: {
+        creatorId: creator.id,
+        surface: { not: 'live' },
+        createdAt: { gte: since },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: {
+        sender: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+      },
+    });
+
+    // Reel captions give the "REEL · <caption>" context line.
+    const reelIds = [...new Set(gifts.filter(g => g.surface === 'reel' && g.postId).map(g => g.postId!))];
+    const reels = reelIds.length
+      ? await prisma.reel.findMany({ where: { id: { in: reelIds } }, select: { id: true, caption: true } })
+      : [];
+    const reelMap = new Map(reels.map(r => [r.id, r.caption]));
+
+    const totalThreads = gifts.reduce((sum, g) => sum + g.threads, 0);
+    const { heldThreads, nextClearAt } = await heldThreadsFor(creator.id);
+
+    res.json({
+      since: since.toISOString(),
+      totalThreads,
+      totalCents: threadsToCents(totalThreads),
+      giftCount: gifts.length,
+      fanCount: new Set(gifts.map(g => g.senderId)).size,
+      heldThreads,
+      nextClearAt,
+      items: gifts.map((g) => {
+        const caption = g.postId ? reelMap.get(g.postId) : null;
+        const context =
+          g.surface === 'reel'
+            ? `REEL${caption ? ` \u00b7 ${caption.slice(0, 40)}` : ''}`
+            : g.surface.toUpperCase();
+        return {
+          id: g.id,
+          sender: g.sender,
+          giftType: g.giftType,
+          threads: g.threads,
+          quantity: g.quantity,
+          cents: threadsToCents(g.threads),
+          surface: g.surface,
+          context,
+          createdAt: g.createdAt,
+          holdUntil: g.holdUntil,
+        };
+      }),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/threads/away/seen — mark the away list read
+threadRouter.post('/away/seen', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const creator = await prisma.creatorProfile.findUnique({
+      where: { userId: req.user!.userId },
+      select: { id: true },
+    });
+    if (!creator) throw new AppError(403, 'Creator profile required');
+    const seenAt = new Date();
+    await prisma.creatorProfile.update({
+      where: { id: creator.id },
+      data: { lastAwaySeenAt: seenAt },
+    });
+    res.json({ ok: true, seenAt: seenAt.toISOString() });
   } catch (err) {
     next(err);
   }
@@ -502,12 +777,23 @@ threadRouter.post('/request-payout', authenticate, async (req: Request, res: Res
       });
       if (pending) throw new AppError(409, 'You already have a payout on the way — it will be paid in the next batch.');
 
-      const payoutUsd = creator.threadBalance / CREATOR_PAYOUT_RATE;
+      // Off-live gifts hold for OFFLIVE_HOLD_DAYS before they can leave the
+      // building (anti-laundering). Held Threads stay on the balance and are
+      // simply not withdrawable yet.
+      const { heldThreads, nextClearAt } = await heldThreadsFor(creator.id, tx as any);
+      const withdrawableThreads = Math.max(0, creator.threadBalance - heldThreads);
+      const payoutUsd = withdrawableThreads / CREATOR_PAYOUT_RATE;
       if (payoutUsd < 10) {
+        if (heldThreads > 0) {
+          throw new AppError(
+            400,
+            `$${payoutUsd.toFixed(2)} is ready. ${heldThreads} Threads are still clearing.`,
+          ).withCode('HELD', { heldThreads, nextClearAt, withdrawableThreads });
+        }
         throw new AppError(400, `Minimum payout is $10.00. Your balance is $${payoutUsd.toFixed(2)}`);
       }
 
-      const threadsToDeduct = creator.threadBalance;
+      const threadsToDeduct = withdrawableThreads;
       const amountCents = Math.round(payoutUsd * 100);
 
       const request = await tx.payoutRequest.create({
@@ -553,16 +839,24 @@ threadRouter.get('/payouts', authenticate, async (req: Request, res: Response, n
       select: { id: true, payoutMethod: true, payoutHandle: true, threadBalance: true },
     });
     if (!creator) throw new AppError(403, 'Creator profile required');
-    const requests = await prisma.payoutRequest.findMany({
-      where: { creatorId: creator.id },
-      orderBy: { createdAt: 'desc' },
-      take: 24,
-    });
+    const [requests, held] = await Promise.all([
+      prisma.payoutRequest.findMany({
+        where: { creatorId: creator.id },
+        orderBy: { createdAt: 'desc' },
+        take: 24,
+      }),
+      heldThreadsFor(creator.id),
+    ]);
     res.json({
       requests,
       savedMethod: creator.payoutMethod,
       savedHandle: creator.payoutHandle,
       balance: creator.threadBalance,
+      // Additive: off-live gifts clearing their 14-day hold. withdrawable is
+      // what a payout request can actually take today.
+      heldThreads: held.heldThreads,
+      nextClearAt: held.nextClearAt,
+      withdrawable: Math.max(0, creator.threadBalance - held.heldThreads),
       payoutRate: CREATOR_PAYOUT_RATE,
     });
   } catch (err) {

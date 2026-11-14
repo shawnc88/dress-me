@@ -4,7 +4,8 @@ import Head from 'next/head';
 import dynamic from 'next/dynamic';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { ChatOverlay } from '@/components/chat/ChatOverlay';
-import { GiftPanel } from '@/components/video/GiftPanel';
+import { ChatPin } from '@/components/chat/ChatPin';
+import { GiftPanel, hasArmedGift } from '@/components/video/GiftPanel';
 import { PollOverlay } from '@/components/video/PollOverlay';
 import { FloatingActions } from '@/components/ui/FloatingActions';
 import { GiftGoalBar } from '@/components/stream/GiftGoalBar';
@@ -30,6 +31,8 @@ import { SupporterLeaderboard } from '@/components/monetization/SupporterLeaderb
 import { ScarcityBadge } from '@/components/monetization/ScarcityBadge';
 import { VipBadge } from '@/components/ui/VipBadge';
 import { fetchWithTimeout } from '@/utils/api';
+import { getSocket, connectSocket } from '@/utils/socket';
+import type { DoubleImpactWindow } from '@/components/stream/GiftGoalBar';
 
 const VideoSurface = dynamic(
   () => import('@/components/video/VideoSurface').then((m) => m.VideoSurface),
@@ -97,6 +100,12 @@ export default function StreamPage() {
   const [mySubBadge, setMySubBadge] = useState<string | null>(null);
   const heartOverlayRef = useRef<{ tap: () => void; tapBurst: (n?: number) => void } | null>(null);
   const reduceMotion = useReducedMotion();
+  // The creator's declared Double Impact hour — drives the goal-bar row and
+  // the gift panel's send sub-line. Null until we know.
+  const [doubleImpact, setDoubleImpact] = useState<DoubleImpactWindow | null>(null);
+  // A Halo buys its sender 60 seconds of a gold ring on every avatar they
+  // appear on in this room (chat + Top fans). username → expiry ms.
+  const [haloRings, setHaloRings] = useState<Record<string, number>>({});
 
   // Check subscription badge for current user
   useEffect(() => {
@@ -114,6 +123,56 @@ export default function StreamPage() {
       })
       .catch(() => {});
   }, [stream]);
+
+  // Double Impact window for this creator — public, no auth needed.
+  useEffect(() => {
+    const creatorId = (stream as any)?.creatorId;
+    if (!creatorId) return;
+    let alive = true;
+    const load = () => {
+      fetch(`${API_URL}/api/plus/double-impact?creatorId=${creatorId}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (alive && d) setDoubleImpact(d); })
+        .catch(() => {});
+    };
+    load();
+    // The window opens and closes on the hour — re-check while the room is open.
+    const t = setInterval(load, 60000);
+    return () => { alive = false; clearInterval(t); };
+  }, [stream]);
+
+  // Back from a purchase with a gift still queued? Open the sheet so the fan
+  // sees it go out instead of wondering where their threads went.
+  useEffect(() => {
+    if (!id || typeof id !== 'string') return;
+    if (hasArmedGift(id)) setShowGifts(true);
+  }, [id]);
+
+  // Halo ring — 60 seconds of gold on the sender's avatar, everywhere they show.
+  useEffect(() => {
+    if (!id) return;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    if (!token) return;
+    const socket = getSocket() ?? connectSocket(token);
+    const onGift = (data: any) => {
+      if (data?.giftType !== 'halo') return;
+      if (data.streamId && data.streamId !== id) return;
+      const uname = data.senderUsername;
+      if (!uname) return;
+      setHaloRings((prev) => ({ ...prev, [uname]: Date.now() + 60_000 }));
+      // Drop the entry when it lapses so the object can't grow all night.
+      setTimeout(() => {
+        setHaloRings((prev) => {
+          if (!prev[uname] || prev[uname] > Date.now()) return prev;
+          const next = { ...prev };
+          delete next[uname];
+          return next;
+        });
+      }, 61_000);
+    };
+    socket.on('gift-received', onGift);
+    return () => { socket.off('gift-received', onGift); };
+  }, [id]);
 
   // Check for Suite invite — track seen IDs to prevent re-showing
   useEffect(() => {
@@ -556,7 +615,7 @@ export default function StreamPage() {
           {/* Top-3 gifters — permanently visible status. Tap → full leaderboard */}
           {isLive && (
             <div className="flex px-3 pt-2 pointer-events-none">
-              <TopGifters streamId={stream.id} onOpen={() => setShowLeaders(true)} />
+              <TopGifters streamId={stream.id} onOpen={() => setShowLeaders(true)} haloRings={haloRings} />
             </div>
           )}
         </div>
@@ -564,7 +623,7 @@ export default function StreamPage() {
         {/* ─── Community gift goal — fills as anyone gifts ─── */}
         {isLive && (
           <div className="absolute top-[76px] left-0 right-0 z-30 safe-area-pt">
-            <GiftGoalBar streamId={stream.id} />
+            <GiftGoalBar streamId={stream.id} doubleImpact={doubleImpact} />
           </div>
         )}
 
@@ -714,9 +773,13 @@ export default function StreamPage() {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 20 }}
-                className="h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_18%)]"
+                className="overflow-hidden"
               >
-                <ChatOverlay streamId={stream.id} />
+                {/* Pinned message holds the top of the chat column for 60s */}
+                <ChatPin streamId={stream.id} />
+                <div className="h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_18%)]">
+                  <ChatOverlay streamId={stream.id} haloRings={haloRings} />
+                </div>
               </motion.div>
             )}
           </AnimatePresence>
@@ -756,8 +819,14 @@ export default function StreamPage() {
         {isLive && <HeartTapOverlay streamId={stream.id} controlRef={heartOverlayRef} />}
 
         {/* ─── Gift Panel (Bottom Sheet) ─── */}
-        <GlassBottomSheet open={showGifts} onClose={() => setShowGifts(false)} title="Send a Gift">
-          <GiftPanel streamId={stream.id} onClose={() => setShowGifts(false)} />
+        <GlassBottomSheet open={showGifts} onClose={() => setShowGifts(false)} title="Send a gift">
+          <GiftPanel
+            streamId={stream.id}
+            onClose={() => setShowGifts(false)}
+            creatorName={stream.creator.user.displayName}
+            streamTitle={stream.title}
+            doubleImpact={doubleImpact}
+          />
           <div className="mt-4 pt-4 border-t border-white/5">
             <GiftLeaderboard streamId={stream.id} />
           </div>

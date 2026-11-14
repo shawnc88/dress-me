@@ -18,8 +18,15 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
       const topCreators = await prisma.creatorProfile.findMany({
         take: 10,
         // Anonymized deleted accounts keep their creator profile row — never
-        // surface them as creators.
-        where: { user: { username: { not: { startsWith: 'deleted_' } } } },
+        // surface them as creators. Hidden accounts are excluded, and a
+        // creator shelf tile needs a real portrait (letter avatars read as bots).
+        where: {
+          user: {
+            username: { not: { startsWith: 'deleted_' } },
+            hiddenFromPublic: false,
+            avatarUrl: { not: null },
+          },
+        },
         include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
         orderBy: { totalEarnings: 'desc' },
       });
@@ -56,6 +63,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
     const users = await prisma.user.findMany({
       where: {
         username: { not: { startsWith: 'deleted_' } },
+        hiddenFromPublic: false,
         OR: [
           { username: { contains: q, mode: 'insensitive' } },
           { displayName: { contains: q, mode: 'insensitive' } },
@@ -135,6 +143,7 @@ searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunct
       prisma.stream.findMany({
         where: {
           status: { in: ['LIVE', 'SCHEDULED'] },
+          creator: { user: { hiddenFromPublic: false } },
           ...(category ? { OR: [{ category }, { creator: { category } }] } : {}),
         },
         orderBy: [{ status: 'asc' }, { viewerCount: 'desc' }], // LIVE sorts before SCHEDULED
@@ -167,7 +176,10 @@ searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunct
     const slots = await prisma.featuredSlot.findMany({ orderBy: { position: 'asc' } });
     const featuredProfiles = slots.length
       ? await prisma.creatorProfile.findMany({
-          where: { id: { in: slots.map((s) => s.creatorId) } },
+          where: {
+            id: { in: slots.map((s) => s.creatorId) },
+            user: { hiddenFromPublic: false, avatarUrl: { not: null } },
+          },
           select: {
             id: true, category: true, isLive: true,
             user: { select: { username: true, displayName: true, avatarUrl: true } },

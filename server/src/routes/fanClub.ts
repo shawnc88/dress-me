@@ -38,7 +38,8 @@ fanClubRouter.get('/:creatorId', optionalAuth, async (req: Request, res: Respons
           where: { creatorId_userId: { creatorId, userId: req.user.userId } },
         }),
         prisma.gift.count({
-          where: { senderId: req.user.userId, stream: { creatorId } },
+          // off-live gifts count toward fan-club eligibility
+          where: { senderId: req.user.userId, creatorId },
         }),
       ]);
       mine = { member: !!row, eligible: giftCount >= JOIN_GIFT_THRESHOLD, giftCount };
@@ -65,7 +66,7 @@ fanClubRouter.post('/:creatorId/join', authenticate, async (req: Request, res: R
     if (!creator) throw new AppError(404, 'Creator not found');
 
     const giftCount = await prisma.gift.count({
-      where: { senderId: userId, stream: { creatorId } },
+      where: { senderId: userId, creatorId },
     });
     if (giftCount < JOIN_GIFT_THRESHOLD) {
       throw new AppError(400, `Send ${JOIN_GIFT_THRESHOLD - giftCount} more gift${JOIN_GIFT_THRESHOLD - giftCount === 1 ? '' : 's'} to unlock the fan club`);

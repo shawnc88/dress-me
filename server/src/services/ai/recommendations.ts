@@ -7,7 +7,9 @@ export async function getRecommendedStreams(userId: string, limit = 10) {
     include: { subscription: true },
   });
 
-  const tierOrder = { BASIC: 1, PREMIUM: 2, ELITE: 3 };
+  // PLUS is the platform membership, not a content-access tier — stream
+  // access is gated by fanSubscription (streams.ts:97), never by this table.
+  const tierOrder: Record<string, number> = { BASIC: 1, PREMIUM: 2, ELITE: 3, PLUS: 1 };
   const userTier = user?.subscription?.tier || 'BASIC';
   const accessLevel = tierOrder[userTier] || 1;
 
@@ -76,6 +78,9 @@ export async function getTrendingCreators(limit = 10) {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   const creators = await prisma.creatorProfile.findMany({
+    // Public "top creators" list: hidden accounts never appear, and a creator
+    // tile needs a real portrait (a letter avatar reads as a bot).
+    where: { user: { hiddenFromPublic: false, avatarUrl: { not: null } } },
     include: {
       user: { select: { username: true, displayName: true, avatarUrl: true } },
       streams: {

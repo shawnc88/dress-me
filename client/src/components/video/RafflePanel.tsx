@@ -45,7 +45,8 @@ export function RafflePanel({ streamId, token }: RafflePanelProps) {
           title: title.trim(),
           closesAt,
           maxWinners,
-          tierWeights: { BASIC: 1, PREMIUM: 3, ELITE: 10 },
+          // One membership, one entry — Plus members are in every raffle.
+          tierWeights: { PLUS: 1 },
           streamId,
         }),
       });
@@ -159,7 +160,7 @@ export function RafflePanel({ streamId, token }: RafflePanelProps) {
             </div>
           </div>
           <div className="text-xs text-gray-500">
-            Tier weights: Basic 1x, Premium 3x, Elite 10x
+            Plus members are in every raffle.
           </div>
           <button
             onClick={createRaffle}
@@ -179,7 +180,7 @@ export function RafflePanel({ streamId, token }: RafflePanelProps) {
               Raffle is open!
             </p>
             <p className="text-xs text-purple-600 dark:text-purple-400 mt-1">
-              Eligible subscribers are automatically entered.
+              Plus members are in every raffle — they&apos;re entered automatically.
             </p>
           </div>
           <button
@@ -213,7 +214,7 @@ export function RafflePanel({ streamId, token }: RafflePanelProps) {
               ))}
             </ol>
           ) : (
-            <p className="text-sm text-gray-500">No eligible subscribers found.</p>
+            <p className="text-sm text-gray-500">No Plus members in the room yet.</p>
           )}
           <button
             onClick={reset}

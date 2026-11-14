@@ -37,7 +37,17 @@ interface PayoutInfo {
   savedHandle: string | null;
   balance: number;
   payoutRate: number;
+  /** Off-live gifts sit in a 14-day hold; these land with the gifting
+   *  expansion, so every read of them is optional. */
+  heldThreads?: number;
+  nextClearAt?: string | null;
+  clearingCents?: number;
+  clearsAt?: string | null;
 }
+
+// Shawn sets this in Vercel the day he commits to a run date. Until then the
+// page says how payouts actually work and promises no date.
+const FIRST_PAYOUT_DATE = process.env.NEXT_PUBLIC_FIRST_PAYOUT_DATE;
 
 const METHODS = [
   { id: 'wise', label: 'Wise', hint: 'Wise account email' },
@@ -105,7 +115,16 @@ export default function EarningsPage() {
     loadPayouts(headers);
   }, [router, loadPayouts]);
 
-  const balanceUsd = payouts ? payouts.balance / (payouts.payoutRate || 210) : 0;
+  const rate = payouts?.payoutRate || 210;
+  // The server caps a payout at balance − held, so "Available" has to show the
+  // same number the Request button will actually honor.
+  const heldThreads = typeof payouts?.heldThreads === 'number'
+    ? payouts.heldThreads
+    : typeof payouts?.clearingCents === 'number'
+      ? Math.round((payouts.clearingCents / 100) * rate)
+      : 0;
+  const clearsAt = payouts?.nextClearAt || payouts?.clearsAt || null;
+  const balanceUsd = payouts ? Math.max(0, payouts.balance - heldThreads) / rate : 0;
   const hasPending = !!payouts?.requests.some(r => r.status === 'PENDING');
   const canRequest = balanceUsd >= 10 && !hasPending && handle.trim().length >= 3;
   const methodHint = METHODS.find(m => m.id === method)?.hint || '';
@@ -188,8 +207,19 @@ export default function EarningsPage() {
           <div>
             <p className="text-accent-green/80 text-[11px] font-semibold uppercase tracking-[0.28em] mb-1">Get paid</p>
             <p className="text-secondary text-xs leading-relaxed">
-              First payouts go out <span className="text-white font-semibold">October 31, 2026</span> — sent personally via Wise or Payoneer, then monthly. Every dollar is tracked.
+              {FIRST_PAYOUT_DATE ? (
+                <>Next payout run: <span className="text-white font-semibold">{FIRST_PAYOUT_DATE}</span> — sent personally via Wise or Payoneer. Every dollar is tracked.</>
+              ) : (
+                <>Payouts are sent by hand via Wise or Payoneer. Request anytime over $10.</>
+              )}
             </p>
+            {heldThreads > 0 && (
+              <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-tertiary">
+                <Clock className="w-3 h-3 flex-shrink-0" />
+                On hold &middot; {heldThreads.toLocaleString()} Threads
+                {clearsAt ? ` · clears ${new Date(clearsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}
+              </p>
+            )}
           </div>
 
           {hasPending ? (
@@ -327,7 +357,7 @@ export default function EarningsPage() {
             aria-hidden
           />
           <p className="text-accent-green/80 text-[11px] font-semibold uppercase tracking-[0.28em] mb-1">How payouts work</p>
-          <p className="text-tertiary text-xs">210 threads = $1.00 USD — the full rate, no fee on gifts &middot; Minimum payout: $10 &middot; Paid monthly via Wise or Payoneer</p>
+          <p className="text-tertiary text-xs">210 threads = $1.00 USD — the full rate, no fee on gifts &middot; Minimum payout: $10 &middot; Paid by hand via Wise or Payoneer &middot; Gifts sent off stage clear after 14 days</p>
         </div>
       </div>
     </Layout>
