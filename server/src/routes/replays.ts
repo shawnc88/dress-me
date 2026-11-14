@@ -1,0 +1,280 @@
+import { Router, Request, Response, NextFunction } from 'express';
+import { prisma } from '../utils/prisma';
+import { authenticate } from '../middleware/auth';
+import { AppError } from '../middleware/error';
+import { logger } from '../utils/logger';
+import { isPlus } from '../services/plus';
+import { getBlockedCreatorIds } from '../utils/moderation';
+import { threadsToCents } from '../utils/revenue';
+
+export const replayRouter = Router();
+/** Mounted at /api/streams, after streamRouter — same trick as suiteRouter. */
+export const streamReplayRouter = Router();
+
+// ─── Plus perk P6: the replay library ────────────────────────────────────
+// Last 14 days only. That window is the product: it is a reason to keep
+// paying, and it keeps us from becoming a VOD archive we never promised.
+
+const REPLAY_WINDOW_DAYS = 14;
+const MAX_PER_CREATOR = 20;
+const PREVIEW_COUNT = 6;
+
+interface ReplayRow {
+  streamId: string;
+  title: string;
+  endedAt: string | null;
+  thumbnailUrl: string | null;
+  creator: {
+    creatorId: string;
+    username: string | null;
+    displayName: string | null;
+    avatarUrl: string | null;
+  };
+}
+
+/** CreatorProfile ids this viewer's shelf is built from. */
+async function shelfCreatorIds(userId: string, following: boolean): Promise<string[]> {
+  if (following) {
+    const follows = await prisma.userFollow.findMany({
+      where: { followerId: userId },
+      select: { creatorId: true },
+      take: 500,
+    });
+    return follows.map((f) => f.creatorId);
+  }
+  const featured = await prisma.featuredSlot.findMany({
+    orderBy: { position: 'asc' },
+    select: { creatorId: true },
+    take: 50,
+  });
+  return featured.map((f) => f.creatorId);
+}
+
+async function loadReplays(
+  userId: string,
+  following: boolean,
+  limit: number,
+): Promise<ReplayRow[]> {
+  const creatorIds = await shelfCreatorIds(userId, following);
+  if (creatorIds.length === 0) return [];
+
+  const blocked = await getBlockedCreatorIds(userId);
+  const allowed = creatorIds.filter((id) => !blocked.has(id));
+  if (allowed.length === 0) return [];
+
+  const since = new Date(Date.now() - REPLAY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  const streams = await prisma.stream.findMany({
+    where: {
+      creatorId: { in: allowed },
+      status: 'ENDED',
+      replayUrl: { not: null },
+      endedAt: { gte: since },
+      // Hidden accounts stay out of every public shelf.
+      creator: { user: { hiddenFromPublic: false } },
+    },
+    orderBy: { endedAt: 'desc' },
+    take: 200,
+    select: {
+      id: true,
+      title: true,
+      endedAt: true,
+      thumbnailUrl: true,
+      creatorId: true,
+      creator: {
+        select: { id: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
+      },
+    },
+  });
+
+  // Cap each creator's shelf so one prolific streamer can't own the page.
+  const perCreator = new Map<string, number>();
+  const rows: ReplayRow[] = [];
+  for (const s of streams) {
+    const used = perCreator.get(s.creatorId) || 0;
+    if (used >= MAX_PER_CREATOR) continue;
+    perCreator.set(s.creatorId, used + 1);
+    rows.push({
+      streamId: s.id,
+      title: s.title,
+      endedAt: s.endedAt ? s.endedAt.toISOString() : null,
+      thumbnailUrl: s.thumbnailUrl,
+      creator: {
+        creatorId: s.creator?.id ?? s.creatorId,
+        username: s.creator?.user?.username ?? null,
+        displayName: s.creator?.user?.displayName ?? null,
+        avatarUrl: s.creator?.user?.avatarUrl ?? null,
+      },
+    });
+    if (rows.length >= limit) break;
+  }
+  return rows;
+}
+
+// GET /api/replays?following=1&limit=
+replayRouter.get('/', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const following = String(req.query.following ?? '1') !== '0';
+    const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 24));
+
+    if (!(await isPlus(userId))) {
+      // A locked shelf still shows what's behind it — six real covers beat
+      // an empty state at selling the perk.
+      const preview = (await loadReplays(userId, following, PREVIEW_COUNT)).slice(0, PREVIEW_COUNT);
+      throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED', { preview });
+    }
+
+    const items = await loadReplays(userId, following, limit);
+
+    // Which ones they've already opened (the shelf dims them).
+    const watched = items.length
+      ? await prisma.replayView.findMany({
+          where: { userId, streamId: { in: items.map((i) => i.streamId) } },
+          select: { streamId: true },
+        })
+      : [];
+    const watchedSet = new Set(watched.map((w) => w.streamId));
+
+    res.json({
+      replays: items.map((i) => ({ ...i, watched: watchedSet.has(i.streamId) })),
+      windowDays: REPLAY_WINDOW_DAYS,
+      following,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/streams/:id/replay — the player payload (Plus only)
+streamReplayRouter.get('/:id/replay', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const streamId = req.params.id;
+
+    const stream = await prisma.stream.findUnique({
+      where: { id: streamId },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        category: true,
+        thumbnailUrl: true,
+        status: true,
+        replayUrl: true,
+        startedAt: true,
+        endedAt: true,
+        peakViewers: true,
+        creatorId: true,
+        creator: {
+          select: {
+            id: true,
+            userId: true,
+            category: true,
+            user: {
+              select: { username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true },
+            },
+          },
+        },
+      },
+    });
+    if (!stream || !stream.replayUrl || stream.status !== 'ENDED') {
+      throw new AppError(404, 'Replay not found');
+    }
+    if (stream.creator?.user?.hiddenFromPublic) throw new AppError(404, 'Replay not found');
+
+    const blocked = await getBlockedCreatorIds(userId);
+    if (blocked.has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+
+    // The creator watching their own replay is not spending a Plus perk.
+    const ownReplay = stream.creator?.userId === userId;
+    if (!ownReplay && !(await isPlus(userId))) {
+      throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED');
+    }
+
+    // The gift wall for THIS show — the proof that the room was generous.
+    const gifts = await prisma.gift.findMany({
+      where: { streamId },
+      select: { senderId: true, threads: true, giftType: true, scoreMultiplier: true },
+    });
+    const threads = gifts.reduce((sum, g) => sum + g.threads, 0);
+    const byType = new Map<string, number>();
+    const byFan = new Map<string, { threads: number; score: number }>();
+    for (const g of gifts) {
+      byType.set(g.giftType, (byType.get(g.giftType) || 0) + 1);
+      const row = byFan.get(g.senderId) || { threads: 0, score: 0 };
+      row.threads += g.threads;
+      row.score += g.threads * (g.scoreMultiplier || 1);
+      byFan.set(g.senderId, row);
+    }
+    const ranked = [...byFan.entries()].sort((a, b) => b[1].score - a[1].score).slice(0, 12);
+    const gifterUsers = ranked.length
+      ? await prisma.user.findMany({
+          where: {
+            id: { in: ranked.map(([id]) => id) },
+            hiddenFromPublic: false,
+            avatarUrl: { not: null },
+            username: { not: { startsWith: 'deleted_' } },
+          },
+          select: { id: true, username: true, displayName: true, avatarUrl: true },
+        })
+      : [];
+    const gifterMap = new Map(gifterUsers.map((u) => [u.id, u]));
+
+    // One row per (member, replay) — the unique key makes this the "distinct
+    // replays opened" counter /api/plus/me reports.
+    if (!ownReplay) {
+      await prisma.replayView
+        .upsert({
+          where: { userId_streamId: { userId, streamId } },
+          create: { userId, streamId },
+          update: {},
+        })
+        .catch((err: any) => logger.warn(`ReplayView upsert failed: ${err?.message || err}`));
+    }
+
+    res.json({
+      replayUrl: stream.replayUrl,
+      stream: {
+        id: stream.id,
+        title: stream.title,
+        description: stream.description,
+        category: stream.category || stream.creator?.category || null,
+        thumbnailUrl: stream.thumbnailUrl,
+        startedAt: stream.startedAt,
+        endedAt: stream.endedAt,
+        peakViewers: stream.peakViewers,
+      },
+      creator: {
+        creatorId: stream.creator?.id ?? stream.creatorId,
+        username: stream.creator?.user?.username ?? null,
+        displayName: stream.creator?.user?.displayName ?? null,
+        avatarUrl: stream.creator?.user?.avatarUrl ?? null,
+      },
+      giftWall: {
+        threads,
+        cents: threadsToCents(threads),
+        fans: byFan.size,
+        topGifts: [...byType.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 5)
+          .map(([giftType, count]) => ({ giftType, count })),
+        topGifters: ranked
+          .map(([id, row]) => {
+            const u = gifterMap.get(id);
+            if (!u) return null;
+            return {
+              userId: u.id,
+              username: u.username,
+              displayName: u.displayName,
+              avatarUrl: u.avatarUrl,
+              threads: row.threads,
+              score: row.score,
+            };
+          })
+          .filter(Boolean),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});

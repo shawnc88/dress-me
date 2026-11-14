@@ -9,6 +9,7 @@ import { getMoneyMoments } from '../services/moneyMoments';
 import { rollRecurringShow } from '../services/recurrence';
 import { getBlockedCreatorIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
+import { getActiveFanSubGrant } from '../services/fanGrants';
 
 export const streamRouter = Router();
 
@@ -104,6 +105,11 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
           },
         });
         if (activeSub && activeSub.status === 'ACTIVE') {
+          hasAccess = true;
+        }
+
+        // A gifted membership opens the same door (spec §4c read site 2).
+        if (!hasAccess && (await getActiveFanSubGrant(req.user.userId, stream.creatorId))) {
           hasAccess = true;
         }
 

@@ -1237,3 +1237,151 @@ model PasswordResetToken {
   @@index([userId])
   @@index([expiresAt])
 }
+
+// ─── Gifted Plus / sponsored seats / club pools / pins / replays ──
+//
+// Wave 2 of the Plus + gifting expansion. Four separate concerns, one
+// migration (20261114120000_plus_gifts_pools_pins), all additive.
+
+// A purchased-but-not-yet-claimed (or claimed and still dripping) gift of
+// Plus. Deliberately NOT a Subscription row: a gift is one payment with a
+// claim ceremony, and the Subscription row only appears when it is claimed.
+// `claimCode` is the unwrap handle (10 unambiguous chars); `monthsRemaining`
+// + `nextDropAt` are the drop clock, so a 12-month gift never exposes more
+// than one 500-Thread drop at a time (Plus doc §4b).
+model PlusGrant {
+  id              String          @id @default(cuid())
+  granterId       String
+  // Null = "anyone with the link" (the iOS consumable rail, where Apple
+  // gives us no recipient). Set to the claimer on claim so the drop clock
+  // knows whose balance to credit.
+  recipientUserId String?
+  claimCode       String          @unique
+  months          Int
+  monthsRemaining Int
+  provider        String // 'STRIPE' | 'APPLE_IAP'
+  status          PlusGrantStatus @default(PENDING)
+  message         String?
+  hideGranter     Boolean         @default(false)
+  // The payment handle AND the webhook idempotency guard: a Stripe retry or
+  // a double Apple verify hits the unique index and becomes a no-op.
+  // Apple rows store `apple_<transactionId>`.
+  stripeSessionId String?         @unique
+  claimedAt       DateTime?
+  nextDropAt      DateTime?
+  expiresAt       DateTime
+  createdAt       DateTime        @default(now())
+
+  @@index([granterId])
+  @@index([recipientUserId])
+  @@index([status, nextDropAt])
+  @@index([status, expiresAt])
+}
+
+enum PlusGrantStatus {
+  PENDING
+  CLAIMED
+  EXPIRED
+  REFUNDED
+}
+
+// A gifted creator membership ("sponsor a seat"). NOT a FanSubscription:
+// that table is @@unique([userId, creatorId]) with renewal webhooks keyed on
+// providerSubscriptionId, and a gift is not a subscription on the
+// recipient's card at all (Plus doc §4c). The three entitlement read sites
+// (getSubscriptionBadge, restricted-stream access, /check/:creatorId) accept
+// either.
+model FanSubGrant {
+  id               String            @id @default(cuid())
+  granterId        String
+  recipientUserId  String
+  creatorId        String // CreatorProfile.id
+  tierName         CreatorTierName
+  months           Int
+  monthsRemaining  Int
+  currentPeriodEnd DateTime
+  status           FanSubGrantStatus @default(ACTIVE)
+  stripeSessionId  String?           @unique
+  createdAt        DateTime          @default(now())
+
+  @@index([recipientUserId, creatorId])
+  @@index([creatorId])
+  @@index([status, currentPeriodEnd])
+}
+
+enum FanSubGrantStatus {
+  ACTIVE
+  EXPIRED
+  REFUNDED
+}
+
+// "Send as club" — a 60-second pool a fan-club member opens in a live room.
+// Threads are escrowed on the pool (debited at chip time) and either fire as
+// one gift per contributor or are refunded in full. See gifting spec Part 3 §3.
+model GiftPool {
+  id          String         @id @default(cuid())
+  streamId    String
+  creatorId   String // CreatorProfile.id
+  openerId    String // User.id of the club member who opened it
+  giftType    String // 'crown' | 'halo' | 'diamond'
+  target      Int // Threads needed to fire
+  raised      Int            @default(0)
+  status      GiftPoolStatus @default(OPEN)
+  // Opener's "send what we raise" toggle (default OFF): on expiry below
+  // target, convert to the largest gift <= raised instead of refunding.
+  sendPartial Boolean        @default(false)
+  expiresAt   DateTime
+  createdAt   DateTime       @default(now())
+
+  contributions GiftPoolContribution[]
+
+  @@index([streamId, status])
+  @@index([status, expiresAt])
+  @@index([creatorId])
+}
+
+enum GiftPoolStatus {
+  OPEN
+  FIRED
+  REFUNDED
+  CLOSED
+}
+
+model GiftPoolContribution {
+  id        String   @id @default(cuid())
+  poolId    String
+  pool      GiftPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
+  userId    String
+  threads   Int
+  createdAt DateTime @default(now())
+
+  @@index([poolId])
+  @@index([userId])
+}
+
+// Plus perk P5: one free 60-second chat pin per member per UTC day.
+model ChatPin {
+  id        String   @id @default(cuid())
+  streamId  String
+  userId    String
+  messageId String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([streamId])
+  @@index([userId, createdAt])
+}
+
+// Plus perk P6: the replay library. One row per (member, replay) — the
+// unique key makes `replaysWatchedThisMonth` a count of distinct replays
+// first opened this month rather than a play counter.
+model ReplayView {
+  id        String   @id @default(cuid())
+  userId    String
+  streamId  String
+  createdAt DateTime @default(now())
+
+  @@unique([userId, streamId])
+  @@index([userId, createdAt])
+  @@index([streamId])
+}

@@ -30,8 +30,12 @@ interface FeedResult {
 }
 
 export async function generateFeed(userId: string | null): Promise<FeedResult> {
-  // 1. Fetch all creators with their latest stream
+  // 1. Fetch all creators with their latest stream.
+  // Hidden accounts are a curation switch, not a ban: they still log in and
+  // use the app, they just never appear in a PUBLIC list — and the home feed
+  // is the most public list there is.
   const creators = await prisma.creatorProfile.findMany({
+    where: { user: { hiddenFromPublic: false } },
     include: {
       user: {
         select: { id: true, username: true, displayName: true, avatarUrl: true },
@@ -219,13 +223,17 @@ export async function generateFeed(userId: string | null): Promise<FeedResult> {
     return true;
   });
 
-  // 6. Split into buckets
+  // 6. Split into buckets.
+  // Discovery shelves require a real portrait — a letter avatar on a cold
+  // shelf reads as a bot. The LIVE shelf is deliberately exempt: a room that
+  // is on air right now must always be findable.
+  const hasPortrait = (c: ScoredCreator) => !!c.avatarUrl;
   const result: FeedResult = {
     liveNow: deduped.filter((c) => c.bucket === 'live_now'),
-    forYou: deduped.filter((c) => c.bucket === 'for_you').slice(0, 20),
-    rising: deduped.filter((c) => c.bucket === 'rising').slice(0, 10),
-    premium: deduped.filter((c) => c.bucket === 'premium').slice(0, 10),
-    newFaces: deduped.filter((c) => c.bucket === 'new_faces').slice(0, 10),
+    forYou: deduped.filter((c) => c.bucket === 'for_you' && hasPortrait(c)).slice(0, 20),
+    rising: deduped.filter((c) => c.bucket === 'rising' && hasPortrait(c)).slice(0, 10),
+    premium: deduped.filter((c) => c.bucket === 'premium' && hasPortrait(c)).slice(0, 10),
+    newFaces: deduped.filter((c) => c.bucket === 'new_faces' && hasPortrait(c)).slice(0, 10),
   };
 
   return result;

@@ -6,6 +6,7 @@ import { logger } from '../../utils/logger';
 import { AuthPayload } from '../../middleware/auth';
 import { moderateContent } from '../ai/moderation';
 import { getViewerFlair } from '../viewerFlair';
+import { getActiveFanSubGrant } from '../fanGrants';
 
 interface ChatUser {
   userId: string;
@@ -76,6 +77,13 @@ export async function getSubscriptionBadge(userId: string, streamCreatorId?: str
           case 'VIP': badge = 'VIP'; break;
           case 'SUPPORTER': badge = 'SUPPORTER'; break;
         }
+      }
+
+      // A sponsored seat is a FanSubGrant, not a FanSubscription — it earns
+      // the same badge (spec §4c: three entitlement read sites, this is one).
+      if (!badge) {
+        const grant = await getActiveFanSubGrant(userId, streamCreatorId);
+        if (grant) badge = grant.tierName;
       }
     }
   } catch {}

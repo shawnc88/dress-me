@@ -48,6 +48,14 @@ function dayMonth(iso: string | null): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
+/** A gifted Plus period inside its last 5 days — the day-25 moment. */
+function giftRunningOut(data: PlusMe): boolean {
+  if (data.source !== 'GIFT' || !data.currentPeriodEnd) return false;
+  const ms = new Date(data.currentPeriodEnd).getTime() - Date.now();
+  if (!Number.isFinite(ms)) return false;
+  return ms > 0 && ms <= 5 * 86_400_000;
+}
+
 function daysUntil(iso: string | null): string {
   if (!iso) return '';
   const ms = new Date(iso).getTime() - Date.now();
@@ -162,6 +170,24 @@ function PlusMemberCard({
         </div>
       )}
 
+      {/* A gift that's nearly up — the one place we ask a gifted member to stay.
+          Gold, not amber: this is the Plus CTA, not a warning. */}
+      {giftRunningOut(data) && (
+        <div className="relative mt-3 rounded-2xl border border-gold-400/35 bg-gold-400/[0.07] px-3.5 py-3">
+          <p className="text-[13px] font-bold text-white">Keep your Halo</p>
+          <p className="mt-0.5 text-[12px] leading-relaxed text-secondary">
+            Your gifted Plus runs out {daysUntil(data.currentPeriodEnd)}. Carry on for $7.99/mo and nothing
+            changes — same badge, same 500 a month.
+          </p>
+          <button
+            onClick={() => openPlusPaywall('manual')}
+            className="glimmer overflow-hidden btn-couture no-select w-full min-h-[44px] mt-2.5 text-[13px]"
+          >
+            Keep Plus · $7.99/mo
+          </button>
+        </div>
+      )}
+
       {/* Drop meter */}
       <div className="relative mt-3.5">
         <div className="flex justify-between items-baseline text-[12px] text-tertiary mb-[7px]">
@@ -250,9 +276,12 @@ function PlusMemberCard({
         <Chip on={data.pinsLeftToday > 0} icon={<PinGlyph size={12} />}>
           {data.pinsLeftToday > 0 ? `${data.pinsLeftToday} pin left today` : 'Pinned today'}
         </Chip>
-        <Chip on={data.replaysWatchedThisMonth > 0} icon={<ReplayGlyph size={12} />}>
-          {data.replaysWatchedThisMonth} replays
-        </Chip>
+        {/* The only chip that goes somewhere — the shelf it counts. */}
+        <Link href="/replays" className="shrink-0" aria-label={`${data.replaysWatchedThisMonth} replays watched this month — open the shelf`}>
+          <Chip on={data.replaysWatchedThisMonth > 0} icon={<ReplayGlyph size={12} />}>
+            {data.replaysWatchedThisMonth} replays
+          </Chip>
+        </Link>
       </div>
 
       {/* Stats */}
@@ -268,6 +297,14 @@ function PlusMemberCard({
       >
         <span>Manage membership</span>
         <ChevronRight className="w-4 h-4" />
+      </Link>
+
+      {/* Quiet, and last: the best upsell Plus has is a member handing it on. */}
+      <Link
+        href="/gift/plus"
+        className="relative flex items-center mt-0.5 min-h-[32px] text-[12px] font-medium text-tertiary"
+      >
+        Gift Plus to a friend
       </Link>
     </div>
   );

@@ -24,6 +24,7 @@ import { useViewerPresence } from '@/hooks/useViewerPresence';
 import { useEngagement } from '@/hooks/useEngagement';
 import { X, ChevronLeft, Sparkles, Volume2, VolumeX, Gift, Heart } from 'lucide-react';
 import { SpendingTriggers } from '@/components/stream/SpendingTriggers';
+import { ClubPoolStrip } from '@/components/stream/ClubPoolStrip';
 import { LiveGiftCallout } from '@/components/stream/LiveGiftCallout';
 import { SuiteInviteModal } from '@/components/suite/SuiteInviteModal';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
@@ -625,6 +626,16 @@ export default function StreamPage() {
           <div className="absolute top-[76px] left-0 right-0 z-30 safe-area-pt">
             <GiftGoalBar streamId={stream.id} doubleImpact={doubleImpact} />
           </div>
+        )}
+
+        {/* ─── Club pool — the strip while one is open, then the fired banner
+            or the refund line. Renders nothing when no pool is running. ─── */}
+        {isLive && (
+          <ClubPoolStrip
+            streamId={stream.id}
+            creatorName={stream.creator.user.displayName}
+            onChip={() => setShowGifts(true)}
+          />
         )}
 
         {suiteError && (

@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import * as Sentry from '@sentry/node';
+import Stripe from 'stripe';
 import { createServer } from 'http';
 import { Server as SocketServer } from 'socket.io';
 import { env } from './config/env';
@@ -38,6 +39,10 @@ import { messageRouter } from './routes/messages';
 import { creatorTierRouter } from './routes/creatorTiers';
 import { fanSubscriptionRouter } from './routes/fanSubscriptions';
 import { plusRouter } from './routes/plus';
+import { membershipRouter } from './routes/memberships';
+import { poolRouter } from './routes/pools';
+import { pinRouter } from './routes/pins';
+import { replayRouter, streamReplayRouter } from './routes/replays';
 import { suiteRouter } from './routes/suite';
 import { monetizationRouter } from './routes/monetization';
 import { noteRouter } from './routes/notes';
@@ -46,6 +51,8 @@ import { playbookRouter } from './routes/playbook';
 import { setupChatSocket } from './services/streaming/chat';
 import { setupSuiteSocket } from './services/suite/suiteSocket';
 import { startSubscriptionExpiryJob } from './services/subscriptionExpiry';
+import { runPlusGrantSweep } from './services/plusGifts';
+import { recoverOpenPools } from './services/pools';
 import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
 import { bumpMissedRecurringShows } from './services/recurrence';
 import rateLimit from 'express-rate-limit';
@@ -53,6 +60,12 @@ import { logger } from './utils/logger';
 
 const app = express();
 const httpServer = createServer(app);
+
+// Refunding an unclaimed gift needs a Stripe client; the sweep degrades to
+// "mark EXPIRED, no refund" (and logs it) when Stripe isn't configured.
+const stripeForJobs = env.STRIPE_SECRET_KEY
+  ? new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-03-31.basil' as any })
+  : null;
 
 // Bound how long a single HTTP request may hold a connection open. Without this
 // a slow/stuck request (e.g. a hung DB query) keeps its socket alive forever,
@@ -191,9 +204,38 @@ app.use('/api/fan-subscriptions', fanSubscriptionRouter);
 // Be With Me Plus — same checkout rate limit as the membership rail.
 // Plus webhooks ride the existing fan-subscription webhook routes.
 app.use('/api/plus/checkout', checkoutLimiter);
+
+// The gift rails mount a PURCHASE and a READ under the same path prefix
+// (`POST /gift` + `GET /gift/recipients`, `POST /gift` + `GET /gift/quote`),
+// and the recipient picker is a typeahead — so the bucket skips GETs, the
+// same way authLimiter does for /api/auth/me.
+const giftPurchaseLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { message: 'Too many checkout attempts. Please try again in a minute.' } },
+  skip: (req) => req.method !== 'POST',
+});
+app.use('/api/plus/gift', giftPurchaseLimiter);
 app.use('/api/plus', plusRouter);
 
+// Sponsor a seat (gifted creator membership) — one-time Stripe payment.
+app.use('/api/memberships/gift', giftPurchaseLimiter);
+app.use('/api/memberships', membershipRouter);
+
+// Club pools ("send as club"). Chipping in spends Threads, so it is rate
+// limited like a checkout rather than like a read.
+app.use('/api/pools', poolRouter);
+
+// Plus replay library.
+app.use('/api/replays', replayRouter);
+
 app.use('/api/streams', suiteRouter);
+// Both of these define '/:id/...' sub-paths only, so they cannot shadow
+// streamRouter's '/:id' (mounted first) — same pattern as suiteRouter.
+app.use('/api/streams', pinRouter);
+app.use('/api/streams', streamReplayRouter);
 
 // Sentry error handler must come before any custom error middleware
 Sentry.setupExpressErrorHandler(app);
@@ -229,6 +271,25 @@ httpServer.listen(env.PORT, () => {
     // Missed weekly shows roll themselves forward, RSVPs intact
     bumpMissedRecurringShows().catch(() => {});
   }, 5 * 60 * 1000);
+
+  // Gifted-Plus clock: the 2nd..Nth monthly drop of a multi-month gift, the
+  // monthly drop a YEARLY member is owed between invoices, the 90-day expiry
+  // + refund of unclaimed gifts, and retiring a gift whose months ran out.
+  // Boot + every 24 h: a missed drop or an unrefunded gift is real money, and
+  // Render restarts more often than once a day. Every step is idempotent.
+  const DAILY_SWEEP_MS = 24 * 60 * 60 * 1000;
+  const runGrantSweep = () =>
+    runPlusGrantSweep(stripeForJobs).catch((err) =>
+      logger.error(`Plus grant sweep failed: ${err?.message || err}`),
+    );
+  setTimeout(runGrantSweep, 20_000);
+  setInterval(runGrantSweep, DAILY_SWEEP_MS);
+
+  // A deploy mid-pool must never strand escrowed Threads: resolve the pools
+  // that died while we were down, re-arm the ones still inside their window.
+  recoverOpenPools().catch((err) =>
+    logger.error(`Pool recovery failed: ${err?.message || err}`),
+  );
 });
 
 // Graceful shutdown — actually wait for HTTP + socket drain before exiting so

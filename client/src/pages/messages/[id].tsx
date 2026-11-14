@@ -1,9 +1,11 @@
 import Head from 'next/head';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowLeft, Send, Loader2, Smile, Gift } from 'lucide-react';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
+import { HaloGlyph } from '@/components/plus/PlusGlyphs';
 import { getGift } from '@/lib/liveEffects/catalog';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -255,6 +257,17 @@ export default function ChatPage() {
               >
                 <Gift className="w-5 h-5" />
               </button>
+            )}
+            {/* Lane B4: gift a membership — the DM is where a gifted Plus lands,
+                so it's also where the thought to send one shows up. */}
+            {otherUser && (
+              <Link
+                href={`/gift/plus?to=${encodeURIComponent(otherUser.username)}`}
+                aria-label={`Gift a membership to ${otherUser.displayName || otherUser.username}`}
+                className="w-11 h-11 min-w-[44px] rounded-full flex items-center justify-center border border-gold-400/30 bg-gold-400/[0.08] text-gold-300 transition-all no-select hover:bg-gold-400/[0.16]"
+              >
+                <HaloGlyph size={18} glow={false} />
+              </Link>
             )}
             <button
               type="button"

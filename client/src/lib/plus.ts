@@ -38,7 +38,8 @@ export interface PlusMe {
   dropThreads: number;
   dropRemaining: number;
   source: 'SELF' | 'GIFT' | null;
-  provider: 'STRIPE' | 'APPLE_IAP' | null;
+  /** 'GRANT' is a gifted month: no card, no renewal, nothing to manage. */
+  provider: 'STRIPE' | 'APPLE_IAP' | 'GRANT' | null;
   since: string | null;
   salesEnabled: boolean;
   priceCents: number;

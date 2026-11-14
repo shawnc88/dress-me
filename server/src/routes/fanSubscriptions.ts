@@ -13,6 +13,9 @@ import {
   handlePlusStripeEvent,
   isApplePlusProduct,
 } from '../services/plus';
+// Wave 2: gifted Plus / sponsored seats ride this same signed endpoint.
+import { handleGiftStripeEvent } from '../services/plusGifts';
+import { getActiveFanSubGrant } from '../services/fanGrants';
 
 export const fanSubscriptionRouter = Router();
 
@@ -73,9 +76,26 @@ fanSubscriptionRouter.get(
         include: { tier: true },
       });
 
+      // A sponsored seat (FanSubGrant) is the third entitlement read site:
+      // `subscribed` must be true for a gifted member even though they have
+      // no FanSubscription row. `grant` is additive — old clients ignore it.
+      const grant =
+        sub?.status === 'ACTIVE'
+          ? null
+          : await getActiveFanSubGrant(req.user!.userId, req.params.creatorId);
+
       res.json({
-        subscribed: sub?.status === 'ACTIVE',
+        subscribed: sub?.status === 'ACTIVE' || !!grant,
         subscription: sub,
+        grant: grant
+          ? {
+              id: grant.id,
+              tierName: grant.tierName,
+              currentPeriodEnd: grant.currentPeriodEnd,
+              months: grant.months,
+              gifted: true,
+            }
+          : null,
       });
     } catch (err) {
       next(err);
@@ -538,6 +558,19 @@ fanSubscriptionRouter.post(
           }).catch(() => {});
         }
         return res.json({ received: true, plus: true });
+      }
+
+      // ─── Gifted Plus / sponsored seats (metadata.kind 'plus_gift' |
+      // 'seat_gift') — one-time payments, handled right next to Plus so both
+      // configured Stripe endpoints work and the event log guard still holds.
+      const giftHandled = await handleGiftStripeEvent(event);
+      if (giftHandled) {
+        if (eventId) {
+          await prisma.webhookEventLog.create({
+            data: { id: eventId, provider: 'stripe', eventType: event.type },
+          }).catch(() => {});
+        }
+        return res.json({ received: true, gift: true });
       }
 
       switch (event.type) {

@@ -13,6 +13,9 @@ import { TiltCard } from '@/components/3d/couture/TiltCard';
 import { ShareProfileButton, shareProfileUrl } from '@/components/ui/ShareProfileButton';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import GiftWall from '@/components/gift/GiftWall';
+// Lane B4: the replay shelf entry under the show line.
+import { openPlusPaywall, usePlus } from '@/lib/plus';
+import { ReplayGlyph } from '@/components/plus/PlusGlyphs';
 import { fetchWithTimeout } from '@/utils/api';
 import type { GetServerSideProps } from 'next';
 
@@ -95,6 +98,8 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [error, setError] = useState('');
   const [following, setFollowing] = useState(false);
   const [tab, setTab] = useState<'reels' | 'posts'>('reels');
+  // Lane B4: drives the replays row's locked/unlocked face.
+  const { plus: viewerPlus } = usePlus();
   const [showGift, setShowGift] = useState(false);
   const [giftWallKey, setGiftWallKey] = useState(0);
   const [reminded, setReminded] = useState(false);
@@ -325,6 +330,31 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                 )}
               </div>
             ) : null}
+
+            {/* Lane B4: replays — a Plus shelf, shown as a locked teaser when
+                the viewer isn't a member. One row, under the show line. */}
+            {user.isCreator && (
+              viewerPlus ? (
+                <Link
+                  href="/replays"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-white/[0.04] border border-white/[0.10] text-[13px] font-semibold text-secondary no-select"
+                >
+                  <span className="text-gold-300"><ReplayGlyph size={14} /></span>
+                  Replays
+                  <span className="text-tertiary font-medium">· last 14 days</span>
+                </Link>
+              ) : (
+                <button
+                  onClick={() => openPlusPaywall('replay')}
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-gold-400/[0.07] border border-gold-400/30 text-[13px] font-semibold text-gold-300 no-select"
+                >
+                  <span><ReplayGlyph size={14} /></span>
+                  Replays
+                  <span className="text-tertiary font-medium">· a Plus thing</span>
+                </button>
+              )
+            )}
+
             {user.bio ? (
               <p className="text-secondary text-sm max-w-xs mx-auto leading-relaxed mb-4 animate-rise opacity-0" style={{ animationDelay: '110ms' }}>{user.bio}</p>
             ) : (
@@ -580,6 +610,13 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               >
                 Compare all plans &rarr;
               </button>
+              {/* Lane B4: a seat someone else sits in — priced from these tiers */}
+              <Link
+                href={`/gift/plus?tab=seat&creator=${user.creatorProfile.id}&for=${encodeURIComponent(String(username))}`}
+                className="block w-full min-h-[44px] py-2 text-center text-tertiary text-[11px] font-medium"
+              >
+                Sponsor a seat for someone else
+              </Link>
             </div>
           </div>
         )}
@@ -602,6 +639,16 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               </motion.button>
             </div>
           </div>
+        )}
+
+        {/* Lane B4: a member who already pays is the likeliest sponsor */}
+        {user.isCreator && user.creatorProfile && mySubscription && (
+          <Link
+            href={`/gift/plus?tab=seat&creator=${user.creatorProfile.id}&for=${encodeURIComponent(String(username))}`}
+            className="block w-full min-h-[44px] mt-2 py-2 text-center text-tertiary text-[11px] font-medium"
+          >
+            Sponsor a seat for someone else
+          </Link>
         )}
 
         {/* Joined date: always renders */}

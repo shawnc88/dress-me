@@ -125,7 +125,8 @@ export interface PlusMePayload {
   dropThreads: number;
   dropRemaining: number;
   source: 'SELF' | 'GIFT' | null;
-  provider: 'STRIPE' | 'APPLE_IAP' | null;
+  // 'GRANT' is a gifted membership with no billing relationship of its own.
+  provider: 'STRIPE' | 'APPLE_IAP' | 'GRANT' | null;
   since: string | null;
   salesEnabled: boolean;
   priceCents: number;
@@ -133,6 +134,10 @@ export interface PlusMePayload {
   pinsLeftToday: number;
   haloSentThisMonth: number;
   replaysWatchedThisMonth: number;
+  /** When this period's 500 Threads actually landed (null = never). */
+  lastDropAt: string | null;
+  /** The caller's spendable Threads — the paywall needs it beside the price. */
+  threadBalance: number;
   stats: { sentThisMonth: number; creatorsBacked: number; level: number };
 }
 
@@ -165,15 +170,45 @@ export async function getPlusMe(userId: string): Promise<PlusMePayload> {
   const droppedThisPeriod = !!(sub?.lastDropAt && start && sub.lastDropAt >= start);
 
   const since = monthStart(now);
-  const [user, giftAgg, haloAgg, backedRows, lifetime] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { threadBalance: true } }),
-    prisma.gift.aggregate({ where: { senderId: userId, createdAt: { gte: since } }, _sum: { threads: true } }),
-    prisma.gift.aggregate({ where: { senderId: userId, giftType: 'halo', createdAt: { gte: since } }, _sum: { quantity: true } }),
-    prisma.gift.findMany({ where: { senderId: userId }, distinct: ['creatorId'], select: { creatorId: true } }),
-    prisma.gift.aggregate({ where: { senderId: userId }, _sum: { threads: true } }),
-  ]);
+  const [user, giftAgg, haloAgg, backedRows, lifetime, pinsUsed, replaysWatched, liveGrant] =
+    await Promise.all([
+      prisma.user.findUnique({ where: { id: userId }, select: { threadBalance: true } }),
+      prisma.gift.aggregate({ where: { senderId: userId, createdAt: { gte: since } }, _sum: { threads: true } }),
+      prisma.gift.aggregate({ where: { senderId: userId, giftType: 'halo', createdAt: { gte: since } }, _sum: { quantity: true } }),
+      prisma.gift.findMany({ where: { senderId: userId }, distinct: ['creatorId'], select: { creatorId: true } }),
+      prisma.gift.aggregate({ where: { senderId: userId }, _sum: { threads: true } }),
+      // Wave 2: both of these were placeholders. They are real counters now.
+      prisma.chatPin
+        .count({
+          where: {
+            userId,
+            createdAt: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) },
+          },
+        })
+        .catch(() => 0),
+      prisma.replayView.count({ where: { userId, createdAt: { gte: since } } }).catch(() => 0),
+      // A gifted Plus drips on the GRANT's clock, not on a renewal date.
+      prisma.plusGrant
+        .findFirst({
+          where: { recipientUserId: userId, status: 'CLAIMED', monthsRemaining: { gt: 0 } },
+          orderBy: { nextDropAt: 'asc' },
+          select: { nextDropAt: true },
+        })
+        .catch(() => null),
+    ]);
 
   const balance = user?.threadBalance ?? 0;
+
+  // nextDropAt: a paid member's drop rides their invoice, so it IS the
+  // renewal date; a gifted member's rides the grant.
+  let nextDropAt: string | null = null;
+  if (plus) {
+    if (sub?.source === 'GIFT' && liveGrant?.nextDropAt) {
+      nextDropAt = liveGrant.nextDropAt.toISOString();
+    } else if (!sub?.cancelAtPeriodEnd && sub?.currentPeriodEnd) {
+      nextDropAt = sub.currentPeriodEnd.toISOString();
+    }
+  }
 
   return {
     plus,
@@ -181,24 +216,22 @@ export async function getPlusMe(userId: string): Promise<PlusMePayload> {
     interval: (sub?.billingInterval as 'month' | 'year' | null) ?? null,
     currentPeriodEnd: sub?.currentPeriodEnd ? sub.currentPeriodEnd.toISOString() : null,
     cancelAtPeriodEnd: !!sub?.cancelAtPeriodEnd,
-    // The drop rides the invoice, so the next drop IS the next renewal.
-    nextDropAt: plus && !sub?.cancelAtPeriodEnd && sub?.currentPeriodEnd
-      ? sub.currentPeriodEnd.toISOString()
-      : null,
+    nextDropAt,
     dropThreads: PLUS_DROP_THREADS,
     dropRemaining: droppedThisPeriod ? Math.min(balance, PLUS_DROP_THREADS) : 0,
     source: (sub?.source as 'SELF' | 'GIFT' | null) ?? null,
-    provider: (sub?.provider as 'STRIPE' | 'APPLE_IAP' | null) ?? null,
+    provider: (sub?.provider as 'STRIPE' | 'APPLE_IAP' | 'GRANT' | null) ?? null,
     since: sub ? sub.createdAt.toISOString() : null,
     salesEnabled: PLUS_SALES_ENABLED,
     priceCents: PLUS_PRICE_CENTS,
     yearlyPriceCents: PLUS_YEARLY_CENTS,
-    // Chat pin is wave 2 (no ChatPin table yet) — report the entitlement, not
-    // a consumed quota, so the UI can show the perk without lying about usage.
-    pinsLeftToday: plus ? 1 : 0,
+    // One pin per member per UTC day (services/pins.ts owns the rule).
+    pinsLeftToday: plus ? Math.max(0, 1 - pinsUsed) : 0,
     haloSentThisMonth: haloAgg._sum.quantity ?? 0,
-    // Replay watch tracking lands with the replay library (wave 2).
-    replaysWatchedThisMonth: 0,
+    // Distinct replays opened this calendar month.
+    replaysWatchedThisMonth: replaysWatched,
+    lastDropAt: sub?.lastDropAt ? sub.lastDropAt.toISOString() : null,
+    threadBalance: balance,
     stats: {
       sentThisMonth: giftAgg._sum.threads ?? 0,
       creatorsBacked: backedRows.length,

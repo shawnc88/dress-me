@@ -1,6 +1,6 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
-import { getBlockedCreatorIds } from '../utils/moderation';
+import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
 
 // ─── Update user preference profile from signals ────────────────
 
@@ -134,16 +134,25 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
     : {};
 
   // ── Live Now ──
+  // `hiddenFromPublic` keeps a curated-out account out of every public list,
+  // and the personalized feed is the launch screen.
   const liveStreams = await prisma.stream.findMany({
-    where: { status: 'LIVE', ...notBlocked },
+    where: { status: 'LIVE', ...notBlocked, creator: { user: { hiddenFromPublic: false } } },
     include: { creator: { include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } } } },
     orderBy: { viewerCount: 'desc' },
     take: 10,
   });
 
   // ── Recent Reels ──
+  // Reel rows carry a bare creatorId (no relation to filter through), so
+  // curated-out accounts are excluded by id set.
+  const hiddenCreatorIds = await getHiddenCreatorIds();
+  const excludedCreatorIds = [...new Set([...blockedCreatorIds, ...hiddenCreatorIds])];
   const reels = await prisma.reel.findMany({
-    where: { createdAt: { gt: weekAgo }, ...notBlocked },
+    where: {
+      createdAt: { gt: weekAgo },
+      ...(excludedCreatorIds.length > 0 ? { creatorId: { notIn: excludedCreatorIds } } : {}),
+    },
     orderBy: { createdAt: 'desc' },
     take: 100,
   });
@@ -185,7 +194,10 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
   const risingCreators = await prisma.creatorProfile.findMany({
     where: {
       createdAt: { gt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
-      ...(blockedCreatorIds.size > 0 ? { id: { notIn: [...blockedCreatorIds] } } : {}),
+      ...(excludedCreatorIds.length > 0 ? { id: { notIn: excludedCreatorIds } } : {}),
+      // A creator SHELF additionally needs a real portrait (same rule as
+      // featured / top-creators): a letter avatar reads as a bot.
+      user: { hiddenFromPublic: false, avatarUrl: { not: null } },
     },
     include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
     take: 10,

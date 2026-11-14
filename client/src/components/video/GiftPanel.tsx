@@ -4,10 +4,15 @@ import { Lock, Plus as PlusIcon } from 'lucide-react';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
 import { haptic } from '@/utils/native';
 import { track, trackPlusPromptShown } from '@/lib/analytics';
-import { GIFTS_BY_COST, type GiftDef } from '@/lib/liveEffects/catalog';
+import { GIFTS_BY_COST, getGift, type GiftDef } from '@/lib/liveEffects/catalog';
 import { approxFanUsd } from '@/lib/money';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
 import PlusBadge from '@/components/plus/PlusBadge';
+// Club pools (wave 2) — the sheets mount from here so the panel keeps owning
+// the balance and the top-up path; `usePool` hides itself when the server has
+// no pools endpoint.
+import ClubPoolSheet, { ClubPoolOpener } from '@/components/video/ClubPoolSheet';
+import { usePool, formatPoolClock, poolTimeLeft } from '@/lib/pools';
 
 const COMBO_WINDOW_MS = 5000;
 const LONG_PRESS_MS = 400;
@@ -132,6 +137,14 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
     member: boolean; eligible: boolean; giftCount: number; count: number; threshold: number;
   } | null>(null);
   const [joiningClub, setJoiningClub] = useState(false);
+
+  // ─── Club pool (wave 2) ───
+  // One pool per room, read from the shared store. `poolsAvailable !== true`
+  // (no endpoint yet, or still asking) hides every pool affordance.
+  const { pool, available: poolsAvailable } = usePool(streamId);
+  const [poolSheet, setPoolSheet] = useState(false);
+  const [poolOpener, setPoolOpener] = useState(false);
+  const [poolClock, setPoolClock] = useState(0);
 
   const gifts = useMemo(
     () => GIFTS_BY_COST.filter((g) => !(g.plusOnly && !plusOffered)),
@@ -380,6 +393,26 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
     const t = setTimeout(() => setToast(''), 3200);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // The room's pool strip taps through to the ring, not to the gift grid.
+  useEffect(() => {
+    function onOpen(e: Event) {
+      const detail = (e as CustomEvent).detail as { streamId?: string } | undefined;
+      if (detail?.streamId && detail.streamId !== streamId) return;
+      setPoolOpener(false);
+      setPoolSheet(true);
+    }
+    window.addEventListener('bwm:club-pool-open', onOpen);
+    return () => window.removeEventListener('bwm:club-pool-open', onOpen);
+  }, [streamId]);
+
+  // Keep the chip's countdown honest while a pool is running.
+  useEffect(() => {
+    if (!pool) { setPoolClock(0); return; }
+    setPoolClock(poolTimeLeft(pool));
+    const t = setInterval(() => setPoolClock(poolTimeLeft(pool)), 500);
+    return () => clearInterval(t);
+  }, [pool]);
 
   const notePrompt = useCallback(
     (source: string) => {
@@ -703,6 +736,43 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
         </div>
       )}
 
+      {/* ─── Club pool — the club's one big gift, together ───
+          Members get the chip row; a non-member only sees it while a pool is
+          actually running, and it opens the ring read-only with the join line. */}
+      {poolsAvailable === true && (club?.member || (pool && (club?.eligible || (club?.giftCount ?? 0) > 0))) && (
+        <div className="flex items-center gap-2">
+          {pool ? (
+            <button
+              onClick={() => { haptic('light'); setPoolSheet(true); }}
+              aria-label={`Club pool for a ${getGift(pool.giftType).label}, ${pool.raised} of ${pool.target} threads, ${Math.round(
+                poolClock / 1000,
+              )} seconds left`}
+              className="flex min-h-[44px] flex-1 items-center gap-2 rounded-full border border-gold-400/45 bg-gold-400/[0.08] px-3 text-left"
+            >
+              <span className="text-[12px] font-bold text-gold-200">⚡ Club pool</span>
+              <span className="text-white/30" aria-hidden>·</span>
+              <span className="text-[12px] font-semibold text-secondary">{getGift(pool.giftType).label}</span>
+              <span className="text-[12px] font-extrabold tabular-nums text-gold-300">
+                {pool.raised.toLocaleString()}/{pool.target.toLocaleString()}
+              </span>
+              <span className="ml-auto text-[12px] font-extrabold tabular-nums text-brand-400">
+                {formatPoolClock(poolClock)}
+              </span>
+              <span className="rounded-full bg-gold-400/15 px-2 py-0.5 text-[11px] font-extrabold text-gold-200">
+                {club?.member ? 'Chip in' : 'Watch'}
+              </span>
+            </button>
+          ) : club?.member ? (
+            <button
+              onClick={() => { haptic('light'); setPoolOpener(true); }}
+              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full border border-gold-400/35 bg-white/[0.03] text-[12px] font-bold text-gold-300"
+            >
+              ⚡ Start a club pool — raise a Crown together
+            </button>
+          ) : null}
+        </div>
+      )}
+
       {/* ─── Fan club — coordinated gifting starts here ─── */}
       {club && !club.member && (club.eligible || club.giftCount > 0) && (
         <div className="rounded-2xl bg-brand-500/[0.08] border border-brand-400/25 px-3.5 py-3">
@@ -736,6 +806,32 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
           ⚡ Fan club member — your gifts rep the club
         </p>
       )}
+
+      {/* ─── Club pool sheets ─── A shortfall hands straight back to the same
+          top-up modal the gift grid uses, so one purchase path serves both. */}
+      <ClubPoolOpener
+        open={poolOpener}
+        onClose={() => setPoolOpener(false)}
+        streamId={streamId}
+        creatorName={creatorName}
+        plus={plus}
+        plusOffered={plusOffered}
+        onPlusNeeded={() => { setPoolOpener(false); openPlusPaywall('halo'); }}
+        onOpened={() => setPoolSheet(true)}
+      />
+      <ClubPoolSheet
+        open={poolSheet}
+        onClose={() => setPoolSheet(false)}
+        streamId={streamId}
+        creatorName={creatorName}
+        member={!!club?.member}
+        eligible={!!club?.eligible}
+        onJoinClub={joinClub}
+        joiningClub={joiningClub}
+        balance={balance}
+        onBalance={(b) => setBalance(b)}
+        onShort={() => setShowBuy(true)}
+      />
 
       <BuyCoinsModal
         open={showBuy}

@@ -34,7 +34,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 /** The four tiles that open the sheet. Everything else is behind "More gifts". */
 const QUICK_IDS = ['rose', 'outfit', 'spotlight', 'crown'];
 
-export type GiftSurface = 'profile' | 'reel' | 'dm';
+export type GiftSurface = 'profile' | 'reel' | 'dm' | 'replay';
 
 export interface OffStageGiftSheetProps {
   open: boolean;

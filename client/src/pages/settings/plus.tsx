@@ -57,6 +57,8 @@ export default function PlusSettings() {
   const [working, setWorking] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // Flipped off by a 404 from /api/plus/billing-portal — never shown again.
+  const [portalAvailable, setPortalAvailable] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const endsOn = shortDate(data.currentPeriodEnd);
@@ -117,6 +119,39 @@ export default function PlusSettings() {
     }
     setWorking(false);
   }, [working, post, refresh]);
+
+  /**
+   * Stripe's own billing portal — the only honest place to change a card.
+   * Hidden on Apple (Apple owns that subscription) and hidden for good if the
+   * endpoint isn't deployed: a row that can't do its job doesn't belong here.
+   */
+  const changeCard = useCallback(async () => {
+    if (working) return;
+    setWorking(true);
+    setError(null);
+    const result = await post('/api/plus/billing-portal');
+    if (result) {
+      if (result.ok && typeof result.payload?.url === 'string') {
+        window.location.href = result.payload.url;
+        return;
+      }
+      const code = result.payload?.code || result.payload?.error?.code;
+      // 404/501 = not deployed · MANAGE_IN_APP_STORE = Apple owns it ·
+      // NO_BILLING_PORTAL = a gifted month has no billing relationship.
+      // All three mean the row should never have been here: hide it.
+      if (
+        result.status === 404 ||
+        result.status === 501 ||
+        code === 'MANAGE_IN_APP_STORE' ||
+        code === 'NO_BILLING_PORTAL'
+      ) {
+        setPortalAvailable(false);
+      } else {
+        setError(result.payload?.error?.message || "Couldn't open billing just now. Try again in a moment.");
+      }
+    }
+    setWorking(false);
+  }, [working, post]);
 
   const restore = useCallback(async () => {
     if (restoring) return;
@@ -333,14 +368,28 @@ export default function PlusSettings() {
                     </button>
                   </>
                 ) : (
-                  !data.cancelAtPeriodEnd && (
-                    <button
-                      onClick={() => setConfirming(true)}
-                      className="w-full min-h-[44px] text-[14px] font-medium text-tertiary"
-                    >
-                      Cancel Plus
-                    </button>
-                  )
+                  <>
+                    {/* Stripe only: a gifted month (provider GRANT / source
+                        GIFT) has no card of its own to change. */}
+                    {portalAvailable && data.provider !== 'APPLE_IAP' && data.provider !== 'GRANT' && data.source !== 'GIFT' && (
+                      <button
+                        onClick={changeCard}
+                        disabled={working}
+                        className="btn-couture-ghost w-full min-h-[48px] flex items-center justify-center gap-2 text-[15px] no-select disabled:opacity-60"
+                      >
+                        {working ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                        Change payment method
+                      </button>
+                    )}
+                    {!data.cancelAtPeriodEnd && (
+                      <button
+                        onClick={() => setConfirming(true)}
+                        className="w-full min-h-[44px] text-[14px] font-medium text-tertiary"
+                      >
+                        Cancel Plus
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             </>

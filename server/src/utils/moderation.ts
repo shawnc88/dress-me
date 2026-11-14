@@ -42,3 +42,37 @@ export async function creatorIdToUserId(creatorId: string): Promise<string | nul
   });
   return profile?.userId ?? null;
 }
+
+// ─── Curated-out accounts (hiddenFromPublic) ─────────────────────────────
+//
+// `User.hiddenFromPublic` is a curation switch, not a ban: the account logs
+// in and uses the app normally, it just never appears in a PUBLIC list.
+// Reel and Story rows carry a plain `creatorId` string with no relation to
+// filter through, so feeds need the id SET. Cached 60 s — same policy as the
+// badge/flair caches, and the switch is flipped by hand in /admin.
+
+let hiddenCreatorCache: { ids: Set<string>; expiresAt: number } | null = null;
+
+export async function getHiddenCreatorIds(): Promise<Set<string>> {
+  if (hiddenCreatorCache && Date.now() < hiddenCreatorCache.expiresAt) {
+    return hiddenCreatorCache.ids;
+  }
+  let ids = new Set<string>();
+  try {
+    const rows = await prisma.creatorProfile.findMany({
+      where: { user: { hiddenFromPublic: true } },
+      select: { id: true },
+    });
+    ids = new Set(rows.map((r) => r.id));
+  } catch {
+    // A failed read must never hide the whole catalogue.
+    return hiddenCreatorCache?.ids ?? new Set();
+  }
+  hiddenCreatorCache = { ids, expiresAt: Date.now() + 60_000 };
+  return ids;
+}
+
+/** Call after flipping the switch so the next feed read is correct. */
+export function invalidateHiddenCreators() {
+  hiddenCreatorCache = null;
+}

@@ -15,6 +15,15 @@ import {
   getPlusSubscription,
   invalidatePlus,
 } from '../services/plus';
+// Wave 2: gifting Plus (grant rows + claim codes) and the recipient picker.
+import {
+  GrantError,
+  PLUS_GIFT_PRICE_CENTS,
+  claimPlusGrant,
+  ensurePlusGiftPrices,
+  getGrantPreview,
+} from '../services/plusGifts';
+import { getBlockedUserIds } from '../utils/moderation';
 
 export const plusRouter = Router();
 
@@ -278,5 +287,249 @@ plusRouter.get('/double-impact/upcoming', authenticate, async (req: Request, res
     res.json(items);
   } catch (err) {
     next(err);
+  }
+});
+
+// ─── Gift a Plus ──────────────────────────────────────────────────────────
+//
+// Web/Android: ONE Stripe payment (mode 'payment', never a subscription —
+// there is no card to renew). The webhook turns the payment into a PlusGrant
+// with a claim code; claiming is what creates the entitlement.
+
+plusRouter.post('/gift', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    assertSalesEnabled();
+    const body = z
+      .object({
+        recipientUserId: z.string().optional(),
+        months: z.union([z.literal(1), z.literal(3), z.literal(12)]),
+        message: z.string().max(140).optional(),
+        hideGranter: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
+
+    const granterId = req.user!.userId;
+
+    if (body.recipientUserId) {
+      if (body.recipientUserId === granterId) {
+        throw new AppError(400, 'Gift it to someone else.').withCode('SELF_GIFT');
+      }
+      const recipient = await prisma.user.findUnique({
+        where: { id: body.recipientUserId },
+        select: { id: true, username: true },
+      });
+      if (!recipient || recipient.username.startsWith('deleted_')) {
+        throw new AppError(404, 'We can’t find that person.').withCode('RECIPIENT_NOT_FOUND');
+      }
+      // A blocked relation in either direction kills the gift before money
+      // moves — a gift is a message, and blocks mean no messages.
+      const blocked = await getBlockedUserIds(granterId);
+      if (blocked.has(body.recipientUserId)) {
+        throw new AppError(403, 'You can’t gift this person.').withCode('BLOCKED');
+      }
+    }
+
+    const client = requireStripe();
+    const prices = await ensurePlusGiftPrices(client);
+    const priceId = prices[body.months];
+    if (!priceId) throw new AppError(503, 'Gift pricing is not available right now.');
+
+    const user = await prisma.user.findUnique({
+      where: { id: granterId },
+      select: { email: true },
+    });
+
+    const url = env.CLIENT_URL || 'https://bewithme.live';
+    const session = await client.checkout.sessions.create({
+      mode: 'payment',
+      payment_method_types: ['card'],
+      line_items: [{ price: priceId, quantity: 1 }],
+      ...(user?.email ? { customer_email: user.email } : {}),
+      metadata: {
+        kind: 'plus_gift',
+        granterId,
+        months: String(body.months),
+        ...(body.recipientUserId ? { recipientUserId: body.recipientUserId } : {}),
+        ...(body.message ? { message: body.message } : {}),
+        ...(body.hideGranter ? { hideGranter: 'true' } : {}),
+        priceCents: String(PLUS_GIFT_PRICE_CENTS[body.months]),
+      },
+      success_url: `${url}/payment/success?type=plus_gift`,
+      cancel_url: `${url}/payment/cancel`,
+    });
+
+    logger.info(
+      `Plus gift checkout: ${session.id} granter=${granterId} months=${body.months} recipient=${body.recipientUserId || 'link'}`,
+    );
+    res.json({ sessionId: session.id, url: session.url, priceCents: PLUS_GIFT_PRICE_CENTS[body.months] });
+  } catch (err: any) {
+    if (err instanceof AppError) return next(err);
+    logger.error(`Plus gift checkout error: ${err?.message}`);
+    next(new AppError(err?.statusCode || 500, err?.message || 'Checkout failed'));
+  }
+});
+
+// ─── GET /api/plus/gift/recipients?q= — the recipient picker ──────────────
+// People you actually talk to first (DM contacts, then accounts you follow),
+// then a username/display-name search. Hidden and blocked accounts never
+// appear, and neither do you.
+
+plusRouter.get('/gift/recipients', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const me = req.user!.userId;
+    const q = String(req.query.q || '').trim();
+    const matches = (u: { username: string; displayName: string }) =>
+      !q ||
+      u.username.toLowerCase().includes(q.toLowerCase()) ||
+      u.displayName.toLowerCase().includes(q.toLowerCase());
+
+    const blocked = await getBlockedUserIds(me);
+    const out: Array<{
+      userId: string;
+      username: string;
+      displayName: string;
+      avatarUrl: string | null;
+      source: 'dm' | 'following' | 'search';
+    }> = [];
+    const seen = new Set<string>([me]);
+
+    const push = (
+      u: { id: string; username: string; displayName: string; avatarUrl: string | null; hiddenFromPublic?: boolean },
+      source: 'dm' | 'following' | 'search',
+    ) => {
+      if (out.length >= 20) return;
+      if (seen.has(u.id) || blocked.has(u.id)) return;
+      if (u.hiddenFromPublic) return;
+      if (u.username.startsWith('deleted_')) return;
+      if (!matches(u)) return;
+      seen.add(u.id);
+      out.push({
+        userId: u.id,
+        username: u.username,
+        displayName: u.displayName,
+        avatarUrl: u.avatarUrl,
+        source,
+      });
+    };
+
+    // 1. DM contacts, most recent conversation first.
+    const convos = await prisma.conversation.findMany({
+      where: { OR: [{ user1Id: me }, { user2Id: me }] },
+      orderBy: { lastAt: 'desc' },
+      take: 60,
+      select: {
+        user1: { select: { id: true, username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true } },
+        user2: { select: { id: true, username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true } },
+      },
+    });
+    for (const c of convos) {
+      const other = c.user1?.id === me ? c.user2 : c.user1;
+      if (other) push(other, 'dm');
+    }
+
+    // 2. Creators you follow (UserFollow stores CreatorProfile ids).
+    if (out.length < 20) {
+      const follows = await prisma.userFollow.findMany({
+        where: { followerId: me },
+        orderBy: { createdAt: 'desc' },
+        select: { creatorId: true },
+        take: 200,
+      });
+      if (follows.length) {
+        const profiles = await prisma.creatorProfile.findMany({
+          where: { id: { in: follows.map((f) => f.creatorId) } },
+          select: {
+            user: { select: { id: true, username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true } },
+          },
+        });
+        for (const p of profiles) if (p.user) push(p.user, 'following');
+      }
+    }
+
+    // 3. Open search — 2 characters minimum, same floor as /api/search.
+    if (out.length < 20 && q.length >= 2) {
+      const found = await prisma.user.findMany({
+        where: {
+          hiddenFromPublic: false,
+          id: { not: me },
+          OR: [
+            { username: { contains: q, mode: 'insensitive' } },
+            { displayName: { contains: q, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true, username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true },
+        take: 40,
+      });
+      for (const u of found) push(u, 'search');
+    }
+
+    res.json(out.slice(0, 20));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── GET /api/plus/grants/:code — the unwrap preview ──────────────────────
+
+plusRouter.get('/grants/:code', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    res.json(await getGrantPreview(code, req.user!.userId));
+  } catch (err: any) {
+    if (err instanceof GrantError) {
+      return next(new AppError(err.statusCode, err.message).withCode(err.code));
+    }
+    next(err);
+  }
+});
+
+// ─── POST /api/plus/claim/:code — unwrap it ───────────────────────────────
+// Plus is live the moment this returns; the client ceremony is for feeling,
+// not for consent.
+
+plusRouter.post('/claim/:code', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const code = String(req.params.code || '').trim().toUpperCase();
+    res.json(await claimPlusGrant(code, req.user!.userId));
+  } catch (err: any) {
+    if (err instanceof GrantError) {
+      return next(new AppError(err.statusCode, err.message).withCode(err.code));
+    }
+    next(err);
+  }
+});
+
+// ─── POST /api/plus/billing-portal — manage the card in Stripe ────────────
+
+plusRouter.post('/billing-portal', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const sub = await getPlusSubscription(req.user!.userId);
+    if (!sub) throw new AppError(404, 'No Plus membership found');
+    if (sub.provider === 'APPLE_IAP') {
+      throw new AppError(409, 'Manage this membership in the App Store.').withCode('MANAGE_IN_APP_STORE');
+    }
+    if (sub.provider !== 'STRIPE') {
+      // A gifted month has no billing relationship to manage.
+      throw new AppError(409, 'This membership has no billing to manage.').withCode('NO_BILLING_PORTAL');
+    }
+    const row = await prisma.subscription.findUnique({
+      where: { userId: req.user!.userId },
+      select: { stripeCustomerId: true },
+    });
+    if (!row?.stripeCustomerId) {
+      throw new AppError(409, 'This membership has no billing to manage.').withCode('NO_BILLING_PORTAL');
+    }
+
+    const client = requireStripe();
+    const url = env.CLIENT_URL || 'https://bewithme.live';
+    const session = await client.billingPortal.sessions.create({
+      customer: row.stripeCustomerId,
+      return_url: `${url}/settings/plus`,
+    });
+    res.json({ url: session.url });
+  } catch (err: any) {
+    if (err instanceof AppError) return next(err);
+    logger.error(`Plus billing portal error: ${err?.message}`);
+    next(new AppError(err?.statusCode || 500, err?.message || 'Billing portal failed'));
   }
 });

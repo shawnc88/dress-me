@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Bell, Heart, MessageCircle, UserPlus, Radio, Gift, Check, X } from 'lucide-react';
+import { useRouter } from 'next/router';
 import { apiFetch } from '@/utils/api';
+import { ThreadGlyph } from '@/components/gift/primitives';
 
 interface Notification {
   id: string;
@@ -14,6 +16,7 @@ interface Notification {
 }
 
 export function NotificationBell() {
+  const router = useRouter();
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -78,8 +81,37 @@ export function NotificationBell() {
       case 'new_follower': return <UserPlus className="w-4 h-4 text-green-400" />;
       case 'stream_live': return <Radio className="w-4 h-4 text-red-400" />;
       case 'gift_received': return <Gift className="w-4 h-4 text-amber-400" />;
+      // Plus (lane B4): the monthly drop is Threads, a gifted membership is a gift.
+      case 'PLUS_DROP': return <span className="text-gold-400"><ThreadGlyph size={16} /></span>;
+      case 'PLUS_GIFT': return <Gift className="w-4 h-4 text-gold-400" />;
+      case 'PLUS_GIFT_CLAIMED': return <Gift className="w-4 h-4 text-gold-400" />;
+      // An expired gift is a fact, not an alarm — never a red icon.
+      case 'PLUS_GIFT_EXPIRED': return <Gift className="w-4 h-4 text-gray-400" />;
       default: return <Bell className="w-4 h-4 text-gray-400" />;
     }
+  }
+
+  /** Where a notification goes when tapped, or null to just mark it read. */
+  function hrefFor(n: Notification): string | null {
+    if (n.type === 'PLUS_GIFT') {
+      // The server sends the path it wants opened; the code is the fallback.
+      if (typeof n.data?.url === 'string' && n.data.url.startsWith('/')) return n.data.url;
+      const code = n.data?.code || n.data?.claimCode || n.data?.grantCode;
+      return code ? `/claim/${code}` : '/profile';
+    }
+    if (n.type === 'PLUS_DROP') return '/profile';
+    return null;
+  }
+
+  /** The server owns this copy; these are the strings if it sends none. */
+  function bodyFor(n: Notification): string {
+    if (n.body) return n.body;
+    if (n.type === 'PLUS_DROP') return '500 Threads landed — your Plus drop';
+    if (n.type === 'PLUS_GIFT') {
+      const who = n.data?.granterName || n.data?.fromName;
+      return who ? `${who} gifted you Plus — tap to unwrap` : 'Someone gifted you Plus — tap to unwrap';
+    }
+    return n.title || '';
   }
 
   function timeAgo(date: string) {
@@ -147,7 +179,11 @@ export function NotificationBell() {
                 notifications.map((n) => (
                   <button
                     key={n.id}
-                    onClick={() => !n.isRead && markRead(n.id)}
+                    onClick={() => {
+                      if (!n.isRead) markRead(n.id);
+                      const href = hrefFor(n);
+                      if (href) { setOpen(false); router.push(href); }
+                    }}
                     className={`w-full text-left px-4 py-3 flex gap-3 hover:bg-white/5 transition-colors border-b border-white/[0.02] ${
                       !n.isRead ? 'bg-brand-500/5' : ''
                     }`}
@@ -155,7 +191,7 @@ export function NotificationBell() {
                     <div className="mt-0.5 flex-shrink-0">{getIcon(n.type)}</div>
                     <div className="min-w-0 flex-1">
                       <p className={`text-xs leading-relaxed ${!n.isRead ? 'text-white' : 'text-gray-400'}`}>
-                        {n.body}
+                        {bodyFor(n)}
                       </p>
                       <p className="text-[11px] text-gray-600 mt-0.5">{timeAgo(n.createdAt)}</p>
                     </div>

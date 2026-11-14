@@ -10,9 +10,27 @@ import { verifyAppleTransaction } from '../services/appleIap';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { notifyGiftReceived } from '../services/notifications';
 import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue'; // 210 threads = $1
+// The gift catalog moved to utils/gifts.ts so services/pools.ts (club pools)
+// reads the SAME price ladder and Plus gate instead of a second copy.
+import {
+  GIFT_PRICE_BY_TYPE,
+  GIFT_QUANTITIES,
+  GIFT_SURFACES,
+  PLUS_ONLY_GIFTS,
+  type GiftSurface,
+} from '../utils/gifts';
 import { getViewerFlair } from '../services/viewerFlair';
 import { sendModerationAlert } from '../services/email';
 import { OFFLIVE_HOLD_DAYS, handlePlusStripeEvent, isPlus, scoreMultiplierFor } from '../services/plus';
+// Wave 2: gifted Plus / sponsored seats are one-time payments that land on
+// this same signed webhook, and the iOS gift rail is a CONSUMABLE verified
+// through the coin path below.
+import {
+  APPLE_PLUS_GIFT_PRODUCT,
+  APPLE_SEAT_GIFT_PRODUCT,
+  createPlusGrant,
+  handleGiftStripeEvent,
+} from '../services/plusGifts';
 
 export const threadRouter = Router();
 
@@ -48,39 +66,6 @@ const THREAD_PACKAGES: CoinPackage[] = [
 // Legacy alias for backward compatibility with checkout endpoint
 const LEGACY_PACKAGE_MAP: Record<string, CoinPackage> = {};
 THREAD_PACKAGES.forEach(p => { LEGACY_PACKAGE_MAP[p.id] = p; });
-
-/**
- * Canonical thread cost per gift type. Server-authoritative — client-submitted
- * thread amounts on `/gift` are IGNORED. Must stay in sync with the UI gift
- * catalog (see client/src/components/video/GiftPanel.tsx).
- *
- * DO NOT trust the client here — a malicious user could otherwise send any
- * gift type for 1 thread and break revenue integrity.
- */
-const GIFT_PRICE_BY_TYPE: Record<string, number> = {
-  heart: 1,
-  rose: 10,
-  outfit: 50,
-  spotlight: 200,
-  fireworks: 300, // the "statement without $5" rung — 200→500 was too big a jump
-  crown: 500,
-  halo: 750,      // Plus-exclusive; closes the 500→1000 cliff
-  diamond: 1000,
-};
-
-/**
- * Entitlement-gated gifts. The route only ever rejected UNKNOWN types, so
- * adding `halo: 750` without this list would make the Plus-exclusive gift
- * sendable by anyone with the Threads. Server-side check, never the client's.
- */
-const PLUS_ONLY_GIFTS = ['halo'];
-
-/** Multi-send steps. Anything else is a client bug or an attack. */
-const GIFT_QUANTITIES = [1, 10, 99] as const;
-
-/** Where a gift was sent from. 'live' is the only one that needs a LIVE stream. */
-const GIFT_SURFACES = ['live', 'profile', 'reel', 'dm', 'replay'] as const;
-type GiftSurface = (typeof GIFT_SURFACES)[number];
 
 /** Threads a creator has received but can't withdraw yet (off-live hold). */
 async function heldThreadsFor(
@@ -257,6 +242,45 @@ threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response
 
     const { transactionId, originalTransactionId, productId } = verifiedTx;
 
+    // ─── Gift consumables ride this same verified path ──────────────────
+    // Apple has no gift-subscription API (StoreKit gifting covers apps, not
+    // auto-renewable IAPs), so gifting Plus on iOS is a CONSUMABLE the server
+    // converts into a PlusGrant — never an auto-renewing product, and never a
+    // link to the web (Guidelines 3.1.1 / 3.1.3).
+    if (productId === APPLE_PLUS_GIFT_PRODUCT) {
+      // Was this exact transaction already converted? (Same idempotency
+      // question the coin path asks of ThreadPurchase.)
+      const already = await prisma.plusGrant.findUnique({
+        where: { stripeSessionId: `apple_${transactionId}` },
+        select: { id: true },
+      });
+      const grant = await createPlusGrant({
+        granterId: req.user!.userId,
+        // Apple tells us nothing about a recipient, so the buyer gets the
+        // code and shares it themselves.
+        recipientUserId: null,
+        months: 1,
+        provider: 'APPLE_IAP',
+        paymentRef: `apple_${transactionId}`,
+      });
+      logger.info(`Apple IAP Plus gift: user=${req.user!.userId}, grant=${grant.id}, txId=${transactionId}`);
+      return res.json({
+        plusGift: true,
+        claimCode: grant.claimCode,
+        months: grant.months,
+        expiresAt: grant.expiresAt.toISOString(),
+        duplicate: !!already,
+      });
+    }
+
+    // A sponsored seat needs a creator AND a recipient; an Apple consumable
+    // carries neither, and FanSubGrant cannot exist without them. Rather than
+    // invent a dangling grant, iOS seat gifting is web-only for now.
+    if (productId === APPLE_SEAT_GIFT_PRODUCT) {
+      throw new AppError(501, 'Sponsoring a seat isn’t available in the app yet.')
+        .withCode('SEAT_GIFT_WEB_ONLY');
+    }
+
     // Validate product ID maps to a known thread count
     const threads = APPLE_THREAD_PRODUCTS[productId];
     if (!threads) {
@@ -344,6 +368,19 @@ threadRouter.post('/webhook', async (req: Request, res: Response) => {
         }).catch(() => {});
       }
       return res.json({ received: true, plus: true });
+    }
+
+    // Gifted Plus / sponsored seats (metadata.kind 'plus_gift' | 'seat_gift').
+    // Same reason as above: either configured endpoint may receive them, and
+    // the grant writers are idempotent on the Checkout session id.
+    const giftHandled = await handleGiftStripeEvent(event);
+    if (giftHandled) {
+      if (eventId) {
+        await prisma.webhookEventLog.create({
+          data: { id: eventId, provider: 'stripe', eventType: event.type },
+        }).catch(() => {});
+      }
+      return res.json({ received: true, gift: true });
     }
   } catch (err: any) {
     logger.error(`Plus webhook branch error: ${err?.message || err}`);

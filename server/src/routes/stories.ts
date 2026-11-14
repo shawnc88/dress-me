@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { getHiddenCreatorIds } from '../utils/moderation';
 
 export const storyRouter = Router();
 
@@ -11,9 +12,14 @@ storyRouter.get('/', async (_req: Request, res: Response, next: NextFunction) =>
   try {
     const now = new Date();
 
-    // Get all unexpired stories
+    // Get all unexpired stories. Curated-out accounts (hiddenFromPublic)
+    // never appear in a public list, and the story rail is the top of home.
+    const hiddenCreatorIds = await getHiddenCreatorIds();
     const stories = await prisma.story.findMany({
-      where: { expiresAt: { gt: now } },
+      where: {
+        expiresAt: { gt: now },
+        ...(hiddenCreatorIds.size > 0 ? { creatorId: { notIn: [...hiddenCreatorIds] } } : {}),
+      },
       orderBy: { createdAt: 'desc' },
     });
 

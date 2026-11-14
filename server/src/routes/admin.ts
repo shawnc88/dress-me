@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { invalidateHiddenCreators } from '../utils/moderation';
 
 export const adminRouter = Router();
 
@@ -173,6 +174,11 @@ adminRouter.patch('/users/:id', async (req: Request, res: Response, next: NextFu
       data: { hiddenFromPublic },
       select: { id: true, username: true, displayName: true, hiddenFromPublic: true },
     });
+
+    // Feeds resolve hidden creators through a 60 s cache (reels/stories carry
+    // a bare creatorId with no relation to filter through) — drop it so the
+    // switch takes effect on the next read instead of up to a minute later.
+    invalidateHiddenCreators();
 
     res.json({ user });
   } catch (err) {

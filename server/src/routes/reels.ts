@@ -6,7 +6,7 @@ import { AppError } from '../middleware/error';
 import { createMuxUpload, getMuxUploadStatus, getMuxAssetPlaybackId, isMuxConfigured } from '../services/streaming/mux';
 import { logger } from '../utils/logger';
 import { notifyReelLike, notifyReelComment } from '../services/notifications';
-import { getBlockedCreatorIds } from '../utils/moderation';
+import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
 
 export const reelRouter = Router();
 
@@ -57,13 +57,18 @@ reelRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Next
   try {
     const { limit = '20', cursor } = req.query;
 
-    // Hide blocked creators' reels instantly (App Store Guideline 1.2).
-    const blockedCreatorIds = await getBlockedCreatorIds((req as any).user?.userId);
+    // Hide blocked creators' reels instantly (App Store Guideline 1.2), and
+    // curated-out accounts (hiddenFromPublic) from every public list.
+    const [blockedCreatorIds, hiddenCreatorIds] = await Promise.all([
+      getBlockedCreatorIds((req as any).user?.userId),
+      getHiddenCreatorIds(),
+    ]);
+    const excludedCreatorIds = [...new Set([...blockedCreatorIds, ...hiddenCreatorIds])];
 
     const reels = await prisma.reel.findMany({
       take: Number(limit),
       ...(cursor ? { cursor: { id: cursor as string }, skip: 1 } : {}),
-      ...(blockedCreatorIds.size > 0 ? { where: { creatorId: { notIn: [...blockedCreatorIds] } } } : {}),
+      ...(excludedCreatorIds.length > 0 ? { where: { creatorId: { notIn: excludedCreatorIds } } } : {}),
       orderBy: { createdAt: 'desc' },
     });
 
@@ -94,8 +99,13 @@ reelRouter.get('/suggested', optionalAuth, async (req: Request, res: Response, n
     const userId = (req as any).user?.userId;
     const { limit = '20' } = req.query;
 
-    // Hide blocked creators' reels instantly (App Store Guideline 1.2).
-    const blockedCreatorIds = await getBlockedCreatorIds(userId);
+    // Hide blocked creators' reels instantly (App Store Guideline 1.2), and
+    // curated-out accounts (hiddenFromPublic) from every public list.
+    const [blockedCreatorIds, hiddenCreatorIds] = await Promise.all([
+      getBlockedCreatorIds(userId),
+      getHiddenCreatorIds(),
+    ]);
+    const excludedCreatorIds = [...new Set([...blockedCreatorIds, ...hiddenCreatorIds])];
 
     // Fetch recent reels with engagement data
     const reels = await prisma.reel.findMany({
@@ -103,7 +113,7 @@ reelRouter.get('/suggested', optionalAuth, async (req: Request, res: Response, n
       orderBy: { createdAt: 'desc' },
       where: {
         createdAt: { gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) }, // last 7 days
-        ...(blockedCreatorIds.size > 0 ? { creatorId: { notIn: [...blockedCreatorIds] } } : {}),
+        ...(excludedCreatorIds.length > 0 ? { creatorId: { notIn: excludedCreatorIds } } : {}),
       },
     });
 
