@@ -362,7 +362,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             {user.bio ? (
               <p className="text-secondary text-sm max-w-xs mx-auto leading-relaxed mb-4 animate-rise opacity-0" style={{ animationDelay: '110ms' }}>{user.bio}</p>
             ) : (
-              <p className="text-tertiary text-sm mb-4 italic">No bio yet</p>
+              user.isCreator ? (
+                <p className="text-secondary text-sm mb-4">New on Be With Me</p>
+              ) : null
             )}
 
             {/* ─── STATS — glass tilt tiles ─── */}
@@ -572,8 +574,16 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           ) : (
             <div className="text-center py-16">
               <Film className="w-10 h-10 text-white/10 mx-auto mb-3" />
-              <p className="text-secondary text-lg font-semibold">No reels yet</p>
-              <p className="text-tertiary text-xs mt-1">Check back later for new content</p>
+              <p className="text-secondary text-lg font-semibold">
+                {user.isCreator ? `${user.displayName} just got here` : 'No reels yet'}
+              </p>
+              <p className="text-tertiary text-sm mt-1 max-w-[260px] mx-auto leading-relaxed">
+                {user.isCreator
+                  ? nextShow?.scheduledFor
+                    ? 'Their first show is on the calendar above. Follow to get a ping the moment it starts.'
+                    : 'Follow to get a ping the moment they go live.'
+                  : 'Nothing posted yet.'}
+              </p>
             </div>
           )
         )}
@@ -590,8 +600,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           ) : (
             <div className="text-center py-16">
               <Grid3X3 className="w-10 h-10 text-white/10 mx-auto mb-3" />
-              <p className="text-secondary text-lg font-semibold">No posts yet</p>
-              <p className="text-tertiary text-xs mt-1">This creator hasn&apos;t posted any photos</p>
+              <p className="text-secondary text-lg font-semibold">No photos yet</p>
             </div>
           )
         )}
