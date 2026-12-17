@@ -1,3 +1,4 @@
+import { importYouTubeFor, clearImported } from '../services/socialImport';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import Stripe from 'stripe';
@@ -161,7 +162,18 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
         })
       : null;
 
+    // Their latest uploads elsewhere (imported links, newest first).
+    const externalPosts = creatorId
+      ? await prisma.externalPost.findMany({
+          where: { creatorId },
+          orderBy: { publishedAt: 'desc' },
+          take: 9,
+          select: { id: true, platform: true, url: true, title: true, thumbnailUrl: true, publishedAt: true },
+        })
+      : [];
+
     res.json({
+      externalPosts,
       user: {
         ...user,
         isCreator,
@@ -202,10 +214,23 @@ userRouter.patch('/me', authenticate, async (req: Request, res: Response, next: 
     let savedLinks: Record<string, string> | undefined;
     if (socialLinks) {
       savedLinks = cleanSocialLinks(socialLinks);
-      await prisma.creatorProfile.updateMany({
+      const before = await prisma.creatorProfile.findUnique({
         where: { userId: req.user!.userId },
-        data: { socialLinks: savedLinks },
+        select: { id: true, socialLinks: true },
       });
+      if (before) {
+        await prisma.creatorProfile.update({ where: { id: before.id }, data: { socialLinks: savedLinks } });
+        // YouTube handle added or changed: drop the old channel's videos and
+        // pull the new one's in the background (never blocks the save).
+        const oldYt = (before.socialLinks as Record<string, string> | null)?.youtube;
+        if (oldYt !== savedLinks.youtube) {
+          const creatorId = before.id;
+          const newYt = savedLinks.youtube;
+          void clearImported(creatorId, 'youtube')
+            .then(() => (newYt ? importYouTubeFor(creatorId, newYt) : 0))
+            .catch(() => {});
+        }
+      }
     }
     res.json({ user, socialLinks: savedLinks });
   } catch (err) {

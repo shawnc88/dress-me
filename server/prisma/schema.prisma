@@ -90,6 +90,7 @@ model CreatorProfile {
   streams    Stream[]
   giveaways  Giveaway[]
   raffles    Raffle[]
+  externalPosts ExternalPost[]
   playbooks  WeeklyPlaybook[]
 
   @@index([userId])
@@ -1384,4 +1385,23 @@ model ReplayView {
   @@unique([userId, streamId])
   @@index([userId, createdAt])
   @@index([streamId])
+}
+
+// ─── Posts imported from a creator's other platforms ───────────
+// Links only: we store the title, thumbnail and URL and send the fan to the
+// original. Nothing is re-hosted.
+model ExternalPost {
+  id           String         @id @default(cuid())
+  creatorId    String
+  creator      CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  platform     String // 'youtube'
+  externalId   String
+  url          String
+  title        String
+  thumbnailUrl String?
+  publishedAt  DateTime
+  createdAt    DateTime       @default(now())
+
+  @@unique([platform, externalId])
+  @@index([creatorId, publishedAt])
 }

@@ -95,6 +95,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [posts, setPosts] = useState<any[]>([]);
   const [liveStream, setLiveStream] = useState<any>(null);
   const [nextShow, setNextShow] = useState<any>(null);
+  const [externalPosts, setExternalPosts] = useState<{ id: string; url: string; title: string; thumbnailUrl: string | null }[]>([]);
   const [loading, setLoading] = useState(true);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -134,6 +135,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         setPosts(data.posts || []);
         setLiveStream(data.liveStream || null);
         setNextShow(data.nextShow || null);
+        setExternalPosts(data.externalPosts || []);
 
         // Check follow status + subscription
         const token = localStorage.getItem('token');
@@ -556,6 +558,31 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               setShowGift(true);
             }}
           />
+        )}
+
+        {/* ─── Latest from YouTube: imported links, newest first ─── */}
+        {externalPosts.length > 0 && (
+          <section className="px-4 mb-6">
+            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Latest on YouTube</p>
+            <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 snap-x">
+              {externalPosts.map((v) => (
+                <a
+                  key={v.id}
+                  href={v.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-44 flex-shrink-0 snap-start"
+                >
+                  <div className="aspect-video rounded-xl overflow-hidden bg-white/5 border border-white/10">
+                    {v.thumbnailUrl && (
+                      <img src={v.thumbnailUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-[13px] leading-snug text-secondary line-clamp-2">{v.title}</p>
+                </a>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* ─── CONTENT TABS: always renders ─── */}

@@ -54,6 +54,7 @@ import { startSubscriptionExpiryJob } from './services/subscriptionExpiry';
 import { runPlusGrantSweep } from './services/plusGifts';
 import { recoverOpenPools } from './services/pools';
 import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
+import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
 import rateLimit from 'express-rate-limit';
 import { logger } from './utils/logger';
@@ -264,6 +265,10 @@ httpServer.listen(env.PORT, () => {
     const hour = new Date().getUTCHours();
     if (hour === 10) sendPlaybookReminders().catch(() => {});
   }, PLAYBOOK_INTERVAL_MS);
+
+  // Imported YouTube uploads: refresh every 30 minutes (and once shortly after boot)
+  setInterval(() => { sweepSocialImports().catch(() => {}); }, 30 * 60 * 1000);
+  setTimeout(() => { sweepSocialImports().catch(() => {}); }, 60 * 1000);
 
   // T-15 show reminders — appointment viewing is the retention loop
   setInterval(() => {
