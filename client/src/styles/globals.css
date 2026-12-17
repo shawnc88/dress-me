@@ -16,12 +16,30 @@
        recedes to the VIP tier. Red stays live-only, green stays money-only.
        Three token layers; components reference layer 2/3 ONLY. ── */
 
-    /* Layer 1 — primitives (RGB channels; referenced only by layer 2) */
-    --ink-950: 7 6 14;
-    --ink-900: 13 11 24;
-    --ink-800: 22 18 39;
-    --ink-700: 30 25 53;
-    --ink-600: 42 35 68;
+    /* Layer 1 — primitives (RGB channels; referenced only by layer 2).
+       :root is DAY: a white canvas with indigo-black ink. `.dark` (set on
+       <html> by the theme script) and `.surface-cinema` (video) swap the same
+       names to NIGHT. Tailwind's `white` is wired to --fg, so every
+       `text-white` / `bg-white/5` / `border-white/10` in the app follows the
+       theme; use `paper` when you mean literal white. */
+    --fg: 16 13 26;
+    /* Neon accents are tuned for night; by day they deepen so they read as ink. */
+    --acc-cyan: 0 133 127;
+    --acc-teal: 0 128 96;
+    --acc-green: 0 135 68;
+    --acc-lime: 84 122 0;
+    --acc-yellow: 146 104 0;
+    --acc-amber: 163 98 0;
+    --acc-sky: 0 122 163;
+    --wash: 0;          /* coloured lamplight washes: off by day, on at night */
+    --deep-shadow: 0.14;
+    --ink-950: 255 255 255;
+    --ink-900: 247 246 243;
+    --ink-800: 240 238 234;
+    --ink-700: 229 227 222;
+    --ink-600: 212 209 203;
+    --gold-200: 122 84 0;   /* gold as INK on white: deep enough to read */
+    --gold-300: 150 100 0;
     --ember-500: 255 106 61;
     --gold-400: 245 192 68;
     --violet-500: 124 92 255;
@@ -34,12 +52,12 @@
     --bg-base: rgb(var(--ink-950));
     --bg-raised: rgb(var(--ink-900));
     --bg-sunken: rgb(var(--ink-800));
-    --bg-glass: rgb(255 255 255 / 0.05);
-    --border-hairline: rgb(255 255 255 / 0.08);
-    --text-primary: rgb(255 255 255 / 0.95);
-    --text-secondary: rgb(255 255 255 / 0.70); /* contrast floor — informative text */
-    --text-tertiary: rgb(255 255 255 / 0.55);  /* minimum for any real text */
-    --text-decorative: rgb(255 255 255 / 0.30); /* NEVER informative */
+    --bg-glass: rgb(var(--fg) / 0.05);
+    --border-hairline: rgb(var(--fg) / 0.12);
+    --text-primary: rgb(var(--fg) / 0.95);
+    --text-secondary: rgb(var(--fg) / 0.72); /* contrast floor — informative text */
+    --text-tertiary: rgb(var(--fg) / 0.58);  /* minimum for any real text */
+    --text-decorative: rgb(var(--fg) / 0.32); /* NEVER informative */
     --accent-primary: rgb(var(--ember-500));
     --accent-gold: rgb(var(--gold-400));    /* the signature metal */
     --accent-live: rgb(var(--live-500));    /* live, and ONLY live */
@@ -52,9 +70,32 @@
     --tier-inner: rgb(var(--amber-400));
   }
 
-  /* Pins dark tokens regardless of theme — wrap every video surface in this.
-     Video stays dark forever, like TikTok and Bigo. */
-  .surface-cinema {
+  /* NIGHT. `.dark` on <html> is the app in dark mode; `.surface-cinema`
+     pins the same values on any video surface regardless of theme, because
+     video stays dark forever, like TikTok and Bigo. */
+  .dark,
+  .surface-cinema,
+  .bg-black,
+  .plus-metal-card {
+    --background: 0 0% 2.7%;
+    --foreground: 0 0% 97%;
+    --fg: 255 255 255;
+    --acc-cyan: 34 224 214;
+    --acc-teal: 31 217 164;
+    --acc-green: 61 224 122;
+    --acc-lime: 182 240 60;
+    --acc-yellow: 255 216 77;
+    --acc-amber: 255 176 32;
+    --acc-sky: 56 214 255;
+    --wash: 1;
+    --deep-shadow: 0.85;
+    --ink-950: 7 6 14;
+    --ink-900: 13 11 24;
+    --ink-800: 22 18 39;
+    --ink-700: 30 25 53;
+    --ink-600: 42 35 68;
+    --gold-200: 255 233 190;
+    --gold-300: 255 217 142;
     --bg-base: rgb(var(--ink-950));
     --bg-raised: rgb(var(--ink-900));
     --bg-sunken: rgb(var(--ink-800));
@@ -64,11 +105,7 @@
     --text-secondary: rgb(255 255 255 / 0.70);
     --text-tertiary: rgb(255 255 255 / 0.55);
     --text-decorative: rgb(255 255 255 / 0.30);
-  }
-
-  .dark {
-    --background: 0 0% 2.7%;
-    --foreground: 0 0% 97%;
+    color: var(--text-primary);
   }
 
   html {
@@ -77,15 +114,14 @@
     /* Prevent pull-to-refresh in iOS WKWebView */
     overflow: hidden;
     height: 100%;
-    /* App is dark-only. Paint the root dark so route changes never flash the
-       white default body background between two dark pages (the "glitchy" tab
-       switch). Night-indigo ground; the native shell's #070707 splash is
-       imperceptibly close during load. */
-    background-color: #07060E;
+    /* Paint the root in the theme ground so route changes never flash a
+       different colour between two pages. */
+    background-color: rgb(var(--ink-950));
   }
 
   body {
-    @apply bg-surface-dark text-gray-100;
+    @apply bg-surface-dark;
+    color: var(--text-primary);
     font-feature-settings: 'rlig' 1, 'calt' 1;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
@@ -229,7 +265,7 @@
     background-image: linear-gradient(
       90deg,
       transparent 0%,
-      rgba(255, 255, 255, 0.08) 50%,
+      rgb(var(--fg) / 0.08) 50%,
       transparent 100%
     );
     background-size: 200% 100%;
@@ -312,18 +348,18 @@
   .neon-hairline {
     border: 1px solid transparent;
     background:
-      linear-gradient(#0D0B18, #0D0B18) padding-box,
+      linear-gradient(rgb(var(--ink-900)), rgb(var(--ink-900))) padding-box,
       linear-gradient(120deg, #F5C044, #FF6A3D 45%, #E14FA0 72%, #7C5CFF) border-box;
   }
 
   /* Warm radial washes for celebratory surfaces — lamplight on the night */
   .celebration-canvas {
     background:
-      radial-gradient(90% 70% at 12% 0%, rgba(245,192,68,0.13) 0%, transparent 55%),
-      radial-gradient(90% 70% at 88% 6%, rgba(255,106,61,0.12) 0%, transparent 55%),
-      radial-gradient(90% 80% at 50% 100%, rgba(124,92,255,0.13) 0%, transparent 60%),
-      radial-gradient(80% 60% at 30% 90%, rgba(225,79,160,0.08) 0%, transparent 60%),
-      linear-gradient(180deg, #0D0B18 0%, #07060E 100%);
+      radial-gradient(90% 70% at 12% 0%, rgb(245 192 68 / calc(0.13 * var(--wash))) 0%, transparent 55%),
+      radial-gradient(90% 70% at 88% 6%, rgb(255 106 61 / calc(0.12 * var(--wash))) 0%, transparent 55%),
+      radial-gradient(90% 80% at 50% 100%, rgb(124 92 255 / calc(0.13 * var(--wash))) 0%, transparent 60%),
+      radial-gradient(80% 60% at 30% 90%, rgb(225 79 160 / calc(0.08 * var(--wash))) 0%, transparent 60%),
+      linear-gradient(180deg, rgb(var(--ink-900) / var(--wash)) 0%, rgb(var(--ink-950)) 100%);
   }
 
   /* ─── Shimmer / Glisten — living neon surfaces ───
@@ -355,9 +391,9 @@
   .glimmer::after {
     background: linear-gradient(115deg,
       transparent 34%,
-      rgba(255, 255, 255, 0.28) 46%,
-      rgba(255, 255, 255, 0.55) 50%,
-      rgba(255, 255, 255, 0.28) 54%,
+      rgb(var(--fg) / 0.28) 46%,
+      rgb(var(--fg) / 0.55) 50%,
+      rgb(var(--fg) / 0.28) 54%,
       transparent 66%);
   }
   /* touch / press → one quick sweep. :active covers tap on mobile + click-hold,
@@ -369,7 +405,7 @@
   .glisten::before {
     background: linear-gradient(115deg,
       transparent 42%,
-      rgba(255, 255, 255, 0.30) 50%,
+      rgb(var(--fg) / 0.30) 50%,
       transparent 58%);
     animation: glistenSweep 9s ease-in-out infinite;
   }
@@ -419,10 +455,10 @@
   /* Layered night canvas — the base of every dark surface */
   .nightfall-canvas {
     background:
-      radial-gradient(120% 90% at 15% -10%, rgba(245,192,68,0.11) 0%, transparent 55%),
-      radial-gradient(120% 90% at 90% 8%, rgba(124,92,255,0.13) 0%, transparent 55%),
-      radial-gradient(140% 120% at 50% 120%, rgba(255,106,61,0.08) 0%, transparent 60%),
-      linear-gradient(180deg, #0D0B18 0%, #07060E 100%);
+      radial-gradient(120% 90% at 15% -10%, rgb(245 192 68 / calc(0.11 * var(--wash))) 0%, transparent 55%),
+      radial-gradient(120% 90% at 90% 8%, rgb(124 92 255 / calc(0.13 * var(--wash))) 0%, transparent 55%),
+      radial-gradient(140% 120% at 50% 120%, rgb(255 106 61 / calc(0.08 * var(--wash))) 0%, transparent 60%),
+      linear-gradient(180deg, rgb(var(--ink-900) / var(--wash)) 0%, rgb(var(--ink-950)) 100%);
   }
 
   /* Editorial display heading — the couture voice. The display face is
@@ -487,7 +523,7 @@
     inset: 0;
     border-radius: inherit;
     padding: 1px;
-    background: linear-gradient(120deg, rgba(245,192,68,0.75), rgba(255,255,255,0.08) 40%, rgba(245,192,68,0.25) 75%, rgba(255,217,142,0.6));
+    background: linear-gradient(120deg, rgba(245,192,68,0.75), rgb(var(--fg) / 0.08) 40%, rgba(245,192,68,0.25) 75%, rgba(255,217,142,0.6));
     -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
     -webkit-mask-composite: xor;
@@ -528,17 +564,17 @@
 
   /* Couture glass — deeper, warmer, gold-hairline framed */
   .glass-couture {
-    background: linear-gradient(180deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0.02) 100%);
+    background: linear-gradient(180deg, rgb(var(--fg) / 0.06) 0%, rgb(var(--fg) / 0.02) 100%);
     @apply backdrop-blur-2xl border border-white/10 rounded-4xl;
-    box-shadow: 0 24px 70px -24px rgba(0,0,0,0.85), 0 1px 0 0 rgba(255,255,255,0.06) inset;
+    box-shadow: 0 24px 70px -24px rgb(0 0 0 / var(--deep-shadow)), 0 1px 0 0 rgb(var(--fg) / 0.06) inset;
   }
 
   /* Hairline gold divider/frame */
   .gold-hairline {
     border: 1px solid transparent;
     background:
-      linear-gradient(#0D0B18, #0D0B18) padding-box,
-      linear-gradient(120deg, rgba(245,192,68,0.55), rgba(255,255,255,0.06) 40%, rgba(124,92,255,0.4)) border-box;
+      linear-gradient(rgb(var(--ink-900)), rgb(var(--ink-900))) padding-box,
+      linear-gradient(120deg, rgba(245,192,68,0.55), rgb(var(--fg) / 0.06) 40%, rgba(124,92,255,0.4)) border-box;
   }
 
   /* Primary CTA — MOLTEN GOLD with dark text. The signature move: every
@@ -549,17 +585,17 @@
            transition-all duration-300 active:scale-[0.97];
     color: #2A1804;
     background: linear-gradient(120deg, #FFD98E 0%, #F5C044 48%, #EE9E28 100%);
-    box-shadow: 0 10px 30px -8px rgba(245,176,68,0.55), 0 0 0 1px rgba(255,255,255,0.14) inset;
+    box-shadow: 0 10px 30px -8px rgba(245,176,68,0.55), 0 0 0 1px rgb(var(--fg) / 0.14) inset;
   }
   .btn-couture::after {
     content: '';
     @apply absolute inset-0 pointer-events-none;
-    background: linear-gradient(100deg, transparent 20%, rgba(255,255,255,0.6) 50%, transparent 80%);
+    background: linear-gradient(100deg, transparent 20%, rgb(var(--fg) / 0.6) 50%, transparent 80%);
     transform: translateX(-120%) skewX(-18deg);
     animation: sheenSweep 5s ease-in-out infinite;
   }
   .btn-couture:hover {
-    box-shadow: 0 14px 40px -8px rgba(245,176,68,0.7), 0 0 0 1px rgba(255,255,255,0.2) inset;
+    box-shadow: 0 14px 40px -8px rgba(245,176,68,0.7), 0 0 0 1px rgb(var(--fg) / 0.2) inset;
   }
 
   /* Ghost couture CTA — rose-gold hairline on glass */
@@ -567,7 +603,7 @@
     @apply relative rounded-full px-7 py-3.5 font-semibold text-white/90
            backdrop-blur-xl transition-all duration-300 active:scale-[0.97]
            border border-white/15 hover:border-rose-gold/50 hover:text-white;
-    background: rgba(255,255,255,0.04);
+    background: rgb(var(--fg) / 0.04);
   }
 
   /* Couture input — dark glass, gold focus */
@@ -778,4 +814,36 @@ a, button, input, select, textarea, [role="button"] {
     animation-iteration-count: 1 !important;
     transition-duration: 0.05ms !important;
   }
+}
+
+/* ─── Quiet system (2026-12) ──────────────────────────────────────────────
+   One button shape for the whole app. Gold is the single primary action on
+   a screen; everything else is the quiet fill. Red is live, and only live. */
+@layer components {
+  .q-btn {
+    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl
+           text-[14px] font-semibold leading-none whitespace-nowrap select-none
+           transition-[background-color,opacity,transform] duration-150 active:scale-[0.98]
+           disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-300;
+  }
+  .q-btn-gold { @apply bg-gold-400 text-black hover:brightness-105; }
+  .q-btn-quiet { @apply bg-white/[0.09] text-white hover:bg-white/[0.14]; }
+  .q-btn-live { @apply bg-live text-paper hover:brightness-110; }
+  .q-btn-line { @apply border border-white/20 text-white hover:bg-white/[0.06]; }
+
+  /* Top-bar icon action: 44px target, no chrome. */
+  .top-action {
+    @apply w-11 h-11 flex items-center justify-center rounded-full text-white
+           transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-300;
+  }
+}
+
+/* By day, gradient "molten" headline words would be pale yellow on white.
+   Outside a pinned night surface they become solid gold ink instead. */
+:root:not(.dark) .text-celebration:not(:where(.dark, .surface-cinema, .bg-black, .plus-metal-card) *),
+:root:not(.dark) .text-gradient-gold:not(:where(.dark, .surface-cinema, .bg-black, .plus-metal-card) *) {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: rgb(var(--gold-300));
+  animation: none;
 }

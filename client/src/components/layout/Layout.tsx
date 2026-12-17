@@ -1,13 +1,10 @@
 import Link from 'next/link';
-import { useRouter } from 'next/router';
 import { ReactNode, useState, useEffect } from 'react';
-import { PlusCircle, LogOut, Sparkles, Shield } from 'lucide-react';
+import { Search, Send, Shield } from 'lucide-react';
 import { NotificationBell } from '@/components/ui/NotificationBell';
 import { StreakBanner } from '@/components/ui/StreakBanner';
-import { useAuthStore } from '@/store/authStore';
 
 export function Layout({ children }: { children: ReactNode }) {
-  const router = useRouter();
   const [user, setUser] = useState<any>(null);
 
   useEffect(() => {
@@ -17,85 +14,41 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  function logout() {
-    // Full reset: clears token + snapshot, disconnects the shared socket.
-    useAuthStore.getState().logout();
-    setUser(null);
-    router.push('/');
-  }
-
   return (
-    <div className="dark">
+    <div>
       <div className="min-h-screen bg-surface-dark">
-        {/* ─── Top Nav ─── */}
-        <nav className="sticky top-0 z-50 glass-nav relative">
-          {/* faint glass wash */}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/[0.03] to-transparent" aria-hidden />
-          {/* neon spectrum hairline seam */}
-          <div className="pointer-events-none absolute bottom-0 inset-x-0 h-px gradient-celebration opacity-30" aria-hidden />
-
-          <div className="relative max-w-[630px] mx-auto px-4 h-14 flex items-center justify-between">
-            {/* Logo / Wordmark — bold sans + vibrant multicolor dot */}
-            <Link href="/" className="group flex items-baseline gap-1.5 transition-opacity hover:opacity-80 no-select">
-              <h1 className="font-sans text-[19px] font-extrabold tracking-tight text-white">
+        {/* ─── Top bar: wordmark left, three quiet actions right ─── */}
+        <nav className="sticky top-0 z-50 bg-surface-dark/90 backdrop-blur-xl border-b border-hairline">
+          <div className="max-w-[630px] mx-auto pl-4 pr-1.5 h-[52px] flex items-center justify-between gap-2">
+            <Link href="/" className="no-select min-w-0" aria-label="Be With Me, home">
+              <span className="font-display text-[23px] font-bold tracking-[-0.035em] leading-none text-white whitespace-nowrap">
                 Be With Me
-              </h1>
-              <span
-                className="w-[6px] h-[6px] rounded-full gradient-celebration shadow-glow-cyan translate-y-[-1px] group-hover:shadow-glow transition-shadow"
-                aria-hidden
-              />
+              </span>
             </Link>
 
-            {/* Right actions */}
-            <div className="flex items-center gap-0.5">
+            <div className="flex items-center flex-shrink-0">
               {user ? (
                 <>
-                  {user.role === 'VIEWER' && (
-                    <Link
-                      href="/become-creator"
-                      className="group relative overflow-hidden flex items-center gap-1.5 mr-1 px-3.5 py-2 rounded-full text-xs font-semibold text-accent-amber bg-accent-amber/[0.08] border border-accent-amber/40 shadow-glow-amber transition-all duration-300 hover:border-accent-amber/70 hover:bg-accent-amber/[0.14] hover:text-accent-yellow active:scale-[0.97]"
-                    >
-                      {/* sheen sweep */}
-                      <span
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-white/15 to-transparent -translate-x-full group-hover:translate-x-full transition-transform duration-700 ease-out"
-                        aria-hidden
-                      />
-                      <Sparkles className="w-3.5 h-3.5 text-accent-amber" />
-                      Go Creator
-                    </Link>
-                  )}
                   {(user?.role === 'ADMIN' || user?.role === 'MODERATOR') && (
-                    <Link
-                      href="/admin"
-                      className="w-11 h-11 flex items-center justify-center rounded-full text-accent-blue/80 hover:text-accent-blue hover:bg-white/[0.06] active:scale-95 transition-all"
-                      aria-label="Admin"
-                    >
-                      <Shield className="w-5 h-5" />
+                    <Link href="/admin" className="top-action" aria-label="Admin">
+                      <Shield className="w-[22px] h-[22px]" strokeWidth={1.8} />
                     </Link>
                   )}
-                  <NotificationBell />
-                  <Link
-                    href="/create"
-                    className="w-11 h-11 flex items-center justify-center rounded-full text-tertiary hover:text-white hover:bg-white/[0.06] active:scale-95 transition-all relative"
-                    aria-label="Create Post"
-                  >
-                    <PlusCircle className="w-5 h-5" />
+                  <Link href="/search" className="top-action" aria-label="Search">
+                    <Search className="w-[23px] h-[23px]" strokeWidth={1.8} />
                   </Link>
-                  <button
-                    onClick={logout}
-                    className="w-11 h-11 flex items-center justify-center rounded-full text-tertiary hover:text-white hover:bg-white/[0.06] active:scale-95 transition-all"
-                    aria-label="Logout"
-                  >
-                    <LogOut className="w-5 h-5" />
-                  </button>
+                  <NotificationBell />
+                  <Link href="/messages" className="top-action" aria-label="Messages">
+                    <Send className="w-[22px] h-[22px]" strokeWidth={1.8} />
+                  </Link>
                 </>
               ) : (
-                <div className="flex items-center gap-3 ml-1">
-                  <Link href="/auth/login" className="text-sm font-semibold text-secondary hover:text-white transition-colors">
-                    Log In
+                <div className="flex items-center gap-2 pr-2.5">
+                  <Link href="/auth/login" className="min-h-[44px] px-2 flex items-center text-[14px] font-semibold text-secondary hover:text-white transition-colors">
+                    Log in
                   </Link>
-                  <Link href="/auth/signup" className="btn-couture !px-4 !py-2 !text-sm">
-                    Sign Up
+                  <Link href="/auth/signup" className="q-btn q-btn-gold !min-h-[36px] !px-4">
+                    Sign up
                   </Link>
                 </div>
               )}

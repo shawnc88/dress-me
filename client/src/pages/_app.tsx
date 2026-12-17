@@ -17,6 +17,7 @@ import { registerServiceWorker } from '@/utils/pwa';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
+import { applyTheme, watchSystemTheme } from '@/utils/theme';
 import '@/styles/globals.css';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
@@ -74,6 +75,12 @@ export default function App({ Component, pageProps }: AppProps) {
     open: false,
     source: 'manual',
   });
+
+  // Appearance: follow the phone unless the person pinned light or dark.
+  useEffect(() => {
+    applyTheme();
+    return watchSystemTheme();
+  }, []);
 
   useEffect(() => {
     function onPaywall(e: Event) {

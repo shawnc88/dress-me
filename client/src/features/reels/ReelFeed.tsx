@@ -144,7 +144,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
 
   if (reels.length === 0) {
     return (
-      <div className="relative flex items-center justify-center h-[100dvh] bg-[#0a0a0a] celebration-canvas">
+      <div className="relative flex items-center justify-center h-[100dvh] surface-cinema bg-surface-dark">
         <BackButton onClick={goBack} />
         <div className="text-center animate-rise motion-reduce:animate-none px-8">
           <div className="w-16 h-16 rounded-2xl bg-brand-500/10 border border-brand-500/25 shadow-glow-sm flex items-center justify-center mx-auto mb-4">

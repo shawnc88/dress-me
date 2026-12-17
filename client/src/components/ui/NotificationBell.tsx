@@ -129,15 +129,15 @@ export function NotificationBell() {
       {/* Bell button */}
       <button
         onClick={() => setOpen(!open)}
-        className="p-2 rounded-xl hover:bg-glass transition-colors relative"
+        className="top-action relative"
         aria-label="Notifications"
       >
-        <Bell className="w-5 h-5 text-gray-400 hover:text-white transition-colors" />
+        <Bell className="w-[23px] h-[23px]" strokeWidth={1.8} />
         {unreadCount > 0 && (
           <motion.span
             initial={{ scale: 0 }}
             animate={{ scale: 1 }}
-            className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] rounded-full bg-brand-500 text-white text-[11px] font-bold flex items-center justify-center px-1"
+            className="absolute top-1 right-0.5 min-w-[18px] h-[18px] rounded-full bg-live text-paper text-[11px] font-bold flex items-center justify-center px-1"
           >
             {unreadCount > 99 ? '99+' : unreadCount}
           </motion.span>

@@ -6,6 +6,11 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
+        // `white` is the theme foreground: white at night, indigo-black by
+        // day. It is what lets ~1,600 existing `text-white` / `bg-white/N`
+        // uses follow the theme. `paper` is literal white.
+        white: 'rgb(var(--fg) / <alpha-value>)',
+        paper: '#ffffff',
         // GOLD HOUR — brand is EMBER now (the action heat), not pink.
         brand: {
           50: '#fff4ee',
@@ -42,19 +47,19 @@ const config: Config = {
         },
         surface: {
           DEFAULT: '#F8F8F8',
-          dark: '#07060E',    // indigo night — never neutral black
+          dark: 'rgb(var(--ink-950) / <alpha-value>)', // the page ground (white by day, indigo night)
         },
-        charcoal: '#111111',  // soft charcoal
+        charcoal: 'rgb(var(--ink-900) / <alpha-value>)',
         glass: {
-          DEFAULT: 'rgba(255,255,255,0.08)',
-          light: 'rgba(255,255,255,0.12)',
-          medium: 'rgba(255,255,255,0.16)',
+          DEFAULT: 'rgb(var(--fg) / 0.08)',
+          light: 'rgb(var(--fg) / 0.12)',
+          medium: 'rgb(var(--fg) / 0.16)',
         },
         // Molten gold — the signature metal of a gifting economy
         gold: {
           100: '#fff3d6',
-          200: '#ffe9be',
-          300: '#ffd98e', // molten highlight
+          200: 'rgb(var(--gold-200) / <alpha-value>)',
+          300: 'rgb(var(--gold-300) / <alpha-value>)', // molten highlight at night, gold ink by day
           400: '#f5c044', // gold base
           500: '#e8a81c',
           600: '#c4880f',
@@ -74,13 +79,13 @@ const config: Config = {
           violet: '#7C5CFF',  // premium / depth
           indigo: '#5A7CFF',
           blue: '#2E9BFF',    // cool / gaming
-          sky: '#38D6FF',
-          cyan: '#22E0D6',    // fresh / live
-          teal: '#1FD9A4',
-          green: '#3DE07A',   // go / money / success
-          lime: '#B6F03C',
-          yellow: '#FFD84D',  // spotlight / reward
-          amber: '#FFB020',   // vip / gold energy
+          sky: 'rgb(var(--acc-sky) / <alpha-value>)',
+          cyan: 'rgb(var(--acc-cyan) / <alpha-value>)',    // fresh / live
+          teal: 'rgb(var(--acc-teal) / <alpha-value>)',
+          green: 'rgb(var(--acc-green) / <alpha-value>)',   // go / money / success
+          lime: 'rgb(var(--acc-lime) / <alpha-value>)',
+          yellow: 'rgb(var(--acc-yellow) / <alpha-value>)',  // spotlight / reward
+          amber: 'rgb(var(--acc-amber) / <alpha-value>)',   // vip / gold energy
           orange: '#FF7A2F',  // hype / fire
           red: '#FF3B4E',     // urgent / live
         },

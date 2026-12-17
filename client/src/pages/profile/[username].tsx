@@ -249,234 +249,173 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         }}
       />
 
-      {/* ─── HERO — colorful celebration canvas, pure CSS (no WebGL) ─── */}
-      <div className="max-w-[630px] mx-auto">
-        <div className="relative celebration-canvas grain overflow-hidden pb-6">
-          {/* Extra color washes — all CSS, decorative only */}
-          <div className="absolute -top-14 -left-14 w-64 h-64 bg-brand-500/[0.12] rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -top-8 right-0 w-52 h-52 bg-accent-violet/[0.12] rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute top-10 left-1/3 w-44 h-44 bg-accent-cyan/[0.10] rounded-full blur-3xl pointer-events-none" />
-          {/* Multicolor hairline at the crest */}
-          <div className="absolute top-0 left-0 right-0 h-px gradient-celebration opacity-60 pointer-events-none" />
-
-          <div className="relative px-4 pt-10 text-center">
-            <div className="relative inline-block mb-4">
-              <div className={`w-28 h-28 mx-auto ${
-                liveStream
-                  ? 'rounded-full p-[3px] bg-live shadow-glow'
-                  : user.isCreator
-                    ? 'ring-creator shadow-glow-sm'
-                    : 'rounded-full p-[2px] bg-gradient-to-br from-brand-500/40 via-accent-violet/30 to-accent-sky/40'
-              }`}>
-                <div className="w-full h-full rounded-full overflow-hidden bg-surface-dark">
+      {/* ─── Header: photo left, numbers right ─── */}
+      <div className="max-w-[630px] mx-auto px-4 pt-5">
+        <div className="flex items-center gap-6">
+          <div className="relative flex-shrink-0">
+            <div className={`w-[86px] h-[86px] rounded-full p-[2px] ${
+              liveStream
+                ? 'bg-live'
+                : user.isCreator
+                  ? 'bg-gradient-to-tr from-gold-500 via-gold-400 to-brand-400'
+                  : 'bg-white/15'
+            }`}>
+              <div className="w-full h-full rounded-full bg-surface-dark p-[3px]">
+                <div className="w-full h-full rounded-full overflow-hidden bg-ink-700">
                   {user.avatarUrl ? (
                     <button type="button" onClick={() => setZoomSrc(user.avatarUrl)} aria-label="View profile photo" className="block w-full h-full">
                       <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                     </button>
                   ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-brand-500/25 to-accent-violet/25 flex items-center justify-center">
-                      <span className="text-4xl font-extrabold text-white">{user.displayName.charAt(0)}</span>
+                    <div className="w-full h-full flex items-center justify-center">
+                      <span className="font-display text-[30px] font-bold text-white">{user.displayName.charAt(0).toUpperCase()}</span>
                     </div>
                   )}
                 </div>
               </div>
-              {liveStream && (
-                <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-live text-[11px] font-bold text-white border-2 border-surface-dark animate-glow-breathe">
-                  LIVE
-                </div>
-              )}
             </div>
-
-            <h1 className="text-3xl font-extrabold tracking-tight leading-[1.05] text-white mb-1 animate-rise opacity-0">{user.displayName}</h1>
-            <p className="text-secondary text-sm mb-3 animate-rise opacity-0" style={{ animationDelay: '60ms' }}>@{user.username}</p>
-
-            {/* Live / next-show status — the appointment-viewing hook, above everything */}
-            {liveStream ? (
-              <button
-                onClick={() => router.push(`/stream/${liveStream.id}`)}
-                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 mb-3 rounded-full bg-live/15 border border-live/45 shadow-glow-live animate-rise opacity-0 no-select"
-                style={{ animationDelay: '80ms' }}
-              >
-                <span className="w-2 h-2 rounded-full bg-live animate-pulse" />
-                <span className="text-white text-[13px] font-bold">LIVE now — join the room</span>
-              </button>
-            ) : user.isCreator ? (
-              /* Off stage is the normal state — say so plainly, and keep the
-                 appointment: back-at time + one tap for the reminder. */
-              <div
-                className="inline-flex items-center gap-1 min-h-[44px] px-1 mb-3 rounded-full bg-white/[0.04] border border-white/[0.10] animate-rise opacity-0 no-select"
-                style={{ animationDelay: '80ms' }}
-              >
-                <span className="flex items-center gap-1.5 pl-3 pr-1 text-[13px] font-bold text-secondary">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white/30" aria-hidden />
-                  Off stage
-                </span>
-                {nextShow?.scheduledFor ? (
-                  <>
-                    <button
-                      onClick={() => router.push(`/class/${nextShow.id}`)}
-                      className="min-h-[44px] px-1 text-[13px] font-medium text-tertiary hover:text-white transition-colors"
-                    >
-                      &middot; back{' '}
-                      {new Date(nextShow.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
-                      {new Date(nextShow.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                    </button>
-                    <button
-                      onClick={remindMe}
-                      aria-pressed={reminded}
-                      className={`min-h-[44px] px-3 ml-0.5 rounded-full text-[13px] font-bold transition-colors ${
-                        reminded ? 'text-accent-cyan' : 'text-gold-400 hover:brightness-110'
-                      }`}
-                    >
-                      {reminded ? "You're on the list" : 'Remind me'}
-                    </button>
-                  </>
-                ) : (
-                  <span className="pr-3 text-[13px] text-tertiary">&middot; follow for the next one</span>
-                )}
-              </div>
-            ) : null}
-
-            {/* Lane B4: replays — a Plus shelf, shown as a locked teaser when
-                the viewer isn't a member. One row, under the show line. */}
-            {user.isCreator && (
-              viewerPlus ? (
-                <Link
-                  href="/replays"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-white/[0.04] border border-white/[0.10] text-[13px] font-semibold text-secondary no-select"
-                >
-                  <span className="text-gold-300"><ReplayGlyph size={14} /></span>
-                  Replays
-                  <span className="text-tertiary font-medium">· last 14 days</span>
-                </Link>
-              ) : (
-                <button
-                  onClick={() => openPlusPaywall('replay')}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-gold-400/[0.07] border border-gold-400/30 text-[13px] font-semibold text-gold-300 no-select"
-                >
-                  <span><ReplayGlyph size={14} /></span>
-                  Replays
-                  <span className="text-tertiary font-medium">· a Plus thing</span>
-                </button>
-              )
+            {liveStream && (
+              <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-live text-[11px] font-bold tracking-wide text-paper border-2 border-surface-dark">
+                LIVE
+              </span>
             )}
-
-            {user.bio ? (
-              <p className="text-secondary text-sm max-w-xs mx-auto leading-relaxed mb-4 animate-rise opacity-0" style={{ animationDelay: '110ms' }}>{user.bio}</p>
-            ) : (
-              user.isCreator ? (
-                <p className="text-secondary text-sm mb-4">New on Be With Me</p>
-              ) : null
-            )}
-
-            {/* ─── Find them elsewhere: handles the creator added ─── */}
-            {(() => {
-              const sl = (user.creatorProfile?.socialLinks || {}) as Record<string, string>;
-              const items = [
-                sl.instagram && { label: 'Instagram', href: `https://www.instagram.com/${sl.instagram}` },
-                sl.tiktok && { label: 'TikTok', href: `https://www.tiktok.com/@${sl.tiktok}` },
-                sl.youtube && { label: 'YouTube', href: `https://www.youtube.com/@${sl.youtube}` },
-              ].filter(Boolean) as { label: string; href: string }[];
-              if (items.length === 0) return null;
-              return (
-                <div className="flex flex-wrap justify-center gap-2 mb-4">
-                  {items.map((it) => (
-                    <a
-                      key={it.label}
-                      href={it.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center min-h-[36px] px-3.5 rounded-full border border-gold-400/30 bg-gold-400/[0.06] text-[13px] font-semibold text-gold-300"
-                    >
-                      {it.label}
-                    </a>
-                  ))}
-                </div>
-              );
-            })()}
-
-            {/* ─── STATS — glass tilt tiles ─── */}
-            <div className="grid grid-cols-3 gap-2.5 mb-5 max-w-sm mx-auto">
-              {[
-                { value: formatCount(user.followerCount || 0), label: 'Followers' },
-                { value: formatCount(user.totalLikes || 0), label: 'Likes' },
-                { value: String(user.reelCount || 0), label: 'Reels' },
-              ].map((s, i) => (
-                <TiltCard key={s.label} intensity="subtle">
-                  <div
-                    className="glass-couture !rounded-2xl py-3 px-2 animate-rise opacity-0"
-                    style={{ animationDelay: `${160 + i * 60}ms` }}
-                  >
-                    <p className="text-white text-xl font-bold tracking-tight leading-none">{s.value}</p>
-                    <p className="text-tertiary text-[11px] tracking-[0.2em] uppercase mt-1.5">{s.label}</p>
-                  </div>
-                </TiltCard>
-              ))}
-            </div>
-
-            {/* ─── ACTION BUTTONS ─── */}
-            <div className="flex items-center justify-center gap-2.5">
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                onClick={handleFollow}
-                className={`flex-1 max-w-[150px] min-h-[44px] py-3 text-sm font-bold transition-all ${
-                  following
-                    ? 'btn-couture-ghost !px-3 !py-3 text-primary'
-                    : 'btn-couture !px-3 !py-3'
-                }`}
-              >
-                {following ? (
-                  <span className="flex items-center justify-center gap-1.5"><UserCheck className="w-4 h-4" /> Following</span>
-                ) : (
-                  <span className="flex items-center justify-center gap-1.5"><UserPlus className="w-4 h-4" /> Follow</span>
-                )}
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.95 }}
-                onClick={async () => {
-                  const token = localStorage.getItem('token');
-                  if (!token) { router.push('/auth/login'); return; }
-                  // Open the conversation with an EMPTY composer — never send
-                  // words the user didn't write.
-                  try {
-                    const res = await fetch(`${API_URL}/api/messages/open`, {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                      body: JSON.stringify({ recipientId: user.id }),
-                    });
-                    const data = await res.json();
-                    if (data.conversationId) router.push(`/messages/${data.conversationId}`);
-                    else router.push('/messages');
-                  } catch { router.push('/messages'); }
-                }}
-                className="btn-couture-ghost flex-1 max-w-[150px] min-h-[44px] !px-3 !py-3 text-sm font-medium"
-              >
-                <MessageCircle className="w-4 h-4 inline mr-1" /> Message
-              </motion.button>
-              {giftable && (
-                <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => {
-                    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
-                    if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
-                    setShowGift(true);
-                  }}
-                  aria-label={`Send a gift to ${user.displayName}`}
-                  className="w-11 h-11 rounded-full bg-accent-amber/10 border border-accent-amber/30 shadow-glow-amber flex items-center justify-center flex-shrink-0"
-                >
-                  <Gift className="w-5 h-5 text-accent-amber" />
-                </motion.button>
-              )}
-              <ShareProfileButton
-                username={user.username}
-                displayName={user.displayName}
-                className="w-11 h-11 rounded-full bg-white/[0.05] border border-white/15 flex items-center justify-center flex-shrink-0 text-primary hover:text-white transition-colors"
-              />
-            </div>
           </div>
 
-          <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
+          <dl className="flex-1 grid grid-cols-3 text-center">
+            {[
+              { value: formatCount(user.followerCount || 0), label: 'followers' },
+              { value: formatCount(user.totalLikes || 0), label: 'likes' },
+              { value: String(user.reelCount || 0), label: 'reels' },
+            ].map((s) => (
+              <div key={s.label} className="flex flex-col-reverse">
+                <dt className="text-secondary text-[13px] leading-tight">{s.label}</dt>
+                <dd className="text-white text-[18px] font-bold leading-tight tabular-nums">{s.value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
+
+        <div className="mt-3.5">
+          <h1 className="font-display text-[19px] font-bold tracking-[-0.02em] leading-tight text-white">{user.displayName}</h1>
+          <p className="text-tertiary text-[14px] leading-snug">@{user.username}</p>
+
+          {user.bio ? (
+            <p className="text-primary text-[14px] leading-[1.45] mt-2 whitespace-pre-line">{user.bio}</p>
+          ) : user.isCreator ? (
+            <p className="text-secondary text-[14px] mt-2">New on Be With Me</p>
+          ) : null}
+
+          {/* Where else to find them: plain links, not pills */}
+          {(() => {
+            const sl = (user.creatorProfile?.socialLinks || {}) as Record<string, string>;
+            const items = [
+              sl.instagram && { label: 'Instagram', href: `https://www.instagram.com/${sl.instagram}` },
+              sl.tiktok && { label: 'TikTok', href: `https://www.tiktok.com/@${sl.tiktok}` },
+              sl.youtube && { label: 'YouTube', href: `https://www.youtube.com/@${sl.youtube}` },
+            ].filter(Boolean) as { label: string; href: string }[];
+            if (items.length === 0) return null;
+            return (
+              <p className="flex flex-wrap gap-x-4 mt-1">
+                {items.map((it) => (
+                  <a key={it.label} href={it.href} target="_blank" rel="noopener noreferrer" className="min-h-[36px] flex items-center text-[14px] font-semibold text-gold-300">
+                    {it.label}
+                  </a>
+                ))}
+              </p>
+            );
+          })()}
+
+          {/* The show line: live now, or when they are back */}
+          {liveStream ? (
+            <button
+              onClick={() => router.push(`/stream/${liveStream.id}`)}
+              className="mt-1 min-h-[44px] flex items-center gap-2 text-[14px] font-semibold text-live no-select"
+            >
+              <span className="w-2 h-2 rounded-full bg-live animate-pulse" aria-hidden />
+              Live now · {liveStream.viewerCount || 0} watching
+            </button>
+          ) : user.isCreator && nextShow?.scheduledFor ? (
+            <p className="mt-1 flex flex-wrap items-center gap-x-3 text-[14px] text-secondary">
+              <button onClick={() => router.push(`/class/${nextShow.id}`)} className="min-h-[44px] text-left">
+                Next live{' '}
+                <span className="text-white font-semibold">
+                  {new Date(nextShow.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
+                  {new Date(nextShow.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                </span>
+              </button>
+              <button onClick={remindMe} aria-pressed={reminded} className="min-h-[44px] font-semibold text-gold-300">
+                {reminded ? "You're on the list" : 'Remind me'}
+              </button>
+            </p>
+          ) : null}
+        </div>
+
+        {/* ─── Actions: one gold, the rest quiet ─── */}
+        <div className="flex gap-2 mt-3">
+          {liveStream ? (
+            <Link href={`/stream/${liveStream.id}`} className="q-btn q-btn-live flex-1">
+              Join live
+            </Link>
+          ) : null}
+          <button onClick={handleFollow} className={`q-btn flex-1 ${following ? 'q-btn-quiet' : liveStream ? 'q-btn-quiet' : 'q-btn-gold'}`}>
+            {following ? 'Following' : 'Follow'}
+          </button>
+          <button
+            onClick={async () => {
+              const token = localStorage.getItem('token');
+              if (!token) { router.push('/auth/login'); return; }
+              // Open the conversation with an EMPTY composer: never send
+              // words the user didn't write.
+              try {
+                const res = await fetch(`${API_URL}/api/messages/open`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                  body: JSON.stringify({ recipientId: user.id }),
+                });
+                const data = await res.json();
+                if (data.conversationId) router.push(`/messages/${data.conversationId}`);
+                else router.push('/messages');
+              } catch { router.push('/messages'); }
+            }}
+            className="q-btn q-btn-quiet flex-1"
+          >
+            Message
+          </button>
+          {giftable && (
+            <button
+              onClick={() => {
+                if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+                if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
+                setShowGift(true);
+              }}
+              aria-label={`Send a gift to ${user.displayName}`}
+              className="q-btn q-btn-quiet !px-0 w-11 flex-shrink-0"
+            >
+              <Gift className="w-[18px] h-[18px] text-gold-300" strokeWidth={2} />
+            </button>
+          )}
+          <ShareProfileButton
+            username={user.username}
+            displayName={user.displayName}
+            iconClassName="w-[18px] h-[18px]"
+            className="q-btn q-btn-quiet !px-0 w-11 flex-shrink-0"
+          />
+        </div>
+
+        {/* Replays: a Plus shelf, one quiet line under the actions */}
+        {user.isCreator && (
+          viewerPlus ? (
+            <Link href="/replays" className="mt-1 min-h-[44px] flex items-center gap-2 text-[14px] text-secondary no-select">
+              <span className="text-gold-300"><ReplayGlyph size={14} /></span>
+              <span><span className="text-white font-semibold">Replays</span> · last 14 days</span>
+            </Link>
+          ) : (
+            <button onClick={() => openPlusPaywall('replay')} className="mt-1 min-h-[44px] flex items-center gap-2 text-[14px] text-secondary no-select">
+              <span className="text-gold-300"><ReplayGlyph size={14} /></span>
+              <span><span className="text-white font-semibold">Replays</span> · with Plus</span>
+            </button>
+          )
+        )}
       </div>
 
       <div className="max-w-[630px] mx-auto px-4 py-4">
@@ -512,14 +451,6 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           )}
         </AnimatePresence>
 
-        {/* ─── NOT LIVE: follow to get notified ─── */}
-        {!liveStream && user.isCreator && !following && (
-          <div className="mb-4 p-4 rounded-2xl bg-white/[0.02] border border-white/[0.06] text-center">
-            <Radio className="w-5 h-5 text-white/15 mx-auto mb-1.5" />
-            <p className="text-tertiary text-sm font-semibold mb-1">Not live right now</p>
-            <p className="text-decorative text-[11px]">Follow to get notified when they go live</p>
-          </div>
-        )}
 
         {/* ─── CREATOR BADGES ─── */}
         {user.isCreator && (

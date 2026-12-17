@@ -1,3 +1,4 @@
+import { useAuthStore } from '@/store/authStore';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useEffect, useState, useRef, useCallback } from 'react';
@@ -100,6 +101,8 @@ export default function FeedPage() {
   }
 
   if (streams.length === 0) {
+    const role = useAuthStore.getState().user?.role;
+    const mayGoLive = role === 'CREATOR' || role === 'ADMIN';
     return (
       <div className="fixed inset-0 bg-ink-950 celebration-canvas flex flex-col items-center justify-center text-center px-6">
         <div className="w-16 h-16 rounded-2xl bg-brand-500/10 border border-brand-500/25 shadow-glow-sm flex items-center justify-center mb-4">
@@ -107,11 +110,8 @@ export default function FeedPage() {
         </div>
         <h2 className="text-white text-xl font-extrabold tracking-tight mb-2">Nobody&apos;s live yet</h2>
         <p className="text-tertiary text-sm mb-6">Be the first to go live for your people.</p>
-        <button
-          onClick={() => router.push('/become-creator')}
-          className="min-h-[48px] gradient-celebration text-white font-bold px-8 rounded-full shadow-glow hover:brightness-110 transition-all no-select"
-        >
-          Become a creator
+        <button onClick={() => router.push(mayGoLive ? '/dashboard/go-live' : '/become-creator')} className="q-btn q-btn-gold !px-7">
+          {mayGoLive ? 'Go live' : 'Become a creator'}
         </button>
       </div>
     );

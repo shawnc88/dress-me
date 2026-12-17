@@ -176,6 +176,11 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       externalPosts,
       user: {
         ...user,
+        // totalEarnings is read above for the owner-only `earnings` field;
+        // it must never ride along in the public creatorProfile.
+        creatorProfile: user.creatorProfile
+          ? { id: user.creatorProfile.id, category: user.creatorProfile.category, isLive: user.creatorProfile.isLive, isOnboarded: user.creatorProfile.isOnboarded, socialLinks: user.creatorProfile.socialLinks }
+          : null,
         isCreator,
         followerCount,
         totalLikes: totalLikes._sum.likesCount || 0,
