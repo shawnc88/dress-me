@@ -45,6 +45,39 @@ export default function Profile() {
   const [showBuyCoins, setShowBuyCoins] = useState(false);
   const [form, setForm] = useState({ displayName: '', bio: '' });
   const [links, setLinks] = useState({ instagram: '', tiktok: '', youtube: '' });
+  const [linkedPosts, setLinkedPosts] = useState<{ id: string; platform: string; title: string; url: string }[]>([]);
+  const [pasteUrl, setPasteUrl] = useState('');
+  const [pasteMsg, setPasteMsg] = useState('');
+  const [pasting, setPasting] = useState(false);
+
+  async function addLinkedPost() {
+    if (!pasteUrl.trim() || pasting) return;
+    setPasting(true);
+    setPasteMsg('');
+    try {
+      const res = await fetch(`${API_URL}/api/users/me/links`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: pasteUrl.trim() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(data?.error?.message || 'Could not add that link.');
+      setLinkedPosts((p) => [data.post, ...p]);
+      setPasteUrl('');
+      setPasteMsg('Added to your profile.');
+    } catch (err: any) {
+      setPasteMsg(err.message || 'Could not add that link.');
+    }
+    setPasting(false);
+  }
+
+  async function removeLinkedPost(id: string) {
+    const res = await fetch(`${API_URL}/api/users/me/links/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+    }).catch(() => null);
+    if (res?.ok) setLinkedPosts((p) => p.filter((x) => x.id !== id));
+  }
   const [posts, setPosts] = useState<any[]>([]);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications();
@@ -126,6 +159,7 @@ export default function Profile() {
       .then((d) => {
         const sl = d?.user?.creatorProfile?.socialLinks;
         if (sl) setLinks({ instagram: sl.instagram || '', tiktok: sl.tiktok || '', youtube: sl.youtube || '' });
+        if (Array.isArray(d?.externalPosts)) setLinkedPosts(d.externalPosts);
       })
       .catch(() => {});
   }, [myUsername]);
@@ -380,6 +414,49 @@ export default function Profile() {
                       />
                     ))}
                   </div>
+                  <p className="text-xs text-tertiary mt-2">Add your YouTube handle and your newest videos show up on your profile by themselves.</p>
+
+                  <label className="block text-[11px] tracking-[0.18em] uppercase text-tertiary mt-5 mb-2">Add a post by link</label>
+                  <p className="text-xs text-tertiary mb-2.5">Paste a link to one of your Instagram, TikTok or YouTube posts.</p>
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      inputMode="url"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      value={pasteUrl}
+                      onChange={(e) => setPasteUrl(e.target.value)}
+                      placeholder="https://"
+                      className="flex-1 min-w-0 min-h-[48px] rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3 text-white placeholder-white/35 focus:outline-none focus:border-gold-400/60 focus:ring-1 focus:ring-gold-400/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={addLinkedPost}
+                      disabled={pasting || !pasteUrl.trim()}
+                      className="min-h-[48px] px-5 rounded-2xl bg-gold-400 text-black text-sm font-bold disabled:opacity-40"
+                    >
+                      {pasting ? 'Adding' : 'Add'}
+                    </button>
+                  </div>
+                  {pasteMsg && <p role="status" className="text-xs text-secondary mt-2">{pasteMsg}</p>}
+                  {linkedPosts.length > 0 && (
+                    <ul className="mt-3 space-y-1.5">
+                      {linkedPosts.map((lp) => (
+                        <li key={lp.id} className="flex items-center gap-2 rounded-xl bg-white/[0.04] border border-white/10 pl-3 pr-1 min-h-[44px]">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-gold-300 flex-shrink-0">{lp.platform}</span>
+                          <span className="text-[13px] text-secondary truncate flex-1">{lp.title}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeLinkedPost(lp.id)}
+                            aria-label={`Remove ${lp.title}`}
+                            className="min-w-[44px] min-h-[44px] text-tertiary hover:text-white text-sm"
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
 
@@ -396,7 +473,7 @@ export default function Profile() {
                   whileTap={{ scale: 0.97 }}
                   type="submit"
                   disabled={saving}
-                  className="glimmer flex-[2] min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gradient-to-r from-brand-500 via-accent-magenta to-accent-violet text-white text-sm font-bold shadow-glow hover:shadow-glow-lg transition-all duration-300 disabled:opacity-50 flex items-center justify-center"
+                  className="glimmer flex-[2] min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gold-400 text-black text-sm font-bold shadow-gold-sm hover:brightness-110 transition-all duration-300 disabled:opacity-50 flex items-center justify-center"
                 >
                   {saving ? 'Saving...' : 'Save Changes'}
                 </motion.button>

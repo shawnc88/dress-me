@@ -95,7 +95,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [posts, setPosts] = useState<any[]>([]);
   const [liveStream, setLiveStream] = useState<any>(null);
   const [nextShow, setNextShow] = useState<any>(null);
-  const [externalPosts, setExternalPosts] = useState<{ id: string; url: string; title: string; thumbnailUrl: string | null }[]>([]);
+  const [externalPosts, setExternalPosts] = useState<{ id: string; platform: string; url: string; title: string; thumbnailUrl: string | null }[]>([]);
   const [loading, setLoading] = useState(true);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -560,10 +560,10 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           />
         )}
 
-        {/* ─── Latest from YouTube: imported links, newest first ─── */}
+        {/* ─── Their posts elsewhere: imported and pasted links, newest first ─── */}
         {externalPosts.length > 0 && (
-          <section className="px-4 mb-6">
-            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Latest on YouTube</p>
+          <section className="px-4 mt-6 mb-6">
+            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">From their other pages</p>
             <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 snap-x">
               {externalPosts.map((v) => (
                 <a
@@ -573,10 +573,13 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                   rel="noopener noreferrer"
                   className="w-44 flex-shrink-0 snap-start"
                 >
-                  <div className="aspect-video rounded-xl overflow-hidden bg-white/5 border border-white/10">
-                    {v.thumbnailUrl && (
-                      <img src={v.thumbnailUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                  <div className="relative aspect-video rounded-xl overflow-hidden border border-white/10 bg-gradient-to-br from-gold-400/20 to-brand-500/10">
+                    {v.thumbnailUrl ? (
+                      <img src={v.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                    ) : (
+                      <span className="absolute inset-0 flex items-center justify-center text-sm font-bold text-gold-300">{({ instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' } as Record<string, string>)[v.platform] || v.platform}</span>
                     )}
+                    <span className="absolute left-1.5 top-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">{v.platform}</span>
                   </div>
                   <p className="mt-1.5 text-[13px] leading-snug text-secondary line-clamp-2">{v.title}</p>
                 </a>

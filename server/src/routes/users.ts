@@ -1,4 +1,4 @@
-import { importYouTubeFor, clearImported } from '../services/socialImport';
+import { importYouTubeFor, clearImported, resolvePastedLink } from '../services/socialImport';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import Stripe from 'stripe';
@@ -167,7 +167,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       ? await prisma.externalPost.findMany({
           where: { creatorId },
           orderBy: { publishedAt: 'desc' },
-          take: 9,
+          take: 12,
           select: { id: true, platform: true, url: true, title: true, thumbnailUrl: true, publishedAt: true },
         })
       : [];
@@ -253,6 +253,47 @@ userRouter.patch('/profile', authenticate, async (req: Request, res: Response, n
       },
     });
     res.json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/users/me/links — a creator pastes one post URL from Instagram,
+// TikTok or YouTube and it appears on their profile.
+userRouter.post('/me/links', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { url } = z.object({ url: z.string().min(8).max(500) }).parse(req.body);
+    const creator = await prisma.creatorProfile.findUnique({ where: { userId: req.user!.userId }, select: { id: true } });
+    if (!creator) throw new AppError(403, 'Only creators can add posts');
+    const count = await prisma.externalPost.count({ where: { creatorId: creator.id } });
+    if (count >= 60) throw new AppError(400, 'You have reached the limit of 60 linked posts. Remove one first.');
+    const link = await resolvePastedLink(url);
+    if (!link) throw new AppError(400, 'Paste a link to a post on Instagram, TikTok or YouTube.');
+    const existing = await prisma.externalPost.findUnique({
+      where: { platform_externalId: { platform: link.platform, externalId: link.externalId } },
+      select: { id: true, creatorId: true },
+    });
+    if (existing) {
+      throw new AppError(409, existing.creatorId === creator.id ? 'That post is already on your profile.' : 'That post is already linked to another profile.');
+    }
+    const post = await prisma.externalPost.create({
+      data: { creatorId: creator.id, ...link, publishedAt: new Date() },
+      select: { id: true, platform: true, url: true, title: true, thumbnailUrl: true, publishedAt: true },
+    });
+    res.status(201).json({ post });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/users/me/links/:id — remove one of your own linked posts.
+userRouter.delete('/me/links/:id', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const creator = await prisma.creatorProfile.findUnique({ where: { userId: req.user!.userId }, select: { id: true } });
+    if (!creator) throw new AppError(403, 'Only creators can remove posts');
+    const { count } = await prisma.externalPost.deleteMany({ where: { id: req.params.id, creatorId: creator.id } });
+    if (count === 0) throw new AppError(404, 'Post not found');
+    res.json({ success: true });
   } catch (err) {
     next(err);
   }

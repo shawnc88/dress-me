@@ -105,3 +105,70 @@ export async function sweepSocialImports(): Promise<void> {
   }
   if (imported > 0) logger.info(`socialImport: refreshed ${imported} YouTube channel(s)`);
 }
+
+// ─── Paste-a-link import ────────────────────────────────────────
+// A creator pastes one post URL from Instagram, TikTok or YouTube. Works
+// without any platform sign-in: TikTok and YouTube give us a title and
+// thumbnail publicly; Instagram does not, so those show as a labelled tile.
+
+export interface PastedLink {
+  platform: 'instagram' | 'tiktok' | 'youtube';
+  externalId: string;
+  url: string;
+  title: string;
+  thumbnailUrl: string | null;
+}
+
+/** Returns null for anything that is not a post on one of the three platforms. */
+export async function resolvePastedLink(raw: string): Promise<PastedLink | null> {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
+  const host = u.hostname.toLowerCase().replace(/^(www|m|vm|vt)\./, '');
+  const path = u.pathname.replace(/\/+$/, '');
+
+  if (host === 'youtube.com' || host === 'youtu.be') {
+    const id =
+      host === 'youtu.be'
+        ? path.slice(1)
+        : u.searchParams.get('v') || path.match(/^\/(?:shorts|live|embed)\/([A-Za-z0-9_-]+)/)?.[1] || '';
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(id)) return null;
+    const url = `https://www.youtube.com/watch?v=${id}`;
+    const oembed = await fetchText(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(url)}`);
+    let title = 'YouTube video';
+    try { title = String(JSON.parse(oembed || '{}').title || title).slice(0, 200); } catch { /* keep default */ }
+    return { platform: 'youtube', externalId: id, url, title, thumbnailUrl: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` };
+  }
+
+  if (host === 'tiktok.com') {
+    if (path.length < 2) return null;
+    const url = `https://www.tiktok.com${path}`;
+    const oembed = await fetchText(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`);
+    let title = 'TikTok video';
+    let thumbnailUrl: string | null = null;
+    try {
+      const j = JSON.parse(oembed || '{}');
+      if (j.title) title = String(j.title).slice(0, 200);
+      if (typeof j.thumbnail_url === 'string' && j.thumbnail_url.startsWith('https://')) thumbnailUrl = j.thumbnail_url;
+    } catch { /* keep defaults */ }
+    return { platform: 'tiktok', externalId: path.slice(0, 180), url, title, thumbnailUrl };
+  }
+
+  if (host === 'instagram.com') {
+    const m = path.match(/^\/(?:[A-Za-z0-9._]+\/)?(p|reel|reels|tv)\/([A-Za-z0-9_-]{5,40})/);
+    if (!m) return null;
+    const kind = m[1] === 'p' ? 'p' : 'reel';
+    return {
+      platform: 'instagram',
+      externalId: m[2],
+      url: `https://www.instagram.com/${kind}/${m[2]}/`,
+      title: kind === 'p' ? 'Instagram post' : 'Instagram reel',
+      thumbnailUrl: null,
+    };
+  }
+  return null;
+}
