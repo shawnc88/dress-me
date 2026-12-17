@@ -656,7 +656,7 @@ export default function BecomeCreator() {
                 transition={{ delay: 0.7 }}
                 className="text-tertiary text-lg mb-10 max-w-sm"
               >
-                Your creator profile is set up. Start your first stream now!
+                Your room is ready. Rooms fill when people know the time: pick one for your first show, then share the link.
               </motion.p>
 
               <motion.button
@@ -664,11 +664,22 @@ export default function BecomeCreator() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ delay: 0.9 }}
                 whileTap={{ scale: 0.95 }}
-                onClick={() => router.push('/dashboard/go-live')}
-                className="glimmer bg-live hover:brightness-110 text-white text-lg font-bold uppercase tracking-[0.14em] px-12 py-4 min-h-[52px] rounded-full overflow-hidden flex items-center gap-3 transition-all shadow-glow-live no-select"
+                onClick={() => router.push('/dashboard/go-live?schedule=1')}
+                className="bg-gold-400 hover:brightness-110 text-black text-base font-bold px-10 py-4 min-h-[52px] rounded-full transition-all shadow-gold no-select"
               >
-                <span className="w-3 h-3 bg-white rounded-full animate-pulse" />
-                Go Live Now
+                Schedule my first show
+              </motion.button>
+
+              <motion.button
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 1.05 }}
+                whileTap={{ scale: 0.95 }}
+                onClick={() => router.push('/dashboard/go-live')}
+                className="mt-3 border border-white/15 text-white text-sm font-semibold px-8 py-3 min-h-[48px] rounded-full flex items-center gap-2.5 transition-all hover:bg-white/5 no-select"
+              >
+                <span className="w-2.5 h-2.5 bg-live rounded-full animate-pulse" />
+                Go live now
               </motion.button>
 
               <motion.button
@@ -676,7 +687,7 @@ export default function BecomeCreator() {
                 animate={{ opacity: 1 }}
                 transition={{ delay: 1.2 }}
                 onClick={() => router.push('/profile')}
-                className="text-tertiary hover:text-white text-sm mt-6 min-h-[44px] px-4 transition-colors"
+                className="text-tertiary hover:text-white text-sm mt-3 min-h-[44px] px-4 transition-colors"
               >
                 Edit profile first
               </motion.button>

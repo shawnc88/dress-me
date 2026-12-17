@@ -50,8 +50,13 @@ export default function GoLive() {
       setCategory('education');
       setScheduleLater(true);
     }
-  }, [router.isReady, router.query.mode]);
+    // "Schedule my first show" from creator setup lands here.
+    if (router.isReady && router.query.schedule === '1') setScheduleLater(true);
+  }, [router.isReady, router.query.mode, router.query.schedule]);
   const [ending, setEnding] = useState(false);
+  // Peak viewers of the stream that just ended (null until the summary loads).
+  const [endedPeak, setEndedPeak] = useState<number | null>(null);
+  const onSummaryLoaded = useCallback((sm: { peakViewers: number }) => setEndedPeak(sm.peakViewers), []);
   const [previewReady, setPreviewReady] = useState(false);
 
   const [streamId, setStreamId] = useState('');
@@ -194,6 +199,7 @@ export default function GoLive() {
     setCategory('');
     setError('');
     setStreamStatus('idle');
+    setEndedPeak(null);
   }
 
   if (loading) {
@@ -575,22 +581,39 @@ export default function GoLive() {
           </div>
         )}
 
-        {/* STEP 4: Ended — with post-stream summary */}
+        {/* STEP 4: Ended — with post-stream summary. A room nobody reached is
+            not congratulated; it gets the one move that fills the next one. */}
         {isCreator && step === 'ended' && (
           <div className="space-y-4 animate-rise">
-            <div className="glass-card celebration-canvas p-6 text-center">
-              <PartyPopper className="w-10 h-10 text-brand-500 mx-auto mb-3" />
-              <h2 className="text-lg font-extrabold tracking-tight text-white mb-1">That's a wrap</h2>
-              <p className="text-tertiary text-sm mb-4">Great session — here's how it went</p>
-            </div>
+            {endedPeak === 0 ? (
+              <div className="glass-card border-gold-400/25 p-6 text-center">
+                <h2 className="text-lg font-extrabold tracking-tight text-white mb-1">Quiet room this time</h2>
+                <p className="text-secondary text-sm leading-relaxed">
+                  Every creator&apos;s first rooms start quiet. Rooms fill when people know the time:
+                  schedule your next show, then share the link before you start.
+                </p>
+              </div>
+            ) : (
+              <div className="glass-card celebration-canvas p-6 text-center">
+                <PartyPopper className="w-10 h-10 text-brand-500 mx-auto mb-3" />
+                <h2 className="text-lg font-extrabold tracking-tight text-white mb-1">That&apos;s a wrap</h2>
+                <p className="text-tertiary text-sm mb-4">Here&apos;s how it went</p>
+              </div>
+            )}
             {streamId && (
               <>
-                <PostStreamSummaryCard creatorId={streamCreatorId} streamId={streamId} />
-                <EarningsBreakdown streamId={streamId} creatorId={streamCreatorId} />
+                <PostStreamSummaryCard creatorId={streamCreatorId} streamId={streamId} onLoaded={onSummaryLoaded} />
+                {endedPeak !== 0 && <EarningsBreakdown streamId={streamId} creatorId={streamCreatorId} />}
               </>
             )}
+            <button
+              onClick={() => { resetForm(); setScheduleLater(true); }}
+              className="w-full min-h-[48px] py-3 rounded-full bg-gold-400 text-black text-sm font-bold no-select"
+            >
+              Schedule my next show
+            </button>
             <div className="flex gap-3">
-              <button onClick={resetForm} className="flex-[2] min-h-[48px] py-3 rounded-full bg-live text-white text-sm font-bold shadow-glow-live hover:brightness-110 transition-all no-select">Go live again</button>
+              <button onClick={resetForm} className="flex-1 min-h-[48px] py-3 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-semibold hover:bg-white/10 transition-colors no-select">Go live again</button>
               <button onClick={() => router.push('/dashboard/earnings')} className="flex-1 min-h-[48px] py-3 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-medium hover:bg-white/10 transition-colors">Earnings</button>
             </div>
           </div>

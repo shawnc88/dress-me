@@ -20,6 +20,8 @@ interface Summary {
 interface PostStreamSummaryCardProps {
   creatorId: string;
   streamId: string;
+  /** Called once the numbers are in, so the page can react to an empty room. */
+  onLoaded?: (summary: { peakViewers: number }) => void;
 }
 
 function formatDuration(seconds: number): string {
@@ -29,8 +31,9 @@ function formatDuration(seconds: number): string {
   return `${m}m`;
 }
 
-export function PostStreamSummaryCard({ creatorId, streamId }: PostStreamSummaryCardProps) {
+export function PostStreamSummaryCard({ creatorId, streamId, onLoaded }: PostStreamSummaryCardProps) {
   const [summary, setSummary] = useState<Summary | null>(null);
+  useEffect(() => { if (summary) onLoaded?.(summary); }, [summary, onLoaded]);
   const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
