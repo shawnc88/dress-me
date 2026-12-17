@@ -1,6 +1,7 @@
 import apn from '@parse/node-apn';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
+import { sendModerationAlert } from './email';
 
 /**
  * APNs sender — real lock-screen push to iOS devices (PushDevice tokens
@@ -20,6 +21,7 @@ const APNS_TEAM_ID = process.env.APNS_TEAM_ID || '';
 const BUNDLE_ID = 'me.bewithmeapp.app';
 
 let provider: apn.Provider | null = null;
+let alertedSetupFailure = false;
 
 function getProvider(): apn.Provider | null {
   if (provider) return provider;
@@ -69,6 +71,25 @@ export async function sendApnsToUser(
           where: { pushToken: f.device },
           data: { isActive: false },
         }).catch(() => {});
+      }
+    }
+    // Anything else is a setup problem (wrong key, wrong environment, wrong
+    // topic) that fails EVERY push. Say so loudly, and email the team once
+    // per process, instead of failing silently.
+    const setupFailure = result.failed.find(
+      (f) => f.response?.reason && f.response.reason !== 'BadDeviceToken' && f.response.reason !== 'Unregistered',
+    );
+    if (setupFailure) {
+      const reason = setupFailure.response!.reason;
+      logger.error(`APNs rejected push: ${reason} (key ${APNS_KEY_ID}) — no iOS lock-screen notifications are being delivered`);
+      if (!alertedSetupFailure) {
+        alertedSetupFailure = true;
+        void sendModerationAlert('iPhone push notifications are failing', [
+          `Apple rejected a push with: ${reason} (key id ${APNS_KEY_ID}).`,
+          reason === 'BadEnvironmentKeyInToken'
+            ? 'The APNs key is limited to the Sandbox environment. Create a key with "Sandbox & Production" in the Apple Developer portal and set APNS_KEY + APNS_KEY_ID on Render.'
+            : 'Check APNS_KEY, APNS_KEY_ID and APNS_TEAM_ID on Render.',
+        ]);
       }
     }
     if (result.sent.length > 0) {
