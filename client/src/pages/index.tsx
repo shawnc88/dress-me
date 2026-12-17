@@ -13,7 +13,7 @@ import { ChatTicker } from '@/components/feed/ChatTicker';
 import { haptic } from '@/utils/native';
 import { StudioHub } from '@/components/studio/StudioHub';
 import { MessagesInboxPanel } from '@/components/messages/MessagesInboxPanel';
-import { Search, Plus, Volume2, VolumeX, MessageCircle } from 'lucide-react';
+import { Search, Volume2, VolumeX, MessageCircle } from 'lucide-react';
 import { fetchWithTimeout } from '@/utils/api';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
@@ -59,6 +59,8 @@ export default function Home() {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
   const [tab, setTab] = useState<FeedTab>('live');
+  // True once the person taps a tab; until then an empty Live tab hands off to For You.
+  const pickedTabRef = useRef(false);
   const [items, setItems] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -234,18 +236,13 @@ export default function Home() {
       const { w } = vpRef.current;
       const min = -(PAGE_STUDIO) * w, max = 0;
       const raw = g.baseX + dx;
-      let next = raw;
-      if (raw > max) next = max + Math.min(60, (raw - max) / 4);
-      if (raw < min) next = min - Math.min(60, (min - raw) / 4);
-      x.set(next);
+      // 1:1 with the finger, hard stop at the ends: no stretch, no spring-back.
+      x.set(Math.min(max, Math.max(min, raw)));
     } else if (g.axis === 'y') {
       const { h } = vpRef.current;
       const min = -(itemsLenRef.current - 1) * h, max = 0;
       const raw = g.baseY + dy;
-      let next = raw;
-      if (raw > max) next = max + Math.min(64, (raw - max) / 4);
-      if (raw < min) next = min - Math.min(64, (min - raw) / 4);
-      y.set(next);
+      y.set(Math.min(max, Math.max(min, raw)));
     }
   }
 
@@ -398,6 +395,13 @@ export default function Home() {
           const liveSorted = [...(liveData.streams || [])].sort(
             (a: any, b: any) => (b.viewerCount || 0) - (a.viewerCount || 0)
           );
+          // Nobody is live and the person did not ask for the Live tab: open
+          // on real video (For You) instead of an empty stage.
+          if (liveSorted.length === 0 && !pickedTabRef.current) {
+            setTab('for_you');
+            setActiveIndex(0);
+            return;
+          }
           const dayOut = Date.now() + 24 * 60 * 60 * 1000;
           const tonight = (schedData.streams || []).filter(
             (s: any) => s.scheduledFor && new Date(s.scheduledFor).getTime() < dayOut
@@ -469,6 +473,27 @@ export default function Home() {
           }
         }
       } catch {}
+
+      // Top up a thin For You from the public reels so there is always
+      // something to swipe to.
+      if (tab === 'for_you' && combined.filter(i => i.type === 'reel').length < 5) {
+        try {
+          const res = await fetchWithTimeout(`${API_URL}/api/reels?limit=20`, { headers });
+          const data = res.ok ? await res.json() : { reels: [] };
+          for (const r of (data.reels || [])) {
+            combined.push({
+              id: r.id, type: 'reel', creatorId: r.creatorId,
+              username: r.creator?.username || 'creator',
+              displayName: r.creator?.displayName || 'Creator',
+              avatarUrl: r.creator?.avatarUrl || null,
+              title: null, caption: r.caption, hashtags: r.hashtags || [],
+              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, isLive: false, streamId: null,
+              musicTrackUrl: r.musicTrackUrl || null,
+              viewerCount: r.viewsCount || 0, likesCount: r.likesCount || 0, commentsCount: r.commentsCount || 0,
+            });
+          }
+        } catch {}
+      }
 
       // Fallback: always try streams if no content yet
       if (combined.length === 0) {
@@ -756,7 +781,7 @@ export default function Home() {
                       )}
 
                       {/* Poster (Mux thumbnail); hides itself if the asset has no thumb yet. */}
-                      {item.muxPlaybackId && (
+                      {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && (
                         <img
                           src={`https://image.mux.com/${item.muxPlaybackId}/thumbnail.jpg?time=2&width=720&height=1280&fit_mode=crop`}
                           alt=""
@@ -768,9 +793,10 @@ export default function Home() {
                       {/* Player — only near the active index, and only until it errors.
                           A live stream that isn't actually broadcasting fires onError →
                           we drop to the poster instead of Mux's stuck loading screen. */}
-                      {item.muxPlaybackId && Math.abs(index - activeIndex) <= 1 && !videoOffline[item.id] && (
+                      {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && Math.abs(index - activeIndex) <= 1 && !videoOffline[item.id] && (
                         <MuxPlayer
                           playbackId={item.muxPlaybackId}
+                          {...(item.isLive ? {} : { minResolution: '720p' as const })}
                           streamType={item.isLive ? 'live' : 'on-demand'}
                           autoPlay={index === activeIndex ? 'muted' : false}
                           playsInline
@@ -805,7 +831,7 @@ export default function Home() {
                           (no asset, still processing, or errored) for BOTH live streams
                           and reels. Guarantees the screen always reads as the app, never
                           a black page. */}
-                      {((!item.muxPlaybackId && !item.videoUrl) || videoOffline[item.id]) && (
+                      {((!item.muxPlaybackId && !item.videoUrl) || videoOffline[item.id] || (item.type === 'stream' && !item.isLive)) && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10 pointer-events-none">
                           <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-white/20 shadow-glow mb-5 bg-white/5">
                             {item.avatarUrl ? (
@@ -822,8 +848,18 @@ export default function Home() {
                           <span className="inline-flex items-center gap-2 rounded-full bg-black/40 backdrop-blur-md border border-white/15 px-4 py-2 text-sm font-semibold text-primary">
                             {item.isLive ? (
                               <><span className="w-2 h-2 rounded-full bg-live animate-pulse" /> Live starting soon</>
+                            ) : item.type === 'stream' && item.scheduledFor ? (
+                              <>
+                                Starts{' '}
+                                {new Date(item.scheduledFor).toDateString() === new Date().toDateString()
+                                  ? 'today'
+                                  : new Date(item.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
+                                {new Date(item.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                              </>
+                            ) : item.type === 'stream' ? (
+                              <>Not live right now</>
                             ) : (
-                              <>Loading reel&hellip;</>
+                              <>This video can&apos;t play right now</>
                             )}
                           </span>
                           <p className="mt-8 text-[11px] uppercase tracking-[0.4em] text-decorative">Be With Me</p>
@@ -1050,7 +1086,7 @@ export default function Home() {
                     <div key={id} className="flex items-center">
                       {i > 0 && <div className="w-px h-3.5 bg-gradient-to-b from-transparent via-white/30 to-transparent mx-0.5" />}
                       <button
-                        onClick={() => { setTab(id); setActiveIndex(0); }}
+                        onClick={() => { pickedTabRef.current = true; setTab(id); setActiveIndex(0); }}
                         className={`relative px-3.5 py-2 min-h-[44px] text-[15px] tracking-wide transition-all duration-300 ${
                           tab === id ? 'text-white font-bold text-shadow' : 'text-tertiary font-medium'
                         }`}
@@ -1062,7 +1098,7 @@ export default function Home() {
                         {tab === id && (
                           <motion.div
                             layoutId="feed-tab-underline"
-                            className="absolute bottom-0 left-1/2 -translate-x-1/2 h-[2px] w-8 rounded-full gradient-celebration shadow-glow pointer-events-none"
+                            className="absolute bottom-0 left-1/2 -translate-x-1/2 h-[2px] w-7 rounded-full bg-white pointer-events-none"
                             transition={
                               reduceMotion
                                 ? { duration: 0 }
@@ -1083,15 +1119,7 @@ export default function Home() {
                 >
                   <MessageCircle className="w-5 h-5 text-white drop-shadow-lg" />
                 </motion.button>
-                {/* Create — the right page; same slide the swipe does */}
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  onClick={() => goToPage(PAGE_STUDIO)}
-                  className="absolute right-12 pointer-events-auto w-11 h-11 flex items-center justify-center"
-                  aria-label="Create"
-                >
-                  <Plus className="w-5 h-5 text-white drop-shadow-lg" />
-                </motion.button>
+                {/* Create lives in the bottom bar (the gold +); a second + here sat on top of "Following". */}
                 <motion.button
                   whileTap={{ scale: 0.9 }}
                   onClick={() => router.push('/search')}

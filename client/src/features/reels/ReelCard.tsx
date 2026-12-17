@@ -271,6 +271,7 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
           <MuxPlayer
             playbackId={reel.muxPlaybackId}
             streamType="on-demand"
+            minResolution="720p"
             autoPlay={isActive ? 'muted' : false}
             playsInline
             loop

@@ -7,7 +7,7 @@ import { motion } from 'framer-motion';
 import { Layout } from '@/components/layout/Layout';
 import {
   Camera, Loader2, FileText, Shield, ChevronRight,
-  Sparkles, Video, Gift, LogOut, Bell, BellOff, Coins, Grid3x3, Clapperboard, Play, Sun, Moon, SunMoon,
+  Sparkles, Video, Gift, LogOut, Bell, BellOff, Coins, Grid3x3, Clapperboard, Play,
 } from 'lucide-react';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { ShareProfileButton } from '@/components/ui/ShareProfileButton';
@@ -15,7 +15,6 @@ import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
 import { PlusCard } from '@/components/plus/PlusCard';
 import { fetchWithTimeout } from '@/utils/api';
 import { useAuthStore } from '@/store/authStore';
-import { getThemeMode, setThemeMode, type ThemeMode } from '@/utils/theme';
 
 // No ambient WebGL on this page — the hero is pure CSS (.celebration-canvas + .grain).
 // 3D is reserved for live gift/entrance moments via the Live Effects Engine.
@@ -81,8 +80,6 @@ export default function Profile() {
   }
   const [posts, setPosts] = useState<any[]>([]);
   const [pub, setPub] = useState<any>(null);
-  const [theme, setTheme] = useState<ThemeMode>('auto');
-  useEffect(() => { setTheme(getThemeMode()); }, []);
   const [tab, setTab] = useState<'posts' | 'reels'>('posts');
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications();
@@ -230,15 +227,15 @@ export default function Profile() {
       <div className="max-w-[630px] mx-auto">
         {/* ─── Header: photo left, numbers right ─── */}
         <div className="px-4 pt-5">
-          <div className="flex items-center gap-6">
+          <div className="flex flex-col items-center text-center">
             <button
               type="button"
               onClick={() => avatarInputRef.current?.click()}
               disabled={avatarUploading}
               aria-label="Change profile photo"
-              className="relative flex-shrink-0 active:opacity-80 transition-opacity"
+              className="relative active:opacity-80 transition-opacity"
             >
-              <span className="block w-[86px] h-[86px] rounded-full p-[2px] bg-gradient-to-tr from-gold-500 via-gold-300 to-brand-400">
+              <span className="block w-[104px] h-[104px] rounded-full p-[2px] bg-gradient-to-tr from-gold-500 via-gold-400 to-brand-400">
                 <span className="w-full h-full rounded-full bg-surface-dark p-[3px] flex">
                   <span className="w-full h-full rounded-full bg-ink-700 overflow-hidden flex items-center justify-center">
                     {avatarUploading ? (
@@ -246,40 +243,38 @@ export default function Profile() {
                     ) : user.avatarUrl ? (
                       <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                     ) : (
-                      <span className="font-display text-[30px] font-bold text-white">
+                      <span className="font-display text-[38px] font-bold text-white">
                         {user.displayName.charAt(0).toUpperCase()}
                       </span>
                     )}
                   </span>
                 </span>
               </span>
-              <span className="absolute bottom-0 right-0 w-[26px] h-[26px] rounded-full bg-gold-400 border-[3px] border-surface-dark flex items-center justify-center">
-                <Camera className="w-3 h-3 text-black" strokeWidth={2.4} />
+              <span className="absolute bottom-0.5 right-0.5 w-[28px] h-[28px] rounded-full bg-gold-400 border-[3px] border-surface-dark flex items-center justify-center">
+                <Camera className="w-3.5 h-3.5 text-black" strokeWidth={2.4} />
               </span>
             </button>
             <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleAvatarUpload} className="hidden" />
 
-            <dl className="flex-1 grid grid-cols-3 text-center">
-              <Stat value={myPosts.length} label="posts" />
-              <Stat value={pub?.user?.followerCount ?? 0} label="followers" />
-              <Stat value={myReels.length} label="reels" />
-            </dl>
-          </div>
-
-          <div className="mt-3.5">
-            <h1 className="font-display text-[19px] font-bold tracking-[-0.02em] leading-tight text-white">{user.displayName}</h1>
-            <p className="text-tertiary text-[14px] leading-snug">@{user.username}</p>
+            <h1 className="font-display text-[26px] font-bold tracking-[-0.03em] leading-tight text-white mt-3.5">{user.displayName}</h1>
+            <p className="text-tertiary text-[14px] leading-snug mt-0.5">@{user.username}</p>
             {user.bio ? (
-              <p className="text-primary text-[14px] leading-[1.45] mt-2 whitespace-pre-line">{user.bio}</p>
+              <p className="text-secondary text-[15px] leading-[1.45] mt-2.5 max-w-[300px] whitespace-pre-line">{user.bio}</p>
             ) : (
-              <button type="button" onClick={() => setEditing(true)} className="text-gold-300 text-[14px] mt-2 min-h-[32px]">
+              <button type="button" onClick={() => setEditing(true)} className="text-gold-300 text-[14px] font-semibold mt-1.5 min-h-[36px]">
                 Add a bio
               </button>
             )}
+
+            <dl className="mt-4 flex items-stretch divide-x divide-white/10">
+              <Stat value={myPosts.length} label="Posts" />
+              <Stat value={pub?.user?.followerCount ?? 0} label="Followers" />
+              <Stat value={myReels.length} label="Reels" />
+            </dl>
           </div>
 
           {/* ─── Actions: one gold, the rest quiet ─── */}
-          <div className="flex gap-2 mt-4">
+          <div className="flex gap-2 mt-5">
             <button type="button" onClick={() => setEditing(!editing)} className="q-btn q-btn-quiet flex-1">
               Edit profile
             </button>
@@ -546,33 +541,6 @@ export default function Profile() {
           <MenuItem href="/giveaways" icon={<Gift className="w-5 h-5" />} label="Giveaways" />
         </div>
 
-        {/* ─── Appearance ─── */}
-        <div className="px-4 mb-6">
-          <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Appearance</p>
-          <div role="radiogroup" aria-label="Appearance" className="grid grid-cols-3 gap-1 p-1 rounded-2xl bg-white/[0.06]">
-            {([
-              ['auto', 'Auto', <SunMoon key="a" className="w-4 h-4" />],
-              ['light', 'Light', <Sun key="l" className="w-4 h-4" />],
-              ['dark', 'Dark', <Moon key="d" className="w-4 h-4" />],
-            ] as const).map(([mode, label, icon]) => (
-              <button
-                key={mode}
-                type="button"
-                role="radio"
-                aria-checked={theme === mode}
-                onClick={() => { setThemeMode(mode); setTheme(mode); }}
-                className={`min-h-[44px] rounded-xl flex items-center justify-center gap-2 text-[14px] font-semibold transition-colors ${
-                  theme === mode ? 'bg-surface-dark text-white shadow-sm' : 'text-secondary'
-                }`}
-              >
-                {icon}
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="text-[13px] text-tertiary mt-2 px-1">Auto follows your phone: light by day, dark at night.</p>
-        </div>
-
         {/* ─── Legal ─── */}
         <div className="px-4 mb-6">
           <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Legal</p>
@@ -672,9 +640,9 @@ export default function Profile() {
 
 function Stat({ value, label }: { value: number; label: string }) {
   return (
-    <div className="flex flex-col-reverse">
-      <dt className="text-secondary text-[13px] leading-tight">{label}</dt>
-      <dd className="text-white text-[18px] font-bold leading-tight tabular-nums">{formatCount(value)}</dd>
+    <div className="flex flex-col-reverse px-7">
+      <dt className="text-tertiary text-[13px] leading-tight mt-0.5">{label}</dt>
+      <dd className="font-display text-white text-[20px] font-bold leading-tight tabular-nums">{formatCount(value)}</dd>
     </div>
   );
 }

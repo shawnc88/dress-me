@@ -170,7 +170,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
 
       <div
         ref={containerRef}
-        className="surface-cinema h-[100dvh] overflow-y-scroll snap-y snap-mandatory scrollbar-hide bg-black"
+        className="surface-cinema h-[100dvh] overflow-y-scroll overscroll-none snap-y snap-mandatory scrollbar-hide bg-black"
       >
         {reels.map((reel, i) => {
           // Only render active + adjacent reels (preload window of 2)

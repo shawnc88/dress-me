@@ -251,9 +251,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
       {/* ─── Header: photo left, numbers right ─── */}
       <div className="max-w-[630px] mx-auto px-4 pt-5">
-        <div className="flex items-center gap-6">
-          <div className="relative flex-shrink-0">
-            <div className={`w-[86px] h-[86px] rounded-full p-[2px] ${
+        <div className="flex flex-col items-center text-center">
+          <div className="relative">
+            <div className={`w-[104px] h-[104px] rounded-full p-[2px] ${
               liveStream
                 ? 'bg-live'
                 : user.isCreator
@@ -268,7 +268,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                     </button>
                   ) : (
                     <div className="w-full h-full flex items-center justify-center">
-                      <span className="font-display text-[30px] font-bold text-white">{user.displayName.charAt(0).toUpperCase()}</span>
+                      <span className="font-display text-[38px] font-bold text-white">{user.displayName.charAt(0).toUpperCase()}</span>
                     </div>
                   )}
                 </div>
@@ -281,49 +281,8 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             )}
           </div>
 
-          <dl className="flex-1 grid grid-cols-3 text-center">
-            {[
-              { value: formatCount(user.followerCount || 0), label: 'followers' },
-              { value: formatCount(user.totalLikes || 0), label: 'likes' },
-              { value: String(user.reelCount || 0), label: 'reels' },
-            ].map((s) => (
-              <div key={s.label} className="flex flex-col-reverse">
-                <dt className="text-secondary text-[13px] leading-tight">{s.label}</dt>
-                <dd className="text-white text-[18px] font-bold leading-tight tabular-nums">{s.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-
-        <div className="mt-3.5">
-          <h1 className="font-display text-[19px] font-bold tracking-[-0.02em] leading-tight text-white">{user.displayName}</h1>
-          <p className="text-tertiary text-[14px] leading-snug">@{user.username}</p>
-
-          {user.bio ? (
-            <p className="text-primary text-[14px] leading-[1.45] mt-2 whitespace-pre-line">{user.bio}</p>
-          ) : user.isCreator ? (
-            <p className="text-secondary text-[14px] mt-2">New on Be With Me</p>
-          ) : null}
-
-          {/* Where else to find them: plain links, not pills */}
-          {(() => {
-            const sl = (user.creatorProfile?.socialLinks || {}) as Record<string, string>;
-            const items = [
-              sl.instagram && { label: 'Instagram', href: `https://www.instagram.com/${sl.instagram}` },
-              sl.tiktok && { label: 'TikTok', href: `https://www.tiktok.com/@${sl.tiktok}` },
-              sl.youtube && { label: 'YouTube', href: `https://www.youtube.com/@${sl.youtube}` },
-            ].filter(Boolean) as { label: string; href: string }[];
-            if (items.length === 0) return null;
-            return (
-              <p className="flex flex-wrap gap-x-4 mt-1">
-                {items.map((it) => (
-                  <a key={it.label} href={it.href} target="_blank" rel="noopener noreferrer" className="min-h-[36px] flex items-center text-[14px] font-semibold text-gold-300">
-                    {it.label}
-                  </a>
-                ))}
-              </p>
-            );
-          })()}
+          <h1 className="font-display text-[26px] font-bold tracking-[-0.03em] leading-tight text-white mt-3.5">{user.displayName}</h1>
+          <p className="text-tertiary text-[14px] leading-snug mt-0.5">@{user.username}</p>
 
           {/* The show line: live now, or when they are back */}
           {liveStream ? (
@@ -335,8 +294,8 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               Live now · {liveStream.viewerCount || 0} watching
             </button>
           ) : user.isCreator && nextShow?.scheduledFor ? (
-            <p className="mt-1 flex flex-wrap items-center gap-x-3 text-[14px] text-secondary">
-              <button onClick={() => router.push(`/class/${nextShow.id}`)} className="min-h-[44px] text-left">
+            <p className="mt-1 flex flex-wrap items-center justify-center gap-x-3 text-[14px] text-secondary">
+              <button onClick={() => router.push(`/class/${nextShow.id}`)} className="min-h-[44px]">
                 Next live{' '}
                 <span className="text-white font-semibold">
                   {new Date(nextShow.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
@@ -347,11 +306,55 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                 {reminded ? "You're on the list" : 'Remind me'}
               </button>
             </p>
+          ) : user.isCreator ? (
+            <p className="mt-2 flex items-center gap-1.5 text-[13px] text-tertiary">
+              <span className="w-1.5 h-1.5 rounded-full bg-white/30" aria-hidden />
+              Off stage · follow for the next one
+            </p>
           ) : null}
+
+          {user.bio ? (
+            <p className="text-secondary text-[15px] leading-[1.45] mt-2.5 max-w-[300px] whitespace-pre-line">{user.bio}</p>
+          ) : user.isCreator ? (
+            <p className="text-secondary text-[15px] mt-2.5">New on Be With Me</p>
+          ) : null}
+
+          {/* Where else to find them */}
+          {(() => {
+            const sl = (user.creatorProfile?.socialLinks || {}) as Record<string, string>;
+            const items = [
+              sl.instagram && { label: 'Instagram', href: `https://www.instagram.com/${sl.instagram}` },
+              sl.tiktok && { label: 'TikTok', href: `https://www.tiktok.com/@${sl.tiktok}` },
+              sl.youtube && { label: 'YouTube', href: `https://www.youtube.com/@${sl.youtube}` },
+            ].filter(Boolean) as { label: string; href: string }[];
+            if (items.length === 0) return null;
+            return (
+              <p className="flex flex-wrap justify-center gap-x-4 mt-1">
+                {items.map((it) => (
+                  <a key={it.label} href={it.href} target="_blank" rel="noopener noreferrer" className="min-h-[36px] flex items-center text-[14px] font-semibold text-gold-300">
+                    {it.label}
+                  </a>
+                ))}
+              </p>
+            );
+          })()}
+
+          <dl className="mt-4 flex items-stretch divide-x divide-white/10">
+            {[
+              { value: formatCount(user.followerCount || 0), label: 'Followers' },
+              { value: formatCount(user.totalLikes || 0), label: 'Likes' },
+              { value: String(user.reelCount || 0), label: 'Reels' },
+            ].map((s) => (
+              <div key={s.label} className="flex flex-col-reverse px-7">
+                <dt className="text-tertiary text-[13px] leading-tight mt-0.5">{s.label}</dt>
+                <dd className="font-display text-white text-[20px] font-bold leading-tight tabular-nums">{s.value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
 
         {/* ─── Actions: one gold, the rest quiet ─── */}
-        <div className="flex gap-2 mt-3">
+        <div className="flex gap-2 mt-5">
           {liveStream ? (
             <Link href={`/stream/${liveStream.id}`} className="q-btn q-btn-live flex-1">
               Join live
@@ -405,12 +408,12 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         {/* Replays: a Plus shelf, one quiet line under the actions */}
         {user.isCreator && (
           viewerPlus ? (
-            <Link href="/replays" className="mt-1 min-h-[44px] flex items-center gap-2 text-[14px] text-secondary no-select">
+            <Link href="/replays" className="mt-1 min-h-[44px] flex items-center justify-center gap-2 text-[14px] text-secondary no-select">
               <span className="text-gold-300"><ReplayGlyph size={14} /></span>
               <span><span className="text-white font-semibold">Replays</span> · last 14 days</span>
             </Link>
           ) : (
-            <button onClick={() => openPlusPaywall('replay')} className="mt-1 min-h-[44px] flex items-center gap-2 text-[14px] text-secondary no-select">
+            <button onClick={() => openPlusPaywall('replay')} className="mt-1 w-full min-h-[44px] flex items-center justify-center gap-2 text-[14px] text-secondary no-select">
               <span className="text-gold-300"><ReplayGlyph size={14} /></span>
               <span><span className="text-white font-semibold">Replays</span> · with Plus</span>
             </button>
