@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
 import { Capacitor } from '@capacitor/core';
 
@@ -18,6 +18,14 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
  */
 export function useNativePush() {
   const router = useRouter();
+  const [signedIn, setSignedIn] = useState(false);
+
+  useEffect(() => {
+    const sync = () => setSignedIn(!!localStorage.getItem('token'));
+    sync();
+    router.events.on('routeChangeComplete', sync);
+    return () => router.events.off('routeChangeComplete', sync);
+  }, [router.events]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -58,6 +66,8 @@ export function useNativePush() {
     })();
 
     return () => removeListeners?.();
+    // Re-run when the signed-in state changes, so someone who logs in after
+    // the app opened is registered without having to relaunch it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [signedIn]);
 }

@@ -7,6 +7,7 @@ import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { useNativePush } from '@/hooks/useNativePush';
+import { useFreshBuild } from '@/hooks/useFreshBuild';
 import { PlusPaywallSheet } from '@/components/plus/PlusPaywallSheet';
 import { PlusDropMoment } from '@/components/plus/PlusDropMoment';
 import type { PlusSource } from '@/lib/plus';
@@ -61,6 +62,8 @@ export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
   // Real APNs registration on native iOS (no-op on web / logged out)
   useNativePush();
+  // Reload onto the newest deploy when one ships (the iOS app never restarts on its own)
+  useFreshBuild();
 
   // ─── Plus paywall, mounted once above the page swap ───
   // Any surface anywhere opens it with openPlusPaywall(source) from lib/plus,

@@ -60,7 +60,19 @@ async function recordDelivery(userId: string, type: string, title: string, body:
 
 // ─── Smart notification senders ─────────────────────────────────
 
+// While the community is small, a live room is news for everyone: every
+// person with the app installed hears about it, not only followers. Past
+// this many installed devices it falls back to followers + RSVPs so it never
+// turns into spam at scale.
+const GO_LIVE_BROADCAST_MAX_DEVICES = 500;
+
 export async function notifyCreatorLive(creatorId: string, creatorName: string, streamTitle: string, streamId: string) {
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { id: creatorId },
+    select: { userId: true, user: { select: { hiddenFromPublic: true } } },
+  });
+  const creatorUserId = creator?.userId;
+
   // Followers + RSVP'd viewers (RSVP is a stronger commitment than a follow
   // and works without following), deduped.
   const follows = await prisma.userFollow.findMany({
@@ -71,25 +83,51 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
     where: { streamId },
     select: { userId: true },
   }).catch(() => [] as { userId: string }[]);
-  const recipientIds = [...new Set([...follows.map(f => f.followerId), ...rsvps.map(r => r.userId)])]
-    .map(id => ({ followerId: id }));
+  const fans = new Set([...follows.map(f => f.followerId), ...rsvps.map(r => r.userId)]);
+
+  // Everyone else with the app installed. Skipped for hidden (test/review)
+  // accounts, whose rooms should not page real people.
+  const everyone = new Set<string>();
+  if (creator && !creator.user.hiddenFromPublic) {
+    const devices = await prisma.pushDevice.findMany({
+      where: { isActive: true },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+    if (devices.length <= GO_LIVE_BROADCAST_MAX_DEVICES) {
+      devices.forEach(d => everyone.add(d.userId));
+    }
+  }
+
+  // Never notify the broadcaster, or anyone on either side of a block.
+  const skip = new Set<string>();
+  if (creatorUserId) {
+    skip.add(creatorUserId);
+    const blocks = await prisma.userBlock.findMany({
+      where: { OR: [{ blockerId: creatorUserId }, { blockedId: creatorUserId }] },
+      select: { blockerId: true, blockedId: true },
+    }).catch(() => [] as { blockerId: string; blockedId: string }[]);
+    blocks.forEach(b => { skip.add(b.blockerId); skip.add(b.blockedId); });
+  }
+
+  const recipients = [...new Set([...fans, ...everyone])].filter(id => !skip.has(id));
 
   let sent = 0;
-  for (const f of recipientIds) {
-    if (await shouldSend(f.followerId, 'creator_live')) {
-      const title = `${creatorName} is LIVE!`;
+  for (const userId of recipients) {
+    if (await shouldSend(userId, 'creator_live')) {
+      const title = fans.has(userId) ? `${creatorName} is LIVE!` : `${creatorName} just went live`;
       const body = streamTitle;
-      await sendPushToUser(f.followerId, { title, body, url: `/stream/${streamId}` });
+      await sendPushToUser(userId, { title, body, url: `/stream/${streamId}` });
       // In-app bell row too — push permission is optional, the bell is not.
       // Raw create (not createNotification) so we don't double-send the push.
       await prisma.notification.create({
-        data: { userId: f.followerId, type: 'stream_live', title, body, data: { streamId, creatorId } },
+        data: { userId, type: 'stream_live', title, body, data: { streamId, creatorId } },
       }).catch(() => {});
-      await recordDelivery(f.followerId, 'creator_live', title, body, { streamId, creatorId });
+      await recordDelivery(userId, 'creator_live', title, body, { streamId, creatorId });
       sent++;
     }
   }
-  logger.info(`Smart push: creator_live for ${creatorName} sent to ${sent}/${recipientIds.length} followers+rsvps`);
+  logger.info(`Smart push: creator_live for ${creatorName} sent to ${sent}/${recipients.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
 }
 
 // T-minus-15 reminder for scheduled shows. Swept every 5 minutes from
