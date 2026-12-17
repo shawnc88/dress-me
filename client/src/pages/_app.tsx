@@ -42,6 +42,7 @@ const TAB_BAR_HIDDEN = new Set([
   '/admin/effects',
   '/become-creator',
   '/founding',
+  '/maren',
   '/feed',
   '/invite/[code]',
   '/messages/[id]',
