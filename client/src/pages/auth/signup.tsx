@@ -92,7 +92,9 @@ export default function Signup() {
         await useAuthStore.getState().fetchMe();
       }
 
-      router.push('/onboarding');
+      // Came from the creator pitch: go straight to creator setup instead of
+      // the viewer onboarding, which dropped that intent.
+      router.push(router.query.next === 'creator' ? '/become-creator' : '/onboarding');
     } catch (err: any) {
       setError(err.message || 'Registration failed');
     } finally {

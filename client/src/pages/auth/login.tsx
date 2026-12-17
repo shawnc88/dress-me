@@ -27,6 +27,8 @@ export default function Login() {
 
       if (user?.role === 'CREATOR' || user?.role === 'ADMIN') {
         router.push('/dashboard');
+      } else if (router.query.next === 'creator') {
+        router.push('/become-creator');
       } else {
         router.push('/');
       }

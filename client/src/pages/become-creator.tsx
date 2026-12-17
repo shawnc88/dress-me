@@ -202,7 +202,7 @@ export default function BecomeCreator() {
                   Read the founding offer
                 </Link>
                 <Link
-                  href="/auth/login"
+                  href="/auth/login?next=creator"
                   className="btn-couture-ghost flex min-h-[48px] items-center justify-center !px-6 !py-3 text-sm"
                 >
                   Log in to apply
@@ -210,10 +210,10 @@ export default function BecomeCreator() {
               </div>
               <p className="mt-6 text-[13px] text-tertiary">
                 New here?{' '}
-                <Link href="/auth/signup" className="font-semibold text-gold-400">
+                <Link href="/auth/signup?next=creator" className="font-semibold text-gold-400">
                   Make an account first
                 </Link>{' '}
-                — it takes a minute. Then come back to this page to set up your room.
+                — it takes a minute, then we bring you straight back here to set up your room.
               </p>
             </div>
           </div>
