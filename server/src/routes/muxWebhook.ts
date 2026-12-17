@@ -7,6 +7,7 @@ import { logger } from '../utils/logger';
 import { rollRecurringShow } from '../services/recurrence';
 import { applyCreatorBoost } from './growth';
 import { notifyCreatorLive } from '../services/smartPush';
+import { sendModerationAlert } from '../services/email';
 
 export const muxWebhookRouter = Router();
 
@@ -128,6 +129,13 @@ async function processEvent(event: any) {
           notifyCreatorLive(stream.creatorId, creatorName, stream.title || 'Live now', stream.id).catch((err) =>
             logger.error(`Failed to notify followers of live: ${err.message}`)
           );
+          // Tell the team too. A new creator has no followers, so the follower
+          // push reaches nobody and their first live plays to an empty room.
+          const watchUrl = `${env.CLIENT_URL || 'https://bewithme.live'}/stream/${stream.id}`;
+          void sendModerationAlert(`LIVE NOW · ${creatorName}`, [
+            `@${stream.creator?.user?.username ?? 'unknown'} just went live: ${stream.title || 'Live now'}`,
+            `Join the room: ${watchUrl}`,
+          ]);
         }
       }
       break;

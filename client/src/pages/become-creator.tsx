@@ -213,7 +213,7 @@ export default function BecomeCreator() {
                 <Link href="/auth/signup" className="font-semibold text-gold-400">
                   Make an account first
                 </Link>{' '}
-                — it takes a minute, and the setup wizard picks up where you left off.
+                — it takes a minute. Then come back to this page to set up your room.
               </p>
             </div>
           </div>

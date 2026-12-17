@@ -37,7 +37,7 @@ const TAB_META: Record<
     label: 'Live',
     icon: Radio,
     emptyTitle: 'No one is live right now',
-    emptySub: 'Someone always goes live — check back in a few.',
+    emptySub: 'Check the schedule, or follow a creator to hear the moment they start.',
   },
   SCHEDULED: {
     label: 'Scheduled',

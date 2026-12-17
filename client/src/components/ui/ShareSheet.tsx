@@ -61,7 +61,7 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
     const link = referralLink || (streamId ? `${window.location.origin}/stream/${streamId}` : window.location.origin);
     const text = creatorName
       ? `Watch ${creatorName} live on Be With Me! ${title || ''}`
-      : 'Check out Be With Me - Live Fashion Streaming!';
+      : 'Come hang out live on Be With Me!';
 
     if (navigator.share) {
       try {
@@ -87,7 +87,7 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
           <p className="text-white font-semibold text-sm mb-1">
             {creatorName ? `Watch @${creatorName} live` : 'Be With Me'}
           </p>
-          <p className="text-gray-500 text-xs">{title || 'Live Fashion Streaming'}</p>
+          <p className="text-gray-500 text-xs">{title || 'Live rooms, real creators'}</p>
         </div>
 
         {/* Link copy */}

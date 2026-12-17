@@ -14,6 +14,7 @@ import { PostStreamSummaryCard } from '@/features/growth/PostStreamSummaryCard';
 import { MoneyMomentPrompts } from '@/components/creator/MoneyMomentPrompts';
 import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
 import { ViewerJoinNotifier, RecentJoinsPanel } from '@/components/creator/ViewerJoinNotifier';
+import { InviteToRoomCard } from '@/components/creator/InviteToRoomCard';
 import { GiftAnimationOverlay } from '@/components/ui/GiftAnimationOverlay';
 import { MoneyMomentLayer } from '@/components/live-effects/MoneyMomentLayer';
 import { HeartTapOverlay } from '@/components/ui/HeartTapOverlay';
@@ -384,6 +385,7 @@ export default function GoLive() {
               <p className="text-accent-amber text-sm font-semibold">Check your camera and mic before going live</p>
             </div>
             <DevicePreview onReady={() => setPreviewReady(true)} onError={(msg) => setError(msg)} />
+            <InviteToRoomCard streamId={streamId} title={streamTitle} mode="preview" />
             <div className="flex gap-3">
               <button onClick={resetForm} className="flex-1 min-h-[48px] py-2.5 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-semibold hover:bg-white/10 transition-colors">Back</button>
               <button onClick={goLive} disabled={!previewReady}
@@ -423,6 +425,8 @@ export default function GoLive() {
               <>
                 {/* Floating toast stack + inline panel for realtime viewer joins */}
                 <ViewerJoinNotifier streamId={streamId} />
+
+                <InviteToRoomCard streamId={streamId} title={streamTitle} />
 
                 <LiveStreamMetrics streamId={streamId} />
 

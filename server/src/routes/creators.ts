@@ -90,6 +90,13 @@ creatorRouter.post('/onboard', authenticate, async (req: Request, res: Response,
       expiresIn: env.JWT_EXPIRES_IN as any,
     });
 
+    // Tell the team a creator finished setup, so someone can welcome them and
+    // be in the room for their first live.
+    void sendModerationAlert(`NEW CREATOR · @${updated.user.username}`, [
+      `${updated.user.displayName || updated.user.username} finished creator setup (${updated.category}).`,
+      `Profile: ${env.CLIENT_URL || 'https://bewithme.live'}/profile/${updated.user.username}`,
+    ]);
+
     res.json({ creator: updated, token });
   } catch (err) {
     next(err);
