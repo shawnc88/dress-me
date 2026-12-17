@@ -27,7 +27,8 @@ giveawayRouter.get('/', async (req: Request, res: Response, next: NextFunction) 
       where: { status: 'ACTIVE' },
       include: {
         creator: {
-          include: { user: { select: { username: true, displayName: true } } },
+          // Public response: never the stream key, balance or payout handle.
+          select: { id: true, userId: true, category: true, isLive: true, user: { select: { username: true, displayName: true } } },
         },
         _count: { select: { entries: true } },
       },
@@ -46,7 +47,8 @@ giveawayRouter.get('/:id', async (req: Request, res: Response, next: NextFunctio
       where: { id: req.params.id },
       include: {
         creator: {
-          include: { user: { select: { username: true, displayName: true } } },
+          // Public response: never the stream key, balance or payout handle.
+          select: { id: true, userId: true, category: true, isLive: true, user: { select: { username: true, displayName: true } } },
         },
         _count: { select: { entries: true } },
       },

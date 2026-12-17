@@ -26,6 +26,30 @@ const createStreamSchema = z.object({
 });
 
 // List live/upcoming streams
+/**
+ * What a stream looks like to the public. The raw rows carry the RTMP stream
+ * key (anyone holding it can broadcast into that creator's room) and the
+ * creator's payout handle, balance and earnings, none of which belong in a
+ * public response.
+ */
+function publicStream<T extends Record<string, any>>(stream: T) {
+  const { muxStreamKey, muxStreamId, livekitEgressId, creator, ...rest } = stream;
+  return {
+    ...rest,
+    creator: creator
+      ? {
+          id: creator.id,
+          userId: creator.userId,
+          category: creator.category,
+          isLive: creator.isLive,
+          isOnboarded: creator.isOnboarded,
+          socialLinks: creator.socialLinks ?? null,
+          user: creator.user,
+        }
+      : undefined,
+  };
+}
+
 streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { status = 'LIVE', limit = '20', offset = '0' } = req.query;
@@ -67,7 +91,7 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
       skip: Number(offset),
     });
 
-    res.json({ streams });
+    res.json({ streams: streams.map(publicStream) });
   } catch (err) {
     next(err);
   }
@@ -127,7 +151,7 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
 
     if (!hasAccess) {
       // Return stream metadata without playback info
-      const { muxPlaybackId, muxStreamKey, ...safeStream } = stream;
+      const { muxPlaybackId, ...safeStream } = publicStream(stream);
       return res.json({ stream: safeStream, playbackUrl: null, tokens: null });
     }
 
@@ -146,7 +170,7 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
       };
     }
 
-    res.json({ stream, playbackUrl, tokens });
+    res.json({ stream: publicStream(stream), playbackUrl, tokens });
   } catch (err) {
     next(err);
   }
