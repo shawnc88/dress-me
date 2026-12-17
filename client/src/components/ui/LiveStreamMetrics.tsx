@@ -32,12 +32,12 @@ export function LiveStreamMetrics({ streamId }: { streamId: string }) {
   if (!metrics) return null;
 
   const items = [
-    { icon: Eye, label: 'Viewers', value: metrics.currentViewers, color: 'text-blue-400' },
-    { icon: Eye, label: 'Peak', value: metrics.peakViewers, color: 'text-cyan-400' },
+    { icon: Eye, label: 'Viewers', value: metrics.currentViewers, color: 'text-gold-400' },
+    { icon: Eye, label: 'Peak', value: metrics.peakViewers, color: 'text-gold-400' },
     { icon: Heart, label: 'Likes', value: metrics.likes, color: 'text-red-400' },
-    { icon: MessageCircle, label: 'Chat', value: metrics.comments, color: 'text-violet-400' },
+    { icon: MessageCircle, label: 'Chat', value: metrics.comments, color: 'text-gold-400' },
     { icon: Gift, label: 'Gifts', value: metrics.gifts, color: 'text-amber-400' },
-    { icon: UserPlus, label: 'Follows', value: metrics.followConversions, color: 'text-green-400' },
+    { icon: UserPlus, label: 'Follows', value: metrics.followConversions, color: 'text-gold-400' },
     { icon: Share2, label: 'Shares', value: metrics.shares, color: 'text-brand-400' },
     { icon: Zap, label: 'Score', value: metrics.engagementScore, color: 'text-yellow-400' },
   ];
@@ -55,7 +55,7 @@ export function LiveStreamMetrics({ streamId }: { streamId: string }) {
             <p className="text-sm font-bold text-white">
               {item.value > 999 ? `${(item.value / 1000).toFixed(1)}K` : item.value}
             </p>
-            <p className="text-[11px] text-gray-600 uppercase">{item.label}</p>
+            <p className="text-[11px] text-tertiary uppercase">{item.label}</p>
           </div>
         ))}
       </div>

@@ -28,9 +28,9 @@ export function CoachMark({ id, children }: { id: string; children: ReactNode })
           initial={{ opacity: 0, y: -8 }}
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-          className="mb-4 rounded-2xl border border-accent-cyan/25 bg-accent-cyan/[0.07] backdrop-blur-xl px-4 py-3 flex items-start gap-2.5"
+          className="mb-4 rounded-2xl border border-gold-400/25 bg-gold-400/[0.07] backdrop-blur-xl px-4 py-3 flex items-start gap-2.5"
         >
-          <Sparkles className="w-4 h-4 text-accent-cyan flex-shrink-0 mt-0.5" />
+          <Sparkles className="w-4 h-4 text-gold-400 flex-shrink-0 mt-0.5" />
           <p className="text-primary text-[13px] leading-relaxed flex-1">{children}</p>
           <button
             onClick={dismiss}

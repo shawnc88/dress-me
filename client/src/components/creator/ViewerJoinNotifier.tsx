@@ -54,7 +54,7 @@ export function ViewerJoinNotifier({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.98 }}
             transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-            className="pointer-events-auto rounded-2xl bg-gradient-to-r from-violet-500/90 to-brand-500/90 backdrop-blur-xl border border-white/15 shadow-xl p-3 flex items-center gap-3"
+            className="pointer-events-auto rounded-2xl bg-gradient-to-r from-gold-400/90 to-brand-500/90 backdrop-blur-xl border border-white/15 shadow-xl p-3 flex items-center gap-3"
           >
             <div className="flex-shrink-0 w-10 h-10 rounded-full bg-white/20 flex items-center justify-center overflow-hidden border border-white/30">
               {t.user.avatarUrl ? (
@@ -89,7 +89,7 @@ export function RecentJoinsPanel({ streamId }: { streamId: string | undefined })
   return (
     <div className="rounded-2xl bg-white/5 border border-white/10 p-4">
       <div className="flex items-center gap-2 mb-3">
-        <UserPlus className="w-4 h-4 text-violet-400" />
+        <UserPlus className="w-4 h-4 text-gold-400" />
         <span className="text-white text-xs font-bold tracking-wider uppercase">Recent Joins</span>
         {recentJoins.length > 0 && (
           <span className="ml-auto text-tertiary text-xs">{recentJoins.length}</span>

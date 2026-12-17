@@ -216,7 +216,7 @@ export default function GoLive() {
         {/* ─── Slim celebration header ─── */}
         <div className="relative overflow-hidden celebration-canvas rounded-3xl border border-white/10 px-5 py-4 mb-6">
           <div
-            className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-live/60 via-brand-500/50 to-accent-cyan/50"
+            className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-live/60 via-brand-500/50 to-gold-400/50"
             aria-hidden
           />
           <div className="relative z-[2] flex items-center gap-3.5 animate-rise">
@@ -257,7 +257,7 @@ export default function GoLive() {
               Greet every person by name the second they join — it&apos;s the #1
               driver of follows and gifts. Your first 10 minutes set the room&apos;s energy.
             </CoachMark>
-            <div className="bg-accent-cyan/10 border border-accent-cyan/20 text-accent-cyan px-4 py-3 rounded-2xl text-sm font-medium">
+            <div className="bg-gold-400/10 border border-gold-400/20 text-gold-400 px-4 py-3 rounded-2xl text-sm font-medium">
               Stream straight from your camera. No extra apps needed!
             </div>
             <div>
@@ -297,7 +297,7 @@ export default function GoLive() {
                 onClick={() => setScheduleLater(v => !v)}
                 className={`w-full min-h-[44px] px-4 py-2.5 rounded-2xl text-sm font-semibold border transition-all flex items-center justify-between ${
                   scheduleLater
-                    ? 'bg-accent-cyan/15 border-accent-cyan/40 text-accent-cyan'
+                    ? 'bg-gold-400/15 border-gold-400/40 text-gold-400'
                     : 'bg-white/[0.05] border-white/10 text-tertiary'
                 }`}
               >
@@ -310,7 +310,7 @@ export default function GoLive() {
                     type="datetime-local"
                     value={scheduledAt}
                     onChange={(e) => { setScheduledAt(e.target.value); setError(''); }}
-                    className="mt-2.5 w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-white focus:outline-none focus:ring-2 focus:ring-accent-cyan/50 focus:border-accent-cyan/30 transition-colors [color-scheme:dark]"
+                    className="mt-2.5 w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-white focus:outline-none focus:ring-2 focus:ring-gold-400/50 focus:border-gold-400/30 transition-colors [color-scheme:dark]"
                   />
                   {/* A standing show is the retention loop — set it up once. */}
                   <button
@@ -343,7 +343,7 @@ export default function GoLive() {
         {/* STEP 1b: Scheduled confirmation */}
         {isCreator && step === 'scheduled' && (
           <div className="glass-card p-8 text-center animate-rise">
-            <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-accent-cyan/15 border border-accent-cyan/30 flex items-center justify-center shadow-glow-cyan">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-gold-400/15 border border-gold-400/30 flex items-center justify-center shadow-gold-sm">
               <span className="text-2xl">📅</span>
             </div>
             <p className="text-white text-xl font-extrabold tracking-tight mb-1">
@@ -466,27 +466,27 @@ export default function GoLive() {
                           setSuiteMaxGuests(data.suite?.maxGuests || 3);
                           setShowSuiteCandidates(true);
                         } else {
-                          alert(data.error?.message || 'Failed to open Suite');
+                          setError(data.error?.message || 'Failed to open Suite');
                         }
                       } catch (err: any) {
                         console.error('[Suite] Open failed:', err);
-                        alert(`Failed to open Suite: ${err.message || 'network error'}`);
+                        setError(`Failed to open Suite: ${err.message || 'network error'}`);
                       }
                     }}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-500/20 to-brand-500/20 border border-violet-500/30 text-white text-sm font-bold flex items-center justify-center gap-2 hover:from-violet-500/30 hover:to-brand-500/30 transition-all"
+                    className="w-full py-3 rounded-xl bg-gradient-to-r from-gold-400/20 to-brand-500/20 border border-gold-400/30 text-white text-sm font-bold flex items-center justify-center gap-2 hover:from-gold-400/30 hover:to-brand-500/30 transition-all"
                   >
-                    <Video className="w-4 h-4 text-violet-400" /> Open Be With Me Suite
+                    <Video className="w-4 h-4 text-gold-400" /> Open Be With Me Suite
                   </motion.button>
                 ) : (
-                  <div className="rounded-2xl bg-violet-500/10 border border-violet-500/20 p-4">
+                  <div className="rounded-2xl bg-gold-400/10 border border-gold-400/20 p-4">
                     <div className="flex items-center justify-between mb-3">
                       <div className="flex items-center gap-2">
-                        <Crown className="w-4 h-4 text-violet-400" />
-                        <span className="text-violet-300 text-xs font-bold">Suite Active</span>
+                        <Crown className="w-4 h-4 text-gold-400" />
+                        <span className="text-gold-300 text-xs font-bold">Suite Active</span>
                       </div>
                       <button
                         onClick={() => setShowSuiteCandidates(!showSuiteCandidates)}
-                        className="text-violet-400 text-[11px] font-medium"
+                        className="text-gold-400 text-[11px] font-medium"
                       >
                         {showSuiteCandidates ? 'Hide' : 'Show'} Candidates
                       </button>
@@ -515,11 +515,11 @@ export default function GoLive() {
                               // Navigate in same tab — egress keeps stream live for viewers
                               window.location.href = `/suite/${streamId}?${params.toString()}`;
                             } else {
-                              alert(data.error?.message || 'Failed to get Suite token');
+                              setError(data.error?.message || 'Failed to get Suite token');
                             }
                           } catch (err: any) {
                             console.error('[Suite] Auto-join after invite failed:', err);
-                            alert(`Failed to join Suite: ${err.message || 'network error'}`);
+                            setError(`Failed to join Suite: ${err.message || 'network error'}`);
                           }
                         }}
                       />
@@ -544,14 +544,14 @@ export default function GoLive() {
                               // Navigate in same tab — egress keeps stream live for viewers
                               window.location.href = `/suite/${streamId}?${params.toString()}`;
                             } else {
-                              alert(data.error?.message || 'Failed to get Suite token');
+                              setError(data.error?.message || 'Failed to get Suite token');
                             }
                           } catch (err: any) {
                             console.error('[Suite] Join as host failed:', err);
-                            alert(`Failed to join Suite: ${err.message || 'network error'}`);
+                            setError(`Failed to join Suite: ${err.message || 'network error'}`);
                           }
                         }}
-                        className="flex-1 py-2 rounded-lg bg-violet-500/20 text-violet-300 text-xs font-bold flex items-center justify-center gap-1.5"
+                        className="flex-1 py-2 rounded-lg bg-gold-400/20 text-gold-300 text-xs font-bold flex items-center justify-center gap-1.5"
                       >
                         <Video className="w-3.5 h-3.5" /> Join Suite as Host
                       </button>
@@ -568,7 +568,7 @@ export default function GoLive() {
                             setShowSuiteCandidates(false);
                           } catch (err: any) {
                             console.error('[Suite] Close failed:', err);
-                            alert(`Failed to close Suite: ${err.message || 'network error'}`);
+                            setError(`Failed to close Suite: ${err.message || 'network error'}`);
                           }
                         }}
                         className="py-2 px-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-bold"

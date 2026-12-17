@@ -136,7 +136,7 @@ export default function Dashboard() {
         {/* ─── Celebration hero header — CSS color, no ambient 3D ─── */}
         <div className="glisten relative overflow-hidden celebration-canvas rounded-4xl border border-white/10 shadow-couture px-5 pt-6 pb-5" style={{ animationDelay: '0s' }}>
           <div
-            className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-brand-500/50 via-accent-violet/50 to-accent-cyan/50"
+            className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-brand-500/50 via-gold-400/50 to-gold-400/50"
             aria-hidden
           />
           <div className="relative z-[2] flex items-center justify-between gap-4">
@@ -151,7 +151,7 @@ export default function Dashboard() {
                 )}
               </div>
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-accent-cyan/80 mb-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
                   Hey, {data.user.displayName}
                 </p>
                 <h1 className="font-extrabold tracking-tight text-2xl text-white leading-[1.05]">
@@ -191,10 +191,10 @@ export default function Dashboard() {
           <motion.div
             initial={{ opacity: 0, y: -10 }}
             animate={{ opacity: 1, y: 0 }}
-            className="relative overflow-hidden bg-gradient-to-br from-live/10 via-brand-500/10 to-accent-violet/10 backdrop-blur-xl rounded-3xl border border-live/25 shadow-glow-live p-5"
+            className="relative overflow-hidden bg-gradient-to-br from-live/10 via-brand-500/10 to-gold-400/10 backdrop-blur-xl rounded-3xl border border-live/25 shadow-glow-live p-5"
           >
             <div
-              className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-live/60 via-brand-500/50 to-accent-violet/40"
+              className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-live/60 via-brand-500/50 to-gold-400/40"
               aria-hidden
             />
             <div className="flex items-center gap-2 mb-3">
@@ -228,10 +228,10 @@ export default function Dashboard() {
         {isCreator && (
           <div className="grid grid-cols-4 gap-2.5">
             {[
-              { icon: Eye, value: data.stats.totalViewers, label: 'Views', color: 'text-accent-blue', bg: 'bg-accent-blue/10' },
+              { icon: Eye, value: data.stats.totalViewers, label: 'Views', color: 'text-gold-400', bg: 'bg-gold-400/10' },
               { icon: Tv, value: data.stats.totalStreams, label: 'Streams', color: 'text-brand-400', bg: 'bg-brand-500/10' },
               { icon: Gift, value: data.stats.totalGiftsReceived, label: 'Gifts', color: 'text-accent-amber', bg: 'bg-accent-amber/10' },
-              { icon: Users, value: data.stats.avgViewers, label: 'Avg View', color: 'text-accent-green', bg: 'bg-accent-green/10' },
+              { icon: Users, value: data.stats.avgViewers, label: 'Avg View', color: 'text-gold-400', bg: 'bg-gold-400/10' },
             ].map((stat, i) => (
               <motion.div
                 key={stat.label}
@@ -280,12 +280,12 @@ export default function Dashboard() {
           <div className="animate-rise">
             <div className="flex items-end justify-between mb-3">
               <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-accent-cyan/80 mb-1">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
                   Replay the party
                 </p>
                 <h2 className="text-lg font-extrabold tracking-tight text-white">Recent streams</h2>
               </div>
-              <Link href="/dashboard/analytics" className="text-[11px] text-accent-cyan font-semibold flex items-center gap-0.5 min-h-[44px] px-2 -mr-2 hover:text-accent-cyan/80 transition-colors">
+              <Link href="/dashboard/analytics" className="text-[11px] text-gold-400 font-semibold flex items-center gap-0.5 min-h-[44px] px-2 -mr-2 hover:text-gold-400/80 transition-colors">
                 See all <ChevronRight className="w-3 h-3" />
               </Link>
             </div>
@@ -311,8 +311,8 @@ export default function Dashboard() {
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold text-white truncate">{s.title}</p>
                         <div className="flex items-center gap-3 mt-0.5 text-[11px] text-tertiary">
-                          <span className="flex items-center gap-0.5"><Eye className="w-3 h-3 text-accent-blue/70" />{s.peakViewers}</span>
-                          <span className="flex items-center gap-0.5"><MessageCircle className="w-3 h-3 text-accent-cyan/70" />{s._count?.chatMessages || 0}</span>
+                          <span className="flex items-center gap-0.5"><Eye className="w-3 h-3 text-gold-400/70" />{s.peakViewers}</span>
+                          <span className="flex items-center gap-0.5"><MessageCircle className="w-3 h-3 text-gold-400/70" />{s._count?.chatMessages || 0}</span>
                           <span className="flex items-center gap-0.5"><Gift className="w-3 h-3 text-accent-amber/70" />{s._count?.gifts || 0}</span>
                           {duration && <span>{duration}m</span>}
                         </div>
@@ -320,7 +320,7 @@ export default function Dashboard() {
                       <span className={`text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded ${
                         s.status === 'LIVE' ? 'bg-live/15 text-live' :
                         s.status === 'ENDED' ? 'bg-white/[0.06] text-tertiary' :
-                        'bg-accent-violet/10 text-accent-violet'
+                        'bg-gold-400/10 text-gold-400'
                       }`}>{s.status}</span>
                     </Link>
                   </motion.div>
@@ -333,7 +333,7 @@ export default function Dashboard() {
         {/* ─── Earnings ─── */}
         {isCreator && (
           <div className="animate-rise">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-accent-green/80 mb-1">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
               Money moves
             </p>
             <h2 className="text-lg font-extrabold tracking-tight text-white mb-3">Your earnings</h2>
@@ -346,7 +346,7 @@ export default function Dashboard() {
 
         {/* ─── Quick Actions ─── */}
         <div className="animate-rise">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-accent-violet/80 mb-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
             Jump in
           </p>
           <h2 className="text-lg font-extrabold tracking-tight text-white mb-3">Quick actions</h2>
@@ -355,12 +355,12 @@ export default function Dashboard() {
               <>
                 <QuickAction href="/dashboard/go-live" icon={Radio} color="text-live" bg="bg-live/10 border border-live/20" label="Go Live" />
                 <QuickAction href="/dashboard/playbook" icon={BookOpen} color="text-accent-amber" bg="bg-accent-amber/10 border border-accent-amber/20" label="Weekly Playbook" />
-                <QuickAction href="/dashboard/subscriptions" icon={Users} color="text-accent-violet" bg="bg-accent-violet/10 border border-accent-violet/20" label="Your People" />
-                <QuickAction href="/dashboard/analytics" icon={BarChart3} color="text-accent-cyan" bg="bg-accent-cyan/10 border border-accent-cyan/20" label="Analytics" />
+                <QuickAction href="/dashboard/subscriptions" icon={Users} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Your People" />
+                <QuickAction href="/dashboard/analytics" icon={BarChart3} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Analytics" />
               </>
             )}
-            <QuickAction href="/streams" icon={Tv} color="text-accent-magenta" bg="bg-accent-magenta/10 border border-accent-magenta/20" label="Discover" />
-            <QuickAction href="/profile" icon={UserPen} color="text-accent-green" bg="bg-accent-green/10 border border-accent-green/20" label="Edit Profile" />
+            <QuickAction href="/streams" icon={Tv} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Discover" />
+            <QuickAction href="/profile" icon={UserPen} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Edit Profile" />
           </div>
         </div>
       </div>
