@@ -367,6 +367,32 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               ) : null
             )}
 
+            {/* ─── Find them elsewhere: handles the creator added ─── */}
+            {(() => {
+              const sl = (user.creatorProfile?.socialLinks || {}) as Record<string, string>;
+              const items = [
+                sl.instagram && { label: 'Instagram', href: `https://www.instagram.com/${sl.instagram}` },
+                sl.tiktok && { label: 'TikTok', href: `https://www.tiktok.com/@${sl.tiktok}` },
+                sl.youtube && { label: 'YouTube', href: `https://www.youtube.com/@${sl.youtube}` },
+              ].filter(Boolean) as { label: string; href: string }[];
+              if (items.length === 0) return null;
+              return (
+                <div className="flex flex-wrap justify-center gap-2 mb-4">
+                  {items.map((it) => (
+                    <a
+                      key={it.label}
+                      href={it.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center min-h-[36px] px-3.5 rounded-full border border-gold-400/30 bg-gold-400/[0.06] text-[13px] font-semibold text-gold-300"
+                    >
+                      {it.label}
+                    </a>
+                  ))}
+                </div>
+              );
+            })()}
+
             {/* ─── STATS — glass tilt tiles ─── */}
             <div className="grid grid-cols-3 gap-2.5 mb-5 max-w-sm mx-auto">
               {[

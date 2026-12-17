@@ -31,7 +31,35 @@ const updateProfileSchema = z.object({
   displayName: z.string().min(1).max(50).optional(),
   bio: z.string().max(500).optional(),
   avatarUrl: z.string().max(5000000).optional().nullable(), // Allow base64 data URLs
+  // Creator's handles elsewhere. Stored as bare handles, never free-form URLs,
+  // so the profile can only ever link to the three platforms themselves.
+  socialLinks: z
+    .object({
+      instagram: z.string().max(120),
+      tiktok: z.string().max(120),
+      youtube: z.string().max(120),
+    })
+    .partial()
+    .optional(),
 });
+
+const SOCIAL_KEYS = ['instagram', 'tiktok', 'youtube'] as const;
+
+/** "https://instagram.com/chef.dana/" or "@chef.dana" -> "chef.dana"; junk -> dropped. */
+function cleanSocialLinks(input: Partial<Record<(typeof SOCIAL_KEYS)[number], string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of SOCIAL_KEYS) {
+    const raw = (input[key] || '').trim();
+    if (!raw) continue;
+    const handle = raw
+      .replace(/^https?:\/\/(www\.)?[^/]+\//i, '')
+      .replace(/[?#].*$/, '')
+      .replace(/\/+$/, '')
+      .replace(/^@/, '');
+    if (/^[A-Za-z0-9._-]{1,60}$/.test(handle)) out[key] = handle;
+  }
+  return out;
+}
 
 // POST /api/users/avatar — Upload profile picture
 userRouter.post(
@@ -85,7 +113,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
         creatorProfile: {
           // isOnboarded gates the off-live Gift button: Threads piling up on
           // someone with no payout method is a liability we can't settle.
-          select: { id: true, category: true, isLive: true, isOnboarded: true, totalEarnings: true },
+          select: { id: true, category: true, isLive: true, isOnboarded: true, totalEarnings: true, socialLinks: true },
         },
       },
     });
@@ -154,7 +182,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
 
 userRouter.patch('/me', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { displayName, bio, avatarUrl } = updateProfileSchema.parse(req.body);
+    const { displayName, bio, avatarUrl, socialLinks } = updateProfileSchema.parse(req.body);
     const user = await prisma.user.update({
       where: { id: req.user!.userId },
       data: { displayName, bio, avatarUrl },
@@ -170,7 +198,16 @@ userRouter.patch('/me', authenticate, async (req: Request, res: Response, next: 
         email: true,
       },
     });
-    res.json({ user });
+    // Only creators have somewhere to store links; viewers' input is ignored.
+    let savedLinks: Record<string, string> | undefined;
+    if (socialLinks) {
+      savedLinks = cleanSocialLinks(socialLinks);
+      await prisma.creatorProfile.updateMany({
+        where: { userId: req.user!.userId },
+        data: { socialLinks: savedLinks },
+      });
+    }
+    res.json({ user, socialLinks: savedLinks });
   } catch (err) {
     next(err);
   }

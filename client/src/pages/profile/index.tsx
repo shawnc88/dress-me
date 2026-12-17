@@ -44,6 +44,7 @@ export default function Profile() {
   const [editing, setEditing] = useState(false);
   const [showBuyCoins, setShowBuyCoins] = useState(false);
   const [form, setForm] = useState({ displayName: '', bio: '' });
+  const [links, setLinks] = useState({ instagram: '', tiktok: '', youtube: '' });
   const [posts, setPosts] = useState<any[]>([]);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications();
@@ -115,6 +116,20 @@ export default function Profile() {
     }
   }
 
+  // Prefill the creator's saved handles (they live on the creator profile,
+  // which the identity endpoint does not return).
+  const myUsername = user?.username;
+  useEffect(() => {
+    if (!myUsername) return;
+    fetch(`${API_URL}/api/users/profile/${encodeURIComponent(myUsername)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const sl = d?.user?.creatorProfile?.socialLinks;
+        if (sl) setLinks({ instagram: sl.instagram || '', tiktok: sl.tiktok || '', youtube: sl.youtube || '' });
+      })
+      .catch(() => {});
+  }, [myUsername]);
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -124,7 +139,7 @@ export default function Profile() {
       const res = await fetch(`${API_URL}/api/users/me`, {
         method: 'PATCH',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify(isCreator ? { ...form, socialLinks: links } : form),
       });
       if (!res.ok) throw new Error('Failed');
       const data = await res.json();
@@ -335,11 +350,38 @@ export default function Profile() {
                   onChange={(e) => setForm((p) => ({ ...p, bio: e.target.value }))}
                   rows={3}
                   maxLength={500}
-                  className="w-full rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3.5 text-white placeholder-white/35 transition-all duration-200 focus:outline-none focus:border-accent-cyan/60 focus:bg-white/[0.06] focus:ring-1 focus:ring-accent-cyan/40 focus:shadow-glow-cyan resize-none"
+                  className="w-full rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3.5 text-white placeholder-white/35 transition-all duration-200 focus:outline-none focus:border-gold-400/60 focus:bg-white/[0.06] focus:ring-1 focus:ring-gold-400/40 resize-none"
                   placeholder="Tell viewers about yourself..."
                 />
                 <p className="text-[11px] text-decorative mt-1.5 text-right tabular-nums">{form.bio.length}/500</p>
               </div>
+
+              {isCreator && (
+                <div>
+                  <label className="block text-[11px] tracking-[0.18em] uppercase text-tertiary mb-2">Your other pages</label>
+                  <p className="text-xs text-tertiary mb-2.5">Shown on your profile so fans can find you everywhere. Just the username.</p>
+                  <div className="space-y-2">
+                    {([
+                      ['instagram', 'Instagram username'],
+                      ['tiktok', 'TikTok username'],
+                      ['youtube', 'YouTube handle'],
+                    ] as const).map(([key, placeholder]) => (
+                      <input
+                        key={key}
+                        type="text"
+                        inputMode="text"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        value={links[key]}
+                        onChange={(e) => setLinks((p) => ({ ...p, [key]: e.target.value }))}
+                        maxLength={60}
+                        placeholder={placeholder}
+                        className="w-full min-h-[48px] rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3 text-white placeholder-white/35 focus:outline-none focus:border-gold-400/60 focus:ring-1 focus:ring-gold-400/40"
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="flex gap-3 pt-1">
                 <motion.button
