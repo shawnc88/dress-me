@@ -15,6 +15,7 @@ import { MoneyMomentPrompts } from '@/components/creator/MoneyMomentPrompts';
 import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
 import { ViewerJoinNotifier, RecentJoinsPanel } from '@/components/creator/ViewerJoinNotifier';
 import { InviteToRoomCard } from '@/components/creator/InviteToRoomCard';
+import { ChatOverlay } from '@/components/chat/ChatOverlay';
 import { GiftAnimationOverlay } from '@/components/ui/GiftAnimationOverlay';
 import { MoneyMomentLayer } from '@/components/live-effects/MoneyMomentLayer';
 import { HeartTapOverlay } from '@/components/ui/HeartTapOverlay';
@@ -433,6 +434,12 @@ export default function GoLive() {
                 <ViewerJoinNotifier streamId={streamId} />
 
                 <InviteToRoomCard streamId={streamId} title={streamTitle} />
+
+                {/* Room chat: the broadcaster could not see or answer chat
+                    from this screen, only from the viewer page. */}
+                <div className="flex h-72 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04]">
+                  <ChatOverlay streamId={streamId} sidebar />
+                </div>
 
                 <LiveStreamMetrics streamId={streamId} />
 

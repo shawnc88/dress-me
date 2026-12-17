@@ -16,7 +16,7 @@ const LONG_PRESS_MS = 500;
 const GIFT_CONFIG: Record<string, { emoji: string; name: string; tier: 'small' | 'mid' | 'big' }> = {
   heart:     { emoji: '❤️', name: 'Heart',     tier: 'small' },
   rose:      { emoji: '🌹', name: 'Rose',      tier: 'small' },
-  outfit:    { emoji: '👗', name: 'Outfit',    tier: 'mid' },
+  outfit:    { emoji: '⭐', name: 'Star',      tier: 'mid' },
   spotlight: { emoji: '🔥', name: 'Spotlight', tier: 'mid' },
   crown:     { emoji: '👑', name: 'VIP Crown', tier: 'big' },
   halo:      { emoji: '😇', name: 'Halo',      tier: 'big' },

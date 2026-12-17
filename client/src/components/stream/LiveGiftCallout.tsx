@@ -4,7 +4,7 @@ import { useChatStore } from '@/store/chatStore';
 import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
 
 const GIFT_EMOJIS: Record<string, string> = {
-  heart: '❤️', rose: '🌹', outfit: '👗',
+  heart: '❤️', rose: '🌹', outfit: '⭐',
   spotlight: '🔥', crown: '👑', diamond: '💎',
 };
 
