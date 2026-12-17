@@ -1,3 +1,4 @@
+import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useEffect, useState, useRef, FormEvent, ChangeEvent } from 'react';
@@ -36,6 +37,7 @@ export default function Profile() {
   const router = useRouter();
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const [message, setMessage] = useState('');
@@ -378,14 +380,14 @@ export default function Profile() {
             <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Posts</p>
             <div className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden">
               {posts.filter((p: any) => p.userId === user.id).map((post: any) => (
-                <div key={post.id} className="aspect-square bg-charcoal overflow-hidden">
+                <button key={post.id} type="button" onClick={() => setZoomSrc(post.imageUrl)} aria-label="View photo" className="block aspect-square bg-charcoal overflow-hidden">
                   <img
                     src={post.imageUrl}
                     alt=""
-                    className="w-full h-full object-cover hover:opacity-80 transition-opacity cursor-pointer"
+                    className="w-full h-full object-cover"
                     loading="lazy"
                   />
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -483,6 +485,7 @@ export default function Profile() {
           if (user) setUser({ ...user, threadBalance: newBal });
         }}
       />
+      <ImageLightbox src={zoomSrc} onClose={() => setZoomSrc(null)} />
     </Layout>
   );
 }

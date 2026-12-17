@@ -1,3 +1,4 @@
+import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useState, useEffect } from 'react';
@@ -95,6 +96,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [liveStream, setLiveStream] = useState<any>(null);
   const [nextShow, setNextShow] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [following, setFollowing] = useState(false);
   const [tab, setTab] = useState<'reels' | 'posts'>('reels');
@@ -266,7 +268,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               }`}>
                 <div className="w-full h-full rounded-full overflow-hidden bg-surface-dark">
                   {user.avatarUrl ? (
-                    <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
+                    <button type="button" onClick={() => setZoomSrc(user.avatarUrl)} aria-label="View profile photo" className="block w-full h-full">
+                      <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
+                    </button>
                   ) : (
                     <div className="w-full h-full bg-gradient-to-br from-brand-500/25 to-accent-violet/25 flex items-center justify-center">
                       <span className="text-4xl font-extrabold text-white">{user.displayName.charAt(0)}</span>
@@ -578,9 +582,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           posts.length > 0 ? (
             <div className="grid grid-cols-3 gap-0.5 mt-0.5">
               {posts.map((p: any) => (
-                <div key={p.id} className="relative aspect-square bg-white/5 overflow-hidden">
-                  <img src={p.imageUrl} alt="" className="w-full h-full object-cover" />
-                </div>
+                <button key={p.id} type="button" onClick={() => setZoomSrc(p.imageUrl)} aria-label="View photo" className="relative block aspect-square bg-white/5 overflow-hidden">
+                  <img src={p.imageUrl} alt="" loading="lazy" className="w-full h-full object-cover" />
+                </button>
               ))}
             </div>
           ) : (
@@ -698,6 +702,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           />
         </>
       )}
+      <ImageLightbox src={zoomSrc} onClose={() => setZoomSrc(null)} />
     </Layout>
   );
 }

@@ -1,5 +1,6 @@
 import { useRouter } from 'next/router';
 import { useState, useEffect } from 'react';
+import { connectSocket } from '@/utils/socket';
 import { MessageCircle, Loader2, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { NotesRow } from '@/components/messages/NotesRow';
@@ -41,11 +42,17 @@ export function MessagesInboxPanel({
       else router.push('/auth/login');
       return;
     }
-    fetch(`${API_URL}/api/messages`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.ok ? r.json() : null)
-      .then(d => { if (d?.conversations) setConversations(d.conversations); })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    const load = () =>
+      fetch(`${API_URL}/api/messages`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d?.conversations) setConversations(d.conversations); })
+        .catch(() => {})
+        .finally(() => setLoading(false));
+    load();
+    // Keep the list and unread dots current while it is open.
+    const socket = connectSocket(token);
+    socket.on('dm:new', load);
+    return () => { socket.off('dm:new', load); };
   }, [router, embedded]);
 
   return (

@@ -7,6 +7,7 @@ import { ArrowLeft, Send, Loader2, Smile, Gift } from 'lucide-react';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import { HaloGlyph } from '@/components/plus/PlusGlyphs';
 import { getGift } from '@/lib/liveEffects/catalog';
+import { connectSocket } from '@/utils/socket';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -72,9 +73,19 @@ export default function ChatPage() {
     }
 
     fetchMessages();
-    // Poll for new messages every 5s
+    // Realtime: a new message lands the moment it is sent. Refetching (rather
+    // than appending) also marks it read on the server. Polling stays as the
+    // fallback for a dropped socket.
+    const socket = connectSocket(token);
+    const onDm = (p: { conversationId: string }) => {
+      if (p.conversationId === conversationId) fetchMessages();
+    };
+    socket.on('dm:new', onDm);
     pollRef.current = setInterval(fetchMessages, 5000);
-    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+    return () => {
+      socket.off('dm:new', onDm);
+      if (pollRef.current) clearInterval(pollRef.current);
+    };
   }, [conversationId, router]);
 
   // Resolve the other party's creator profile once we know who they are.
@@ -201,7 +212,7 @@ export default function ChatPage() {
                 <div
                   className={`max-w-[75%] px-4 py-2.5 rounded-2xl ${
                     isMe
-                      ? 'rounded-br-sm text-white'
+                      ? 'rounded-br-sm text-ink-950'
                       : 'bg-white/[0.07] backdrop-blur-xl border border-white/10 text-white rounded-bl-sm'
                   }`}
                   style={isMe ? {
@@ -210,7 +221,7 @@ export default function ChatPage() {
                   } : undefined}
                 >
                   <p className="text-sm leading-relaxed">{msg.content}</p>
-                  <p className={`text-[11px] mt-1 ${isMe ? 'text-tertiary' : 'text-decorative'}`}>
+                  <p className={`text-[11px] mt-1 ${isMe ? 'text-ink-950/60' : 'text-decorative'}`}>
                     {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </p>
                 </div>

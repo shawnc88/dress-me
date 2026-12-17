@@ -7,6 +7,8 @@ export async function createNotification(params: {
   title: string;
   body: string;
   data?: Record<string, any>;
+  /** Where a tap on the push lands. Defaults to the home screen. */
+  url?: string;
 }) {
   const notification = await prisma.notification.create({
     data: {
@@ -23,8 +25,14 @@ export async function createNotification(params: {
     title: params.title,
     body: params.body,
     icon: '/icon-192.png',
-    url: '/',
+    url: params.url || '/',
   }).catch(() => {});
+
+  // Realtime copy for anyone with the app open: the banner shows at once
+  // instead of on its next poll. Lazy import avoids a cycle with index.ts.
+  import('../index')
+    .then(({ io }) => io.to(`user:${params.userId}`).emit('notification:new', notification))
+    .catch(() => {});
 
   return notification;
 }

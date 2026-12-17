@@ -155,7 +155,13 @@ messageRouter.post('/send', authenticate, async (req: Request, res: Response, ne
       title: message.sender.displayName || message.sender.username || 'New message',
       body: content.length > 80 ? `${content.slice(0, 77)}…` : content,
       data: { conversationId: conv.id, senderId: userId },
+      url: `/messages/${conv.id}`,
     }).catch(() => {});
+
+    // Deliver to an open thread or inbox instantly (clients still poll as a fallback).
+    import('../index')
+      .then(({ io }) => io.to(`user:${recipientId}`).emit('dm:new', { conversationId: conv.id, message }))
+      .catch(() => {});
 
     res.status(201).json({ message, conversationId: conv.id });
   } catch (err) {
