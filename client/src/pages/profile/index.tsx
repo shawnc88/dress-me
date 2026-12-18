@@ -7,7 +7,7 @@ import { motion } from 'framer-motion';
 import { Layout } from '@/components/layout/Layout';
 import {
   Camera, Loader2, FileText, Shield, ChevronRight,
-  Sparkles, Video, Gift, LogOut, Bell, BellOff, Coins, Grid3x3, Clapperboard, Play,
+  Sparkles, Video, Gift, Settings, LogOut, Bell, BellOff, Coins,
 } from 'lucide-react';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { ShareProfileButton } from '@/components/ui/ShareProfileButton';
@@ -79,8 +79,6 @@ export default function Profile() {
     if (res?.ok) setLinkedPosts((p) => p.filter((x) => x.id !== id));
   }
   const [posts, setPosts] = useState<any[]>([]);
-  const [pub, setPub] = useState<any>(null);
-  const [tab, setTab] = useState<'posts' | 'reels'>('posts');
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications();
 
@@ -159,7 +157,6 @@ export default function Profile() {
     fetch(`${API_URL}/api/users/profile/${encodeURIComponent(myUsername)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (d) setPub(d);
         const sl = d?.user?.creatorProfile?.socialLinks;
         if (sl) setLinks({ instagram: sl.instagram || '', tiktok: sl.tiktok || '', youtube: sl.youtube || '' });
         if (Array.isArray(d?.externalPosts)) setLinkedPosts(d.externalPosts);
@@ -213,10 +210,6 @@ export default function Profile() {
   }
 
   const isCreator = user.role === 'CREATOR' || user.role === 'ADMIN';
-  // The public-profile response is the source for the grid; the feed fetch
-  // covers the moment before it lands.
-  const myPosts: any[] = pub?.posts ?? posts.filter((p: any) => p.userId === user.id);
-  const myReels: any[] = pub?.reels ?? [];
 
   return (
     <Layout>
@@ -225,166 +218,125 @@ export default function Profile() {
       </Head>
 
       <div className="max-w-[630px] mx-auto">
-        {/* ─── Header: photo left, numbers right ─── */}
-        <div className="px-4 pt-5">
-          <div className="flex flex-col items-center text-center">
-            <button
-              type="button"
+        {/* ─── Hero — colorful celebration canvas, pure CSS (no WebGL) ─── */}
+        <div className="relative h-48 celebration-canvas grain overflow-hidden">
+          {/* Extra color washes — all CSS, decorative only */}
+          <div className="absolute -top-10 -left-12 w-56 h-56 bg-brand-500/[0.14] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-6 right-4 w-48 h-48 bg-accent-violet/[0.14] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute top-8 right-24 w-40 h-40 bg-accent-cyan/[0.10] rounded-full blur-3xl pointer-events-none" />
+          {/* Multicolor hairline at the crest */}
+          <div className="absolute top-0 left-0 right-0 h-px gradient-celebration opacity-60 pointer-events-none" />
+          <div className="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
+        </div>
+
+        {/* ─── Avatar + Info ─── */}
+        <div className="px-4 -mt-14 relative z-10">
+          <div className="flex items-end gap-4 mb-4">
+            {/* Avatar in a vibrant multicolor frame */}
+            <motion.button
+              whileTap={{ scale: 0.95 }}
               onClick={() => avatarInputRef.current?.click()}
               disabled={avatarUploading}
-              aria-label="Change profile photo"
-              className="relative active:opacity-80 transition-opacity"
+              className="relative flex-shrink-0"
             >
-              <span className="block w-[104px] h-[104px] rounded-full p-[2px] bg-gradient-to-tr from-gold-500 via-gold-400 to-brand-400">
-                <span className="w-full h-full rounded-full bg-surface-dark p-[3px] flex">
-                  <span className="w-full h-full rounded-full bg-ink-700 overflow-hidden flex items-center justify-center">
-                    {avatarUploading ? (
-                      <Loader2 className="w-6 h-6 animate-spin text-gold-300" />
-                    ) : user.avatarUrl ? (
-                      <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="font-display text-[38px] font-bold text-white">
-                        {user.displayName.charAt(0).toUpperCase()}
-                      </span>
-                    )}
-                  </span>
-                </span>
-              </span>
-              <span className="absolute bottom-0.5 right-0.5 w-[28px] h-[28px] rounded-full bg-gold-400 border-[3px] border-surface-dark flex items-center justify-center">
-                <Camera className="w-3.5 h-3.5 text-black" strokeWidth={2.4} />
-              </span>
-            </button>
+              <div className={`w-24 h-24 ${isCreator ? 'ring-creator shadow-glow-sm' : 'rounded-full p-[2px] bg-gradient-to-br from-brand-500/50 via-accent-violet/30 to-accent-sky/40'}`}>
+                <div className="w-full h-full rounded-full bg-surface-dark overflow-hidden flex items-center justify-center">
+                  {avatarUploading ? (
+                    <Loader2 className="w-8 h-8 animate-spin text-brand-400" />
+                  ) : user.avatarUrl ? (
+                    <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="text-3xl font-extrabold text-white">
+                      {user.displayName.charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="absolute bottom-1 right-1 w-7 h-7 rounded-full bg-brand-500 border-2 border-surface-dark flex items-center justify-center shadow-glow">
+                <Camera className="w-3.5 h-3.5 text-white" />
+              </div>
+            </motion.button>
             <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleAvatarUpload} className="hidden" />
 
-            <h1 className="font-display text-[26px] font-bold tracking-[-0.03em] leading-tight text-white mt-3.5">{user.displayName}</h1>
-            <p className="text-tertiary text-[14px] leading-snug mt-0.5">@{user.username}</p>
-            {user.bio ? (
-              <p className="text-secondary text-[15px] leading-[1.45] mt-2.5 max-w-[300px] whitespace-pre-line">{user.bio}</p>
-            ) : (
-              <button type="button" onClick={() => setEditing(true)} className="text-gold-300 text-[14px] font-semibold mt-1.5 min-h-[36px]">
-                Add a bio
-              </button>
-            )}
-
-            <dl className="mt-4 flex items-stretch divide-x divide-white/10">
-              <Stat value={myPosts.length} label="Posts" />
-              <Stat value={pub?.user?.followerCount ?? 0} label="Followers" />
-              <Stat value={myReels.length} label="Reels" />
-            </dl>
+            {/* Name + username — bold, universal voice */}
+            <div className="pb-1 min-w-0 animate-rise opacity-0">
+              <h1 className="text-3xl font-extrabold tracking-tight leading-[1.05] text-white truncate">{user.displayName}</h1>
+              <p className="text-tertiary text-sm mt-1">@{user.username}</p>
+            </div>
           </div>
 
-          {/* ─── Actions: one gold, the rest quiet ─── */}
-          <div className="flex gap-2 mt-5">
-            <button type="button" onClick={() => setEditing(!editing)} className="q-btn q-btn-quiet flex-1">
-              Edit profile
-            </button>
+          {/* Bio */}
+          {user.bio && (
+            <p className="text-tertiary text-sm mb-5 leading-relaxed animate-rise opacity-0" style={{ animationDelay: '80ms' }}>{user.bio}</p>
+          )}
+
+          {/* Thread balance + Buy */}
+          <div className="mb-4">
+            <div className="rounded-4xl bg-gradient-to-b from-white/[0.06] to-white/[0.02] backdrop-blur-2xl border border-white/10 shadow-glass flex items-center justify-between px-4 py-3.5 animate-rise opacity-0" style={{ animationDelay: '140ms' }}>
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-full bg-accent-amber/10 border border-accent-amber/25 flex items-center justify-center">
+                  <Coins className="w-4 h-4 text-accent-amber" />
+                </span>
+                <div>
+                  <span className="text-2xl font-extrabold tracking-tight leading-none text-white">{user.threadBalance.toLocaleString()}</span>
+                  <span className="text-decorative text-xs ml-1.5">threads</span>
+                </div>
+              </div>
+              <motion.button
+                whileTap={{ scale: 0.95 }}
+                onClick={() => setShowBuyCoins(true)}
+                className="glimmer min-h-[44px] px-5 rounded-full overflow-hidden bg-accent-amber/10 border border-accent-amber/30 text-accent-amber text-xs font-bold shadow-glow-amber"
+              >
+                Buy Threads
+              </motion.button>
+            </div>
+
+            {/* Plus — the membership card sits directly under the money row,
+                its natural neighbour. Renders the member hub, the one-line
+                join card, or nothing at all (not on sale / iOS pre-approval). */}
+            <PlusCard className="mt-2.5" />
+          </div>
+
+          {/* Stats — glass tilt tiles */}
+          <div className="grid grid-cols-2 gap-2.5 mb-5">
+            <StatTile label="Role" value={user.role.charAt(0) + user.role.slice(1).toLowerCase()} delay={200} />
+            <StatTile label="Joined" value={new Date(user.createdAt).toLocaleDateString('en-US', { month: 'short', year: 'numeric' })} delay={260} />
+          </div>
+
+          {/* Action buttons */}
+          <div className="flex gap-3 mb-6">
+            <motion.button
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setEditing(!editing)}
+              className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/15 text-primary text-sm font-semibold hover:border-accent-cyan/50 hover:text-white transition-all duration-300 flex items-center justify-center gap-2"
+            >
+              <Settings className="w-4 h-4" />
+              Edit Profile
+            </motion.button>
+            {isCreator ? (
+              <Link
+                href="/dashboard/go-live"
+                className="glimmer flex-1 min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gold-400 text-black text-sm font-bold shadow-gold-sm hover:brightness-110 transition-all duration-300 active:scale-[0.97] flex items-center justify-center gap-2"
+              >
+                <Video className="w-4 h-4" />
+                Go Live
+              </Link>
+            ) : (
+              <Link
+                href="/become-creator"
+                className="glimmer flex-1 min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gold-400 text-black text-sm font-bold shadow-gold-sm hover:brightness-110 transition-all duration-300 active:scale-[0.97] flex items-center justify-center gap-2"
+              >
+                <Sparkles className="w-4 h-4" />
+                Become Creator
+              </Link>
+            )}
             <ShareProfileButton
               username={user.username}
               displayName={user.displayName}
-              label="Share profile"
-              iconClassName="hidden"
-              className="q-btn q-btn-quiet flex-1"
+              iconClassName="w-4 h-4"
+              className="min-h-[48px] min-w-[48px] px-3 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/15 text-primary hover:border-accent-cyan/50 hover:text-white transition-all duration-300 flex items-center justify-center"
             />
-            {isCreator ? (
-              <Link href="/dashboard/go-live" className="q-btn q-btn-gold flex-1">
-                <Video className="w-4 h-4" strokeWidth={2.2} />
-                Go live
-              </Link>
-            ) : (
-              <Link href="/become-creator" className="q-btn q-btn-gold flex-1">
-                Go creator
-              </Link>
-            )}
           </div>
-
-          {/* ─── Wallet: one line, not a card ─── */}
-          <div className="mt-4 flex items-center justify-between border-y border-hairline py-1">
-            <p className="flex items-center gap-2 text-[14px] text-secondary">
-              <Coins className="w-4 h-4 text-gold-400" strokeWidth={2} />
-              <span>
-                <span className="text-white font-semibold tabular-nums">{user.threadBalance.toLocaleString()}</span> Threads
-              </span>
-            </p>
-            <button type="button" onClick={() => setShowBuyCoins(true)} className="min-h-[44px] pl-4 text-[14px] font-semibold text-gold-300 active:opacity-60">
-              Buy Threads
-            </button>
-          </div>
-        </div>
-
-        {/* ─── Tabs + grid ─── */}
-        <div className="mt-2" role="tablist" aria-label="Your content">
-          <div className="grid grid-cols-2 border-b border-hairline">
-            {([
-              ['posts', 'Posts', <Grid3x3 key="g" className="w-[22px] h-[22px]" strokeWidth={1.8} />],
-              ['reels', 'Reels', <Clapperboard key="c" className="w-[22px] h-[22px]" strokeWidth={1.8} />],
-            ] as const).map(([key, label, icon]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={tab === key}
-                aria-label={label}
-                onClick={() => setTab(key)}
-                className={`relative h-12 flex items-center justify-center transition-colors ${tab === key ? 'text-white' : 'text-tertiary'}`}
-              >
-                {icon}
-                {tab === key && <span className="absolute bottom-[-1px] inset-x-0 h-px bg-white" aria-hidden />}
-              </button>
-            ))}
-          </div>
-
-          {tab === 'posts' && (
-            myPosts.length > 0 ? (
-              <div className="grid grid-cols-3 gap-[2px]">
-                {myPosts.map((post: any) => (
-                  <button key={post.id} type="button" onClick={() => setZoomSrc(post.imageUrl)} aria-label="View photo" className="block aspect-[4/5] bg-ink-800 overflow-hidden">
-                    <img src={post.imageUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <EmptyGrid
-                icon={<Camera className="w-7 h-7" strokeWidth={1.4} />}
-                title="Share your first photo"
-                body="Photos you post show up here and in your followers' feeds."
-                href="/create"
-                cta="Add a photo"
-              />
-            )
-          )}
-
-          {tab === 'reels' && (
-            myReels.length > 0 ? (
-              <div className="grid grid-cols-3 gap-[2px]">
-                {myReels.map((reel: any) => {
-                  const thumb = reel.thumbnailUrl || (reel.muxPlaybackId ? `https://image.mux.com/${reel.muxPlaybackId}/thumbnail.jpg?width=360&height=640&fit_mode=smartcrop` : null);
-                  return (
-                    <Link key={reel.id} href={`/reels/${reel.id}`} aria-label={reel.caption || 'Reel'} className="relative block aspect-[9/16] bg-ink-800 overflow-hidden">
-                      {thumb && <img src={thumb} alt="" className="w-full h-full object-cover" loading="lazy" />}
-                      <span className="absolute bottom-1.5 left-2 flex items-center gap-1 text-[12px] font-semibold text-white drop-shadow">
-                        <Play className="w-3 h-3 fill-white" />
-                        {(reel.viewsCount || 0).toLocaleString()}
-                      </span>
-                    </Link>
-                  );
-                })}
-              </div>
-            ) : (
-              <EmptyGrid
-                icon={<Clapperboard className="w-7 h-7" strokeWidth={1.4} />}
-                title="Post your first reel"
-                body="Short videos bring new people to your lives."
-                href="/create-reel"
-                cta="Make a reel"
-              />
-            )
-          )}
-        </div>
-
-        {/* Plus: the membership card. Renders the member hub, the one-line
-            join card, or nothing at all (not on sale / iOS pre-approval). */}
-        <div className="px-4 mt-6 mb-5">
-          <PlusCard />
         </div>
 
         {/* ─── Edit Form (collapsible) ─── */}
@@ -541,6 +493,25 @@ export default function Profile() {
           <MenuItem href="/giveaways" icon={<Gift className="w-5 h-5" />} label="Giveaways" />
         </div>
 
+        {/* ─── Content Grid ─── */}
+        {posts.length > 0 && (
+          <div className="px-4 mb-6">
+            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Posts</p>
+            <div className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden">
+              {posts.filter((p: any) => p.userId === user.id).map((post: any) => (
+                <button key={post.id} type="button" onClick={() => setZoomSrc(post.imageUrl)} aria-label="View photo" className="block aspect-square bg-charcoal overflow-hidden">
+                  <img
+                    src={post.imageUrl}
+                    alt=""
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* ─── Legal ─── */}
         <div className="px-4 mb-6">
           <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Legal</p>
@@ -638,30 +609,14 @@ export default function Profile() {
   );
 }
 
-function Stat({ value, label }: { value: number; label: string }) {
+function StatTile({ label, value, delay = 0 }: { label: string; value: string; delay?: number }) {
   return (
-    <div className="flex flex-col-reverse px-7">
-      <dt className="text-tertiary text-[13px] leading-tight mt-0.5">{label}</dt>
-      <dd className="font-display text-white text-[20px] font-bold leading-tight tabular-nums">{formatCount(value)}</dd>
-    </div>
-  );
-}
-
-function formatCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
-  if (n >= 10_000) return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1).replace(/\.0$/, '')}K`;
-  return n.toLocaleString();
-}
-
-function EmptyGrid({ icon, title, body, href, cta }: { icon: React.ReactNode; title: string; body: string; href: string; cta: string }) {
-  return (
-    <div className="px-8 py-12 flex flex-col items-center text-center">
-      <span className="w-16 h-16 rounded-full border border-white/25 text-white flex items-center justify-center">{icon}</span>
-      <h2 className="font-display text-[20px] font-bold tracking-[-0.02em] text-white mt-4">{title}</h2>
-      <p className="text-secondary text-[14px] leading-snug mt-1.5 max-w-[260px]">{body}</p>
-      <Link href={href} className="text-gold-300 text-[14px] font-semibold min-h-[44px] flex items-center mt-1">
-        {cta}
-      </Link>
+    <div
+      className="rounded-2xl bg-gradient-to-b from-white/[0.06] to-white/[0.02] backdrop-blur-2xl border border-white/10 shadow-glass px-4 py-3 text-center animate-rise opacity-0"
+      style={{ animationDelay: `${delay}ms` }}
+    >
+      <p className="text-white text-lg font-bold tracking-tight leading-none">{value}</p>
+      <p className="text-tertiary text-[11px] tracking-[0.22em] uppercase mt-1.5">{label}</p>
     </div>
   );
 }
