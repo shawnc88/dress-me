@@ -78,6 +78,7 @@ export function NotificationBell() {
     switch (type) {
       case 'post_like': return <Heart className="w-4 h-4 text-brand-500" />;
       case 'new_comment': return <MessageCircle className="w-4 h-4 text-violet-400" />;
+      case 'new_message': return <MessageCircle className="w-4 h-4 text-gold-400" />;
       case 'new_follower': return <UserPlus className="w-4 h-4 text-green-400" />;
       case 'stream_live': return <Radio className="w-4 h-4 text-red-400" />;
       case 'gift_received': return <Gift className="w-4 h-4 text-amber-400" />;
@@ -100,6 +101,11 @@ export function NotificationBell() {
       return code ? `/claim/${code}` : '/profile';
     }
     if (n.type === 'PLUS_DROP') return '/profile';
+    const d = n.data || {};
+    if (n.type === 'new_message') return d.conversationId ? `/messages/${d.conversationId}` : '/messages';
+    if (n.type === 'stream_live' && d.streamId) return `/stream/${d.streamId}`;
+    if ((n.type === 'post_like' || n.type === 'new_comment') && d.reelId) return `/reels/${d.reelId}`;
+    if (n.type === 'new_follower' || n.type === 'gift_received' || n.type === 'post_like' || n.type === 'new_comment') return '/profile';
     return null;
   }
 
@@ -152,14 +158,14 @@ export function NotificationBell() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.95 }}
             transition={{ duration: 0.15 }}
-            className="absolute right-0 top-12 w-80 max-h-[420px] overflow-hidden rounded-2xl bg-surface-card border border-white/5 shadow-2xl z-50 flex flex-col"
+            className="fixed left-3 right-3 top-[60px] mx-auto max-w-[420px] max-h-[70vh] overflow-hidden rounded-2xl bg-[#17161F] border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.75)] z-[70] flex flex-col"
           >
             {/* Header */}
-            <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-white">Notifications</h3>
+            <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Notifications</h3>
               {unreadCount > 0 && (
-                <button onClick={markAllRead} className="text-[11px] text-brand-500 hover:text-brand-400 font-semibold flex items-center gap-1">
-                  <Check className="w-3 h-3" /> Mark all read
+                <button onClick={markAllRead} className="text-[13px] text-gold-400 font-semibold flex items-center gap-1 min-h-[32px]">
+                  <Check className="w-3.5 h-3.5" /> Mark all read
                 </button>
               )}
             </div>
@@ -172,8 +178,8 @@ export function NotificationBell() {
                 </div>
               ) : notifications.length === 0 ? (
                 <div className="py-12 text-center">
-                  <Bell className="w-8 h-8 text-gray-700 mx-auto mb-2" />
-                  <p className="text-gray-600 text-sm">No notifications yet</p>
+                  <Bell className="w-8 h-8 text-white/40 mx-auto mb-2" />
+                  <p className="text-white/70 text-sm">No notifications yet</p>
                 </div>
               ) : (
                 notifications.map((n) => (
@@ -184,18 +190,19 @@ export function NotificationBell() {
                       const href = hrefFor(n);
                       if (href) { setOpen(false); router.push(href); }
                     }}
-                    className={`w-full text-left px-4 py-3 flex gap-3 hover:bg-white/5 transition-colors border-b border-white/[0.02] ${
+                    className={`w-full text-left px-4 py-3 flex gap-3 hover:bg-white/5 transition-colors border-b border-white/[0.07] min-h-[56px] ${
                       !n.isRead ? 'bg-brand-500/5' : ''
                     }`}
                   >
                     <div className="mt-0.5 flex-shrink-0">{getIcon(n.type)}</div>
                     <div className="min-w-0 flex-1">
-                      <p className={`text-xs leading-relaxed ${!n.isRead ? 'text-white' : 'text-gray-400'}`}>
+                      <p className={`text-[14px] leading-snug ${!n.isRead ? 'text-white font-medium' : 'text-white/70'}`}>
+                        {n.title && n.body && n.title !== n.body && <span className="font-bold text-white">{n.title}: </span>}
                         {bodyFor(n)}
                       </p>
-                      <p className="text-[11px] text-gray-600 mt-0.5">{timeAgo(n.createdAt)}</p>
+                      <p className="text-[12px] text-white/50 mt-1">{timeAgo(n.createdAt)}</p>
                     </div>
-                    {!n.isRead && <div className="w-2 h-2 rounded-full bg-brand-500 mt-1.5 flex-shrink-0" />}
+                    {!n.isRead && <div className="w-2.5 h-2.5 rounded-full bg-gold-400 mt-1.5 flex-shrink-0" />}
                   </button>
                 ))
               )}

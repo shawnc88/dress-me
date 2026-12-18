@@ -3,6 +3,39 @@ import { prisma } from '../utils/prisma';
 
 export const searchRouter = Router();
 
+type BaseUser = { id: string; username: string; displayName: string; avatarUrl: string | null; role?: string };
+
+/** Adds what a "find a creator" row needs: what they do, how many follow, live or not. */
+async function withCreatorFacts(users: BaseUser[]) {
+  if (users.length === 0) return [];
+  const profiles = await prisma.creatorProfile.findMany({
+    where: { userId: { in: users.map((u) => u.id) } },
+    select: { id: true, userId: true, category: true },
+  });
+  const ids = profiles.map((p) => p.id);
+  const [counts, live] = await Promise.all([
+    ids.length
+      ? prisma.userFollow.groupBy({ by: ['creatorId'], where: { creatorId: { in: ids } }, _count: { _all: true } })
+      : [],
+    ids.length
+      ? prisma.stream.findMany({ where: { status: 'LIVE', creatorId: { in: ids } }, select: { id: true, creatorId: true } })
+      : [],
+  ]);
+  const byUser = new Map(profiles.map((p) => [p.userId, p]));
+  const countMap = new Map(counts.map((c) => [c.creatorId, c._count._all]));
+  const liveMap = new Map(live.map((l) => [l.creatorId, l.id]));
+  return users.map((u) => {
+    const p = byUser.get(u.id);
+    return {
+      ...u,
+      creatorId: p?.id ?? null,
+      category: p?.category ?? null,
+      followerCount: p ? countMap.get(p.id) ?? 0 : 0,
+      liveStreamId: p ? liveMap.get(p.id) ?? null : null,
+    };
+  });
+}
+
 // GET /api/search?q=... — Search users, reels, hashtags
 searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -16,20 +49,25 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
       });
 
       const topCreators = await prisma.creatorProfile.findMany({
-        take: 10,
+        take: 40,
         // Anonymized deleted accounts keep their creator profile row — never
         // surface them as creators. Hidden accounts are excluded, and a
         // creator shelf tile needs a real portrait (letter avatars read as bots).
         where: {
           user: {
-            username: { not: { startsWith: 'deleted_' } },
+            // House channels (bwm.*) are not people to follow; staff accounts neither.
+            NOT: [{ username: { startsWith: 'deleted_' } }, { username: { startsWith: 'bwm.' } }],
+            role: 'CREATOR',
             hiddenFromPublic: false,
             avatarUrl: { not: null },
           },
         },
-        include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
-        orderBy: { totalEarnings: 'desc' },
+        include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true, role: true } } },
       });
+      // Live first, then most followed. Earnings are not a ranking a viewer cares about.
+      const topUsers = (await withCreatorFacts(topCreators.map((c) => c.user)))
+        .sort((x, y) => Number(!!y.liveStreamId) - Number(!!x.liveStreamId) || y.followerCount - x.followerCount)
+        .slice(0, 12);
 
       // Get trending hashtags from recent reels
       const recentReels = await prisma.reel.findMany({
@@ -49,7 +87,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
         .map(([tag, count]) => ({ tag, count }));
 
       return res.json({
-        users: topCreators.map(c => c.user),
+        users: topUsers,
         reels: trendingReels,
         tags: trendingTags,
       });
@@ -64,6 +102,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
       where: {
         username: { not: { startsWith: 'deleted_' } },
         hiddenFromPublic: false,
+        role: { not: 'ADMIN' },
         OR: [
           { username: { contains: q, mode: 'insensitive' } },
           { displayName: { contains: q, mode: 'insensitive' } },
@@ -118,7 +157,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
       .slice(0, 10)
       .map(([tag, count]) => ({ tag, count }));
 
-    res.json({ users, reels: enrichedReels, tags });
+    res.json({ users: await withCreatorFacts(users), reels: enrichedReels, tags });
   } catch (err) {
     next(err);
   }

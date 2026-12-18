@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Flame, Gift, X } from 'lucide-react';
+import { Flame } from 'lucide-react';
 import { apiFetch } from '@/utils/api';
 
 export function StreakBanner() {
@@ -33,10 +33,10 @@ export function StreakBanner() {
       .catch(() => {});
   }, []);
 
-  // Auto-dismiss after 6 seconds
+  // Auto-dismiss after 4 seconds
   useEffect(() => {
     if (!visible) return;
-    const timer = setTimeout(() => setVisible(false), 6000);
+    const timer = setTimeout(() => setVisible(false), 4000);
     return () => clearTimeout(timer);
   }, [visible]);
 
@@ -44,36 +44,24 @@ export function StreakBanner() {
     <AnimatePresence>
       {visible && streakData && (
         <motion.div
-          initial={{ opacity: 0, y: -20 }}
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -20 }}
-          className="fixed top-16 left-4 right-4 z-50 max-w-[600px] mx-auto"
+          exit={{ opacity: 0, y: 16 }}
+          role="status"
+          className="fixed bottom-[76px] left-0 right-0 z-40 flex justify-center px-4 safe-area-pb pointer-events-none"
         >
-          <div className="bg-gradient-to-r from-orange-500/90 to-amber-500/90 backdrop-blur-xl rounded-2xl p-4 shadow-2xl">
-            <button
-              onClick={() => setVisible(false)}
-              className="absolute top-2 right-2 w-6 h-6 rounded-full bg-white/20 flex items-center justify-center"
-            >
-              <X className="w-3 h-3 text-white" />
-            </button>
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center flex-shrink-0">
-                <Flame className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <p className="text-white text-sm font-bold">
-                  {streakData.currentStreak} Day Streak!
-                </p>
-                <div className="flex items-center gap-1.5 mt-0.5">
-                  <Gift className="w-3.5 h-3.5 text-primary" />
-                  <p className="text-primary text-xs">+{streakData.reward} threads earned</p>
-                </div>
-                {streakData.badge && (
-                  <p className="text-primary text-[11px] mt-0.5">New badge unlocked: {streakData.badge}</p>
-                )}
-              </div>
-            </div>
-          </div>
+          {/* A small toast above the tab bar: the old full-width banner sat on
+              top of the search box and the top of every page. */}
+          <button
+            onClick={() => setVisible(false)}
+            className="pointer-events-auto flex items-center gap-2 pl-3 pr-4 min-h-[40px] rounded-full bg-[#1D1B26] border border-gold-400/40 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+          >
+            <Flame className="w-4 h-4 text-gold-400" />
+            <span className="text-white text-[13px] font-semibold">
+              {streakData.currentStreak} day streak
+            </span>
+            <span className="text-gold-400 text-[13px] font-semibold">+{streakData.reward} Threads</span>
+          </button>
         </motion.div>
       )}
     </AnimatePresence>

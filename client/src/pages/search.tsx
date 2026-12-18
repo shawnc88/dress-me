@@ -14,6 +14,10 @@ interface SearchUser {
   displayName: string;
   avatarUrl?: string;
   role?: string;
+  creatorId?: string | null;
+  category?: string | null;
+  followerCount?: number;
+  liveStreamId?: string | null;
 }
 
 interface SearchReel {
@@ -55,13 +59,18 @@ interface FeaturedCreator {
 
 export default function SearchRoute() {
   // Read initial query from URL (e.g., /search?q=%23fashion)
-  const [query, setQuery] = useState(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('q') || '';
-    }
-    return '';
-  });
+  const [query, setQuery] = useState('');
+  // Read ?q= after mount: reading it during render made the server and the
+  // browser draw different pages.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get('q');
+    if (q) setQuery(q);
+  }, []);
+  const [followed, setFollowed] = useState<Set<string>>(new Set());
+  const [myId, setMyId] = useState<string | null>(null);
+  useEffect(() => {
+    try { setMyId(JSON.parse(localStorage.getItem('user') || 'null')?.id || null); } catch {}
+  }, []);
   const [users, setUsers] = useState<SearchUser[]>([]);
   const [reels, setReels] = useState<SearchReel[]>([]);
   const [tags, setTags] = useState<SearchTag[]>([]);
@@ -120,6 +129,34 @@ export default function SearchRoute() {
     const timer = setTimeout(() => search(query), 300);
     return () => clearTimeout(timer);
   }, [query, category, search, explore]);
+
+  // Which creators this viewer already follows (signed-in only).
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    fetchWithTimeout(`${API_URL}/api/feed/following`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (Array.isArray(d?.following)) setFollowed(new Set<string>(d.following)); })
+      .catch(() => {});
+  }, []);
+
+  function toggleFollow(creatorId: string) {
+    const token = localStorage.getItem('token');
+    if (!token) { window.location.href = '/auth/login'; return; }
+    const flip = () => setFollowed((prev) => {
+      const next = new Set(prev);
+      if (next.has(creatorId)) next.delete(creatorId); else next.add(creatorId);
+      return next;
+    });
+    flip();
+    fetch(`${API_URL}/api/feed/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ creatorId }),
+    })
+      .then((r) => { if (!r.ok) throw new Error('follow'); })
+      .catch(flip);
+  }
 
   const isEmpty =
     !loading && !!query && users.length === 0 && reels.length === 0 && tags.length === 0;
@@ -196,63 +233,58 @@ export default function SearchRoute() {
             <p className="text-tertiary text-xs text-center mb-4">{error}</p>
           )}
 
-          {/* ─── Trending tags ─── */}
-          {tags.length > 0 && (
-            <section className="mb-7 animate-rise">
-              <h3 className="text-[11px] font-semibold text-accent-amber/80 uppercase tracking-[0.28em] mb-3 flex items-center gap-1.5">
-                <TrendingUp className="w-3.5 h-3.5" />
-                {query ? 'Tags' : 'Trending'}
-              </h3>
-              <div className="flex flex-wrap gap-2">
-                {tags.map((t) => (
-                  <button
-                    key={t.tag}
-                    onClick={() => setQuery(`#${t.tag}`)}
-                    className="glimmer overflow-hidden flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-full bg-white/[0.04] border border-white/10 hover:border-accent-amber/40 hover:bg-white/[0.07] active:scale-[0.97] transition-all duration-200 no-select"
-                  >
-                    <Hash className="w-3 h-3 text-brand-400" />
-                    <span className="text-sm text-white">{t.tag}</span>
-                    <span className="text-[11px] text-accent-amber/60">{t.count}</span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* ─── Creators ─── */}
+          {/* ─── Creators — the point of this screen, so they come first ─── */}
           {users.length > 0 && (
-            <section className="mb-7 animate-rise" style={{ animationDelay: '80ms' }}>
-              <h3 className="text-[11px] font-semibold text-accent-blue/80 uppercase tracking-[0.28em] mb-3 flex items-center gap-1.5">
-                <UserIcon className="w-3.5 h-3.5" />
-                {query ? 'Creators' : 'Top Creators'}
+            <section className="mb-7">
+              <h3 className="text-[15px] font-bold text-white mb-3">
+                {query ? 'Creators' : 'Creators to follow'}
               </h3>
-              <div className="space-y-2">
-                {users.map((u) => (
-                  <Link
-                    key={u.id}
-                    href={`/profile/${u.username}`}
-                    className="flex items-center gap-3 p-3 min-h-[60px] rounded-2xl bg-white/[0.04] border border-white/[0.08] hover:border-accent-blue/40 hover:bg-white/[0.06] active:scale-[0.99] transition-all duration-200 no-select"
-                  >
-                    <div className="w-12 h-12 rounded-full overflow-hidden bg-ink-800 ring-1 ring-accent-blue/30 flex-shrink-0">
-                      {u.avatarUrl ? (
-                        <img src={u.avatarUrl} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center text-sm font-bold text-primary">
-                          {u.displayName.charAt(0)}
+              <div className="divide-y divide-white/[0.07] rounded-2xl bg-white/[0.03] border border-white/[0.08] overflow-hidden">
+                {users.map((u) => {
+                  const cat = CATEGORIES.find((c) => c.id === u.category)?.label;
+                  const n = u.followerCount || 0;
+                  const facts = [cat, n > 0 ? `${n >= 1000 ? `${(n / 1000).toFixed(1)}K` : n} follower${n === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ');
+                  const isFollowing = !!u.creatorId && followed.has(u.creatorId);
+                  return (
+                    <div key={u.id} className="flex items-center gap-3 px-3 py-3 min-h-[68px]">
+                      <Link
+                        href={u.liveStreamId ? `/stream/${u.liveStreamId}` : `/profile/${u.username}`}
+                        className="flex items-center gap-3 min-w-0 flex-1 no-select active:opacity-70"
+                      >
+                        <div className={`relative w-[52px] h-[52px] rounded-full p-[2px] flex-shrink-0 ${u.liveStreamId ? 'bg-live' : 'bg-white/10'}`}>
+                          <div className="w-full h-full rounded-full overflow-hidden bg-ink-800 border-2 border-ink-950">
+                            {u.avatarUrl ? (
+                              <img src={u.avatarUrl} alt="" className="w-full h-full object-cover" />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-base font-bold text-primary">
+                                {u.displayName.charAt(0)}
+                              </div>
+                            )}
+                          </div>
+                          {u.liveStreamId && (
+                            <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 rounded bg-live text-paper text-[10px] font-extrabold leading-4">LIVE</span>
+                          )}
                         </div>
-                      )}
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-white text-[15px] truncate">{u.displayName}</p>
+                          <p className="text-white/60 text-[13px] truncate">
+                            @{u.username}{facts ? ` · ${facts}` : ''}
+                          </p>
+                        </div>
+                      </Link>
+                      {u.liveStreamId ? (
+                        <Link href={`/stream/${u.liveStreamId}`} className="q-btn q-btn-live !min-h-[36px] !px-4 text-[13px] flex-shrink-0">Watch</Link>
+                      ) : u.creatorId && u.id !== myId ? (
+                        <button
+                          onClick={() => toggleFollow(u.creatorId!)}
+                          className={`q-btn ${isFollowing ? 'q-btn-quiet' : 'q-btn-gold'} !min-h-[36px] !px-4 text-[13px] flex-shrink-0`}
+                        >
+                          {isFollowing ? 'Following' : 'Follow'}
+                        </button>
+                      ) : null}
                     </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-white text-[15px] truncate">{u.displayName}</p>
-                      <p className="text-tertiary text-xs">@{u.username}</p>
-                    </div>
-                    {u.role === 'CREATOR' && (
-                      <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-accent-violet bg-accent-violet/10 border border-accent-violet/30 px-2.5 py-1 rounded-full">
-                        Creator
-                      </span>
-                    )}
-                  </Link>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -449,6 +481,29 @@ export default function SearchRoute() {
                       BWM
                     </span>
                   </Link>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* ─── Trending tags ─── */}
+          {tags.length > 0 && (
+            <section className="mb-7 animate-rise">
+              <h3 className="text-[11px] font-semibold text-accent-amber/80 uppercase tracking-[0.28em] mb-3 flex items-center gap-1.5">
+                <TrendingUp className="w-3.5 h-3.5" />
+                {query ? 'Tags' : 'Trending'}
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                {tags.slice(0, query ? 20 : 8).map((t) => (
+                  <button
+                    key={t.tag}
+                    onClick={() => setQuery(`#${t.tag}`)}
+                    className="glimmer overflow-hidden flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-full bg-white/[0.04] border border-white/10 hover:border-accent-amber/40 hover:bg-white/[0.07] active:scale-[0.97] transition-all duration-200 no-select"
+                  >
+                    <Hash className="w-3 h-3 text-brand-400" />
+                    <span className="text-sm text-white">{t.tag}</span>
+                    <span className="text-[11px] text-accent-amber/60">{t.count}</span>
+                  </button>
                 ))}
               </div>
             </section>
