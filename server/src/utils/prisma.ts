@@ -26,8 +26,50 @@ function poolTunedUrl(): string | undefined {
 
 const tunedUrl = poolTunedUrl();
 
-export const prisma =
+/** Where the browser can reach this API (Render sets RENDER_EXTERNAL_URL). */
+function apiBase(): string {
+  const fromEnv = process.env.RENDER_EXTERNAL_URL || process.env.API_URL;
+  if (fromEnv) return fromEnv.replace(/\/$/, '');
+  return process.env.NODE_ENV === 'production'
+    ? 'https://dress-me-api.onrender.com'
+    : `http://localhost:${process.env.PORT || 3001}`;
+}
+
+const AVATAR_PATH = /\/api\/users\/[^/]+\/avatar(\?|$)/;
+
+/** True when a value is a link this API handed out for a stored photo. */
+export function isServedAvatarUrl(value: unknown): boolean {
+  return typeof value === 'string' && AVATAR_PATH.test(value);
+}
+
+/**
+ * Profile photos are stored as base64 text on the user row (often over 1 MB).
+ * Sending that text inside every feed, search and chat response made single
+ * requests weigh megabytes. Responses carry a short link instead; the photo
+ * itself is served, cacheable, by GET /api/users/:id/avatar.
+ */
+function servedAvatarUrl(id: string, stored: string | null): string | null {
+  if (!stored || !stored.startsWith('data:')) return stored;
+  const version = `${stored.length}${stored.slice(-10).replace(/[^A-Za-z0-9]/g, '')}`;
+  return `${apiBase()}/api/users/${id}/avatar?v=${version}`;
+}
+
+/** The plain client: use it only where the stored photo text itself is needed. */
+export const rawPrisma =
   globalForPrisma.prisma ||
   new PrismaClient(tunedUrl ? { datasources: { db: { url: tunedUrl } } } : undefined);
 
-if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = prisma;
+if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = rawPrisma;
+
+export const prisma = rawPrisma.$extends({
+  result: {
+    user: {
+      avatarUrl: {
+        needs: { id: true, avatarUrl: true },
+        compute(user) {
+          return servedAvatarUrl(user.id, user.avatarUrl);
+        },
+      },
+    },
+  },
+});

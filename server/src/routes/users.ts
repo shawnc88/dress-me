@@ -2,7 +2,7 @@ import { importYouTubeFor, clearImported, resolvePastedLink } from '../services/
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import Stripe from 'stripe';
-import { prisma } from '../utils/prisma';
+import { prisma, rawPrisma, isServedAvatarUrl } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
@@ -61,6 +61,29 @@ function cleanSocialLinks(input: Partial<Record<(typeof SOCIAL_KEYS)[number], st
   }
   return out;
 }
+
+// GET /api/users/:id/avatar — the stored profile photo as a real, cacheable image.
+// The link carries a version, so a new photo gets a new link and this can cache hard.
+const AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif']);
+userRouter.get('/:id/avatar', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const row = await rawPrisma.user.findUnique({ where: { id: req.params.id }, select: { avatarUrl: true } });
+    const stored = row?.avatarUrl;
+    if (!stored) return res.status(404).end();
+    if (!stored.startsWith('data:')) return res.redirect(302, stored);
+    const comma = stored.indexOf(',');
+    const mime = stored.slice(5, comma).split(';')[0].toLowerCase();
+    if (comma < 0 || !AVATAR_TYPES.has(mime)) return res.status(404).end();
+    const bytes = Buffer.from(stored.slice(comma + 1), 'base64');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.end(bytes);
+  } catch (err) {
+    next(err);
+  }
+});
 
 // POST /api/users/avatar — Upload profile picture
 userRouter.post(
@@ -202,7 +225,7 @@ userRouter.patch('/me', authenticate, async (req: Request, res: Response, next: 
     const { displayName, bio, avatarUrl, socialLinks } = updateProfileSchema.parse(req.body);
     const user = await prisma.user.update({
       where: { id: req.user!.userId },
-      data: { displayName, bio, avatarUrl },
+      data: { displayName, bio, avatarUrl: isServedAvatarUrl(avatarUrl) ? undefined : avatarUrl },
       select: {
         id: true,
         username: true,
@@ -248,7 +271,7 @@ userRouter.patch('/profile', authenticate, async (req: Request, res: Response, n
     const { displayName, bio, avatarUrl } = updateProfileSchema.parse(req.body);
     const user = await prisma.user.update({
       where: { id: req.user!.userId },
-      data: { displayName, bio, avatarUrl },
+      data: { displayName, bio, avatarUrl: isServedAvatarUrl(avatarUrl) ? undefined : avatarUrl },
       select: {
         id: true,
         username: true,
