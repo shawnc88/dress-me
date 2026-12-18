@@ -363,7 +363,7 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
       {isActive && !soundOn && (
         <button
           onClick={toggleSound}
-          className="absolute bottom-[132px] left-1/2 -translate-x-1/2 z-30 px-5 py-3 min-h-[46px] rounded-full bg-black/70 backdrop-blur-xl border border-white/25 shadow-glow flex items-center gap-2 animate-glow-breathe no-select"
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 px-5 py-3 min-h-[46px] rounded-full bg-black/70 backdrop-blur-xl border border-white/25 flex items-center gap-2 no-select"
         >
           <VolumeX className="w-4 h-4 text-white" />
           <span className="text-white text-sm font-bold">Tap for sound</span>

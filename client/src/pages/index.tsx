@@ -1042,10 +1042,10 @@ export default function Home() {
               <button
                 onClick={toggleFeedSound}
                 aria-label={soundOn ? 'Mute' : 'Turn sound on'}
-                className={`absolute left-1/2 -translate-x-1/2 z-40 no-select transition-all duration-300 ${
+                className={`absolute z-40 no-select ${
                   soundOn
-                    ? 'bottom-[92px] w-11 h-11 rounded-full bg-ink-950/60 backdrop-blur-xl border border-white/15 flex items-center justify-center'
-                    : 'bottom-[96px] px-5 py-3 min-h-[46px] rounded-full bg-ink-950/75 backdrop-blur-xl border border-white/25 shadow-glow flex items-center gap-2 animate-glow-breathe'
+                    ? 'top-[76px] right-3 w-11 h-11 rounded-full bg-ink-950/60 backdrop-blur-xl border border-white/15 flex items-center justify-center'
+                    : 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-5 py-3 min-h-[46px] rounded-full bg-ink-950/75 backdrop-blur-xl border border-white/25 flex items-center gap-2'
                 }`}
               >
                 {soundOn ? (
