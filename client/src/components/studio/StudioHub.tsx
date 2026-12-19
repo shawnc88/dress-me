@@ -59,7 +59,13 @@ export function StudioHub({ onClose }: { onClose?: () => void }) {
   const mode = MODES[active];
 
   return (
-    <div className="absolute inset-0 celebration-canvas grain bg-ink-950 flex flex-col safe-area-pt safe-area-pb">
+    // Bottom padding clears the app's tab bar (54px + the phone's home-bar
+    // inset): the bar stays on screen over this hub on /studio and in the home
+    // pager, so the mode buttons must end above it.
+    <div
+      className="absolute inset-0 celebration-canvas grain bg-ink-950 flex flex-col safe-area-pt"
+      style={{ paddingBottom: 'calc(54px + env(safe-area-inset-bottom, 0px))' }}
+    >
 
       {/* Close */}
       <div className="flex justify-end px-4 pt-3">
@@ -96,7 +102,7 @@ export function StudioHub({ onClose }: { onClose?: () => void }) {
       <div className="px-6 mb-5">
         <button
           onClick={() => router.push(mode.href)}
-          className="w-full min-h-[52px] py-3.5 rounded-full gradient-celebration text-white text-base font-bold shadow-glow hover:brightness-110 active:scale-[0.98] transition-all no-select"
+          className="w-full min-h-[52px] py-3.5 rounded-full bg-gold-400 text-black text-base font-bold active:scale-[0.98] transition-transform no-select"
         >
           {mode.cta}
         </button>
@@ -104,12 +110,12 @@ export function StudioHub({ onClose }: { onClose?: () => void }) {
 
       {/* Mode carousel — the TikTok bottom selector */}
       <div className="pb-4">
-        <div className="flex justify-center gap-2 px-6">
+        <div className="flex gap-2 px-4 max-w-[630px] mx-auto">
           {MODES.map((m, i) => (
             <button
               key={m.id}
               onClick={() => setActive(i)}
-              className={`min-h-[44px] px-4 py-2 rounded-full text-[13px] font-bold tracking-wide border transition-all no-select flex items-center gap-1.5 ${
+              className={`flex-1 min-w-0 min-h-[44px] px-2 py-2 rounded-full text-[13px] font-bold tracking-wide border transition-all no-select flex items-center justify-center gap-1.5 ${
                 i === active
                   ? 'bg-white text-ink-950 border-white'
                   : 'bg-white/[0.05] border-white/10 text-tertiary'
