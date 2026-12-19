@@ -62,6 +62,35 @@ function cleanSocialLinks(input: Partial<Record<(typeof SOCIAL_KEYS)[number], st
   return out;
 }
 
+// GET /api/users/me/checklist — which first steps this account has done.
+// Drives the in-app "Get set up" walkthrough; every flag comes from real data.
+userRouter.get('/me/checklist', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatarUrl: true, role: true, creatorProfile: { select: { id: true } } },
+    });
+    if (!user) throw new AppError(404, 'User not found');
+    const creatorId = user.creatorProfile?.id;
+    const [posts, reels, lives] = await Promise.all([
+      prisma.post.count({ where: { userId } }),
+      creatorId ? prisma.reel.count({ where: { creatorId } }) : 0,
+      // Scheduling a show is not going live: count only streams that started.
+      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED'] } } }) : 0,
+    ]);
+    res.json({
+      isCreator: user.role === 'CREATOR' || user.role === 'ADMIN',
+      photo: !!user.avatarUrl,
+      post: posts > 0,
+      reel: reels > 0,
+      live: lives > 0,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/users/:id/avatar — the stored profile photo as a real, cacheable image.
 // The link carries a version, so a new photo gets a new link and this can cache hard.
 const AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heic', 'image/heif']);

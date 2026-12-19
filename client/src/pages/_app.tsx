@@ -5,6 +5,8 @@ import { useRouter } from 'next/router';
 import { Inter, Bricolage_Grotesque } from 'next/font/google';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
+import { GetStarted } from '@/components/guide/GetStarted';
+import { GuidePointer } from '@/components/guide/GuidePointer';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { useNativePush } from '@/hooks/useNativePush';
 import { useFreshBuild } from '@/hooks/useFreshBuild';
@@ -144,6 +146,9 @@ export default function App({ Component, pageProps }: AppProps) {
           {/* PWA install nudge — only fires on Android/desktop Chrome (never
               iOS/Capacitor), and stays off immersive surfaces with the bar. */}
           {!TAB_BAR_HIDDEN.has(router.pathname) && <InstallPrompt />}
+          {/* First-steps checklist and the arrow that walks people through each one. */}
+          <GetStarted />
+          <GuidePointer />
         </ErrorBoundary>
       </div>
     </>

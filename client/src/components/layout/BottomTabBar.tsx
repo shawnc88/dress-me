@@ -50,14 +50,14 @@ export function BottomTabBar({ floating = false }: { floating?: boolean }) {
           onClick={() => haptic('light')}
           className="flex-1 flex items-center justify-center no-select active:opacity-60 transition-opacity"
         >
-          <span className="w-[30px] h-[30px] rounded-[10px] bg-gold-400 flex items-center justify-center">
+          <span data-guide="tab-create" className="w-[30px] h-[30px] rounded-[10px] bg-gold-400 flex items-center justify-center">
             <Plus className="w-5 h-5 text-black" strokeWidth={2.8} />
           </span>
         </Link>
         <TabItem href="/streams" label="Live" active={path === '/streams'}>
           <Radio className="w-[26px] h-[26px]" strokeWidth={path === '/streams' ? 2.4 : 1.7} />
         </TabItem>
-        <TabItem href={user ? '/profile' : '/auth/login'} label="Profile" active={onProfile}>
+        <TabItem href={user ? '/profile' : '/auth/login'} label="Profile" active={onProfile} guide="tab-profile">
           {user ? (
             <span
               className={`w-[28px] h-[28px] rounded-full overflow-hidden flex items-center justify-center text-[12px] font-bold ${
@@ -86,12 +86,14 @@ function TabItem({
   label,
   active,
   onPress,
+  guide,
   children,
 }: {
   href: string;
   label: string;
   active: boolean;
   onPress?: () => void;
+  guide?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -99,6 +101,7 @@ function TabItem({
       href={href}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
+      data-guide={guide}
       onClick={() => {
         haptic('light');
         onPress?.();

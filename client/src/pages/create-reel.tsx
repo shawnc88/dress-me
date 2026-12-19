@@ -243,6 +243,7 @@ export default function CreateReel() {
           {/* STEP 1: Select video */}
           {step === 'select' && (
             <button
+              data-guide="reel-video"
               onClick={() => fileInputRef.current?.click()}
               className="w-full aspect-[9/16] max-h-[500px] rounded-3xl neon-hairline flex flex-col items-center justify-center gap-4 hover:brightness-125 transition-all cursor-pointer group"
             >
@@ -422,6 +423,7 @@ export default function CreateReel() {
 
               {/* Publish button */}
               <button
+                data-guide="reel-submit"
                 onClick={handlePost}
                 className="w-full min-h-[48px] py-3 rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all no-select"
               >

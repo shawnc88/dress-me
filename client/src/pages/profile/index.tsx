@@ -243,6 +243,7 @@ export default function Profile() {
               whileTap={{ scale: 0.95 }}
               onClick={() => avatarInputRef.current?.click()}
               disabled={avatarUploading}
+              data-guide="profile-photo"
               className="relative flex-shrink-0"
             >
               <div className={`w-24 h-24 ${isCreator ? 'ring-creator shadow-glow-sm' : 'rounded-full p-[2px] bg-gradient-to-br from-brand-500/50 via-accent-violet/30 to-accent-sky/40'}`}>

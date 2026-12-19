@@ -244,7 +244,7 @@ export default function GoLive() {
             <Sparkles className="w-12 h-12 text-brand-500 mx-auto mb-4" />
             <h2 className="text-xl font-extrabold tracking-tight text-white mb-2">Become a creator</h2>
             <p className="text-tertiary mb-6 text-sm">Set up your creator profile and go live for your people.</p>
-            <button onClick={() => router.push('/become-creator')} className="px-7 min-h-[48px] rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all no-select">Start creator setup</button>
+            <button data-guide="live-become-creator" onClick={() => router.push('/become-creator')} className="px-7 min-h-[48px] rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all no-select">Start creator setup</button>
           </motion.div>
         )}
 
@@ -263,6 +263,7 @@ export default function GoLive() {
             <div>
               <label className="block text-xs font-semibold uppercase tracking-[0.18em] text-secondary mb-2">Stream title</label>
               <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={100}
+                data-guide={title.trim() ? undefined : 'live-title'}
                 className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-white placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-brand-500/60 focus:border-brand-500/40 transition-colors"
                 placeholder="e.g., Friday night hangout — come vibe" />
             </div>
@@ -334,6 +335,7 @@ export default function GoLive() {
               )}
             </div>
             <button type="submit" disabled={creating || !title.trim() || (scheduleLater && !scheduledAt)}
+              data-guide={title.trim() ? 'live-start' : undefined}
               className="w-full min-h-[48px] py-3 rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all disabled:opacity-50 no-select">
               {creating ? (scheduleLater ? 'Scheduling...' : 'Setting up...') : scheduleLater ? (category === 'education' ? 'Schedule class' : 'Schedule stream') : 'Set up camera'}
             </button>
@@ -395,7 +397,7 @@ export default function GoLive() {
             <InviteToRoomCard streamId={streamId} title={streamTitle} mode="preview" />
             <div className="flex gap-3">
               <button onClick={resetForm} className="flex-1 min-h-[48px] py-2.5 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-semibold hover:bg-white/10 transition-colors">Back</button>
-              <button onClick={goLive} disabled={!previewReady}
+              <button onClick={goLive} disabled={!previewReady} data-guide="live-go"
                 className="flex-[2] min-h-[48px] py-3 rounded-full bg-live text-white text-sm font-bold shadow-glow-live hover:brightness-110 transition-all disabled:opacity-50 disabled:shadow-none no-select">
                 Go live now
               </button>

@@ -102,6 +102,7 @@ export function StudioHub({ onClose }: { onClose?: () => void }) {
       <div className="px-6 mb-5">
         <button
           onClick={() => router.push(mode.href)}
+          data-guide={`studio-cta-${mode.id}`}
           className="w-full min-h-[52px] py-3.5 rounded-full bg-gold-400 text-black text-base font-bold active:scale-[0.98] transition-transform no-select"
         >
           {mode.cta}
@@ -115,6 +116,7 @@ export function StudioHub({ onClose }: { onClose?: () => void }) {
             <button
               key={m.id}
               onClick={() => setActive(i)}
+              data-guide={i === active ? undefined : `mode-${m.id}`}
               className={`flex-1 min-w-0 min-h-[44px] px-2 py-2 rounded-full text-[13px] font-bold tracking-wide border transition-all no-select flex items-center justify-center gap-1.5 ${
                 i === active
                   ? 'bg-white text-ink-950 border-white'

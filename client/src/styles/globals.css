@@ -847,3 +847,18 @@ a, button, input, select, textarea, [role="button"] {
   color: rgb(var(--gold-300));
   animation: none;
 }
+
+/* ─── Walkthrough pointer (components/guide) ─── */
+@keyframes guide-ring-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(245 192 68 / 0.55), 0 0 0 9999px rgb(0 0 0 / 0.28); }
+  50% { box-shadow: 0 0 0 10px rgb(245 192 68 / 0), 0 0 0 9999px rgb(0 0 0 / 0.28); }
+}
+@keyframes guide-bob-down { 0%, 100% { translate: 0 -5px; } 50% { translate: 0 3px; } }
+@keyframes guide-bob-up { 0%, 100% { translate: 0 5px; } 50% { translate: 0 -3px; } }
+.guide-ring { animation: guide-ring-pulse 1.4s ease-in-out infinite; }
+.guide-bob-down { animation: guide-bob-down 0.9s ease-in-out infinite; }
+.guide-bob-up { animation: guide-bob-up 0.9s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .guide-ring { animation: none; box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.28); }
+  .guide-bob-down, .guide-bob-up { animation: none; }
+}

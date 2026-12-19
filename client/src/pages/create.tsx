@@ -153,6 +153,7 @@ export default function CreatePost() {
           {/* Image Upload / Preview area */}
           {!preview ? (
             <button
+              data-guide="post-photo"
               onClick={() => fileInputRef.current?.click()}
               className="w-full aspect-square rounded-3xl neon-hairline flex flex-col items-center justify-center gap-4 hover:brightness-125 transition-all cursor-pointer group"
             >
@@ -212,6 +213,7 @@ export default function CreatePost() {
           {/* Publish button */}
           {preview && (
             <button
+              data-guide="post-submit"
               onClick={handlePost}
               disabled={!file || posting}
               className="mt-4 w-full min-h-[48px] py-3 rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all disabled:opacity-50 disabled:shadow-none no-select"
