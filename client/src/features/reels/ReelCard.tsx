@@ -101,6 +101,35 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
     }
   }, [isActive]);
 
+  // A video that finishes loading after you've already swiped past it would
+  // start playing off screen. Whenever one starts, stop it unless it is the
+  // reel on screen.
+  const isActiveRef = useRef(isActive);
+  isActiveRef.current = isActive;
+  // The reel on screen always plays. A neighbour is loaded ahead of time with
+  // autoplay off, so it has to be started when you land on it (it used to sit
+  // frozen on its first frame unless sound was on).
+  function playIfOnScreen() {
+    if (!isActiveRef.current) return;
+    const card = cardRef.current;
+    const video = card && findVideo(card);
+    if (video && video.paused) video.play().catch(() => {});
+  }
+  useEffect(() => {
+    if (!isActive) return;
+    playIfOnScreen();
+    const t1 = setTimeout(playIfOnScreen, 250);
+    const t2 = setTimeout(playIfOnScreen, 900);
+    return () => { clearTimeout(t1); clearTimeout(t2); };
+  }, [isActive]);
+
+  function stopIfOffScreen() {
+    if (isActiveRef.current) return;
+    const card = cardRef.current;
+    const video = card && findVideo(card);
+    if (video && !video.paused) video.pause();
+  }
+
   // Pause off-screen videos
   useEffect(() => {
     if (!isActive) {
@@ -248,7 +277,9 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
       {/* Branded neon backdrop — always behind the video so an unplayable or
           still-processing reel is never a black void (App Store 2.1(a)). */}
       <div className="absolute inset-0 celebration-canvas" />
-      {reel.creator?.avatarUrl && (
+      {/* Soft avatar wash: only when no video will cover it. A full-screen
+          blur under every playing reel cost frames for nothing. */}
+      {reel.creator?.avatarUrl && (videoFailed || !reel.muxPlaybackId) && (
         <img
           src={reel.creator.avatarUrl}
           alt=""
@@ -275,6 +306,8 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
             autoPlay={isActive ? 'muted' : false}
             playsInline
             loop
+            onPlaying={stopIfOffScreen}
+            onCanPlay={playIfOnScreen}
             onError={() => setVideoFailed(true)}
             style={{ width: '100%', height: '100%', objectFit: 'cover' } as any}
             primaryColor="#ec4899"
@@ -287,6 +320,8 @@ export function ReelCard({ reel, isActive, onComment, onBlocked }: ReelCardProps
           playsInline
           loop
           muted={!!reel.musicTrackUrl || !soundOn}
+          onPlaying={stopIfOffScreen}
+            onCanPlay={playIfOnScreen}
           onError={() => setVideoFailed(true)}
           className="w-full h-full object-cover"
         />

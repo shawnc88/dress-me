@@ -64,6 +64,14 @@ export default function Home() {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
+  // The card the feed has come to rest on. It trails activeIndex by the length
+  // of the snap animation, so the expensive work (building video players and
+  // neighbouring cards) happens after the swipe lands, never during it.
+  const [settledIndex, setSettledIndex] = useState(0);
+  useEffect(() => {
+    const t = setTimeout(() => setSettledIndex(activeIndex), 340);
+    return () => clearTimeout(t);
+  }, [activeIndex]);
   const [showGifts, setShowGifts] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [showShare, setShowShare] = useState(false);
@@ -127,7 +135,7 @@ export default function Home() {
   const x = useMotionValue(0);
   const y = useMotionValue(0);
   const xAnimRef = useRef<ReturnType<typeof animate> | null>(null);
-  const yAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const yAnimRef = useRef<{ stop: () => void } | null>(null);
   // Release velocity (px/s) handed to the next snap spring.
   const flingRef = useRef({ vx: 0, vy: 0 });
 
@@ -137,11 +145,37 @@ export default function Home() {
       ? { duration: 0 }
       : { type: 'spring', stiffness: 360, damping: 40, velocity: vel, restDelta: 0.5 });
   }, [x, reduceMotion]);
+  // The vertical snap runs as a native transform animation, which the browser
+  // plays off the main thread: the page re-rendering for the new card can no
+  // longer make the slide stutter. `y` always holds the resting position; a
+  // touch that interrupts the slide reads the live position back first.
+  const feedColRef = useRef<HTMLDivElement>(null);
   const settleY = useCallback((idx: number, vel = 0) => {
     yAnimRef.current?.stop();
-    yAnimRef.current = animate(y, -idx * vpRef.current.h, reduceMotion
-      ? { duration: 0 }
-      : { type: 'spring', stiffness: 420, damping: 46, velocity: vel, restDelta: 0.5 });
+    const el = feedColRef.current;
+    const from = y.get();
+    const to = -idx * vpRef.current.h;
+    y.set(to);
+    const dist = Math.abs(to - from);
+    if (!el || reduceMotion || dist < 1 || typeof el.animate !== 'function') return;
+    // A faster flick finishes sooner; a slow release eases the whole way.
+    const duration = Math.round(Math.max(200, Math.min(340, 340 - Math.abs(vel) * 0.05)));
+    const anim = el.animate(
+      [{ transform: `translate3d(0, ${from}px, 0)` }, { transform: `translate3d(0, ${to}px, 0)` }],
+      { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+    );
+    const handle = {
+      stop() {
+        if (anim.playState === 'finished' || anim.playState === 'idle') return;
+        const live = new DOMMatrixReadOnly(getComputedStyle(el).transform).m42;
+        // Pin the live position inline before cancelling, so there is never
+        // a frame at the resting position in between.
+        el.style.transform = `translateY(${live}px)`;
+        anim.cancel();
+        y.set(live);
+      },
+    };
+    yAnimRef.current = handle;
   }, [y, reduceMotion]);
 
   // Measure the viewport; reposition instantly on resize/rotation.
@@ -322,6 +356,30 @@ export default function Home() {
       if (audible) { v.volume = 1; v.play().catch(() => {}); }
     });
   }, []);
+  // A video that finishes loading after you've swiped past it must not start
+  // playing off screen.
+  const activeIdxRef = useRef(activeIndex); activeIdxRef.current = activeIndex;
+  function stopIfOffScreen(index: number, e: any) {
+    if (index === activeIdxRef.current && pageRef.current === PAGE_FEED) return;
+    const host = e?.currentTarget ?? e?.target;
+    const v = (host?.shadowRoot?.querySelector?.('video') || host) as HTMLVideoElement | null;
+    if (v && typeof v.pause === 'function' && !v.paused) v.pause();
+  }
+
+  // Only the card on screen plays. A neighbour that was playing a moment ago
+  // kept decoding video off screen, which cost frames and battery.
+  useEffect(() => {
+    const cards = containerRef.current?.querySelectorAll('[data-feed-idx]');
+    cards?.forEach((el) => {
+      const idx = Number(el.getAttribute('data-feed-idx'));
+      const v = ((el.querySelector('mux-player') as any)?.shadowRoot?.querySelector('video')
+        || el.querySelector('video')) as HTMLVideoElement | null;
+      if (!v) return;
+      if (idx === activeIndex && page === PAGE_FEED) { if (v.paused) v.play().catch(() => {}); }
+      else if (!v.paused) v.pause();
+    });
+  }, [activeIndex, settledIndex, page]);
+
   // Re-apply whenever the active card, the preference, or the horizontal page
   // changes — sliding to Messages/Studio silences the feed behind it.
   useEffect(() => {
@@ -740,7 +798,7 @@ export default function Home() {
                 </div>
               </div>
             ) : (
-              <motion.div style={{ y }} className="absolute inset-x-0 top-0 will-change-transform">
+              <motion.div ref={feedColRef} style={{ y }} className="absolute inset-x-0 top-0 will-change-transform">
                 {items.map((item, index) => (
                   <div
                     key={`${item.id}-${index}`}
@@ -749,6 +807,9 @@ export default function Home() {
                     className="relative w-full h-[100dvh]"
                     style={vp.h ? { height: vp.h } : undefined}
                   >
+                    {/* Only cards around the one on screen are built; the rest are
+                        empty slots that keep the column's height. */}
+                    {(Math.abs(index - settledIndex) <= 2 || Math.abs(index - activeIndex) <= 1) && (<>
                     {/* Video — full bleed; double-tap = like (players are pointer-events-none,
                         so empty-area taps land here) */}
                     <div
@@ -770,7 +831,7 @@ export default function Home() {
 
                       {/* Large, soft creator avatar backdrop — gives the fallback a face
                           and colour instead of a dark void when no video is playing. */}
-                      {item.avatarUrl && (
+                      {item.avatarUrl && !(item.muxPlaybackId && !(item.type === 'stream' && !item.isLive)) && (
                         <img
                           src={item.avatarUrl}
                           alt=""
@@ -793,7 +854,7 @@ export default function Home() {
                       {/* Player — only near the active index, and only until it errors.
                           A live stream that isn't actually broadcasting fires onError →
                           we drop to the poster instead of Mux's stuck loading screen. */}
-                      {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && Math.abs(index - activeIndex) <= 1 && !videoOffline[item.id] && (
+                      {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && !videoOffline[item.id] && (
                         <MuxPlayer
                           playbackId={item.muxPlaybackId}
                           {...(item.isLive ? {} : { minResolution: '720p' as const })}
@@ -802,28 +863,28 @@ export default function Home() {
                           playsInline
                           loop={!item.isLive}
                           {...(item.isLive ? { targetLiveWindow: 6 } : {})}
-                          onPlaying={() => { videoPlayingRef.current[item.id] = true; }}
+                          onPlaying={(e: any) => { videoPlayingRef.current[item.id] = true; stopIfOffScreen(index, e); }}
                           onError={() => setVideoOffline((p) => ({ ...p, [item.id]: true }))}
                           style={{ width: '100%', height: '100%', objectFit: 'cover', '--media-object-fit': 'cover', pointerEvents: 'none' } as any}
                         />
                       )}
 
                       {/* Direct-URL reel (no Mux asset) — plays a plain <video>. */}
-                      {!item.muxPlaybackId && item.videoUrl && Math.abs(index - activeIndex) <= 1 && !videoOffline[item.id] && (
+                      {!item.muxPlaybackId && item.videoUrl && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && !videoOffline[item.id] && (
                         <video
                           src={item.videoUrl}
                           autoPlay={index === activeIndex}
                           muted={!!item.musicTrackUrl || !(soundOn && index === activeIndex)}
                           playsInline
                           loop
-                          onPlaying={() => { videoPlayingRef.current[item.id] = true; }}
+                          onPlaying={(e: any) => { videoPlayingRef.current[item.id] = true; stopIfOffScreen(index, e); }}
                           onError={() => setVideoOffline((p) => ({ ...p, [item.id]: true }))}
                           className="absolute inset-0 w-full h-full object-cover pointer-events-none"
                         />
                       )}
 
                       {/* Library music — replaces the reel's original audio */}
-                      {item.musicTrackUrl && Math.abs(index - activeIndex) <= 1 && (
+                      {item.musicTrackUrl && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && (
                         <audio data-feed-music src={item.musicTrackUrl} loop preload="none" muted />
                       )}
 
@@ -1031,6 +1092,7 @@ export default function Home() {
                         </div>
                       </div>
                     </div>
+                    </>)}
                   </div>
                 ))}
               </motion.div>

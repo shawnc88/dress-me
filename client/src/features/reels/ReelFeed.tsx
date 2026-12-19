@@ -24,6 +24,9 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
   const router = useRouter();
   const [reels, setReels] = useState<ReelData[]>(seedReel ? [seedReel] : []);
   const [activeIndex, setActiveIndex] = useState(0);
+  // Trails activeIndex until the scroll has come to rest, so cards and video
+  // players are built after a swipe lands instead of in the middle of it.
+  const [settledIndex, setSettledIndex] = useState(0);
   const [showComments, setShowComments] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -92,7 +95,9 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (entry.isIntersecting) {
+          // isIntersecting is true for a reel that is merely leaving the
+          // screen; only the one that fills most of it is the active reel.
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
             const idx = Number(entry.target.getAttribute('data-index'));
             if (!isNaN(idx)) setActiveIndex(idx);
           }
@@ -105,6 +110,23 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
     children.forEach(child => observer.observe(child));
     return () => observer.disconnect();
   }, [reels]);
+
+  // The scroll is "at rest" once no scroll event has arrived for a moment.
+  const hasReels = reels.length > 0;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const rest = () => setSettledIndex(activeIndexRef.current);
+    const onScroll = () => { if (t) clearTimeout(t); t = setTimeout(rest, 140); };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    return () => { container.removeEventListener('scroll', onScroll); if (t) clearTimeout(t); };
+  }, [hasReels]);
+  // Index changes that involve no scrolling (refresh, a creator removed).
+  useEffect(() => {
+    const t = setTimeout(() => setSettledIndex(activeIndexRef.current), 600);
+    return () => clearTimeout(t);
+  }, [activeIndex]);
 
   // Watch time tracking
   useEffect(() => {
@@ -173,8 +195,9 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
         className="surface-cinema h-[100dvh] overflow-y-scroll overscroll-none snap-y snap-mandatory scrollbar-hide bg-black"
       >
         {reels.map((reel, i) => {
-          // Only render active + adjacent reels (preload window of 2)
-          const shouldRender = Math.abs(i - activeIndex) <= 2;
+          // Build the reel on screen and its neighbours; the window moves once
+          // the scroll rests, so nothing is created mid-swipe.
+          const shouldRender = Math.abs(i - settledIndex) <= 1 || Math.abs(i - activeIndex) <= 1;
           return (
             <div
               key={reel.id}
