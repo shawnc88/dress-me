@@ -8,6 +8,7 @@ import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
 import { useNativePush } from '@/hooks/useNativePush';
 import { useFreshBuild } from '@/hooks/useFreshBuild';
+import { usePauseWhenHidden } from '@/hooks/usePauseWhenHidden';
 import { PlusPaywallSheet } from '@/components/plus/PlusPaywallSheet';
 import { PlusDropMoment } from '@/components/plus/PlusDropMoment';
 import type { PlusSource } from '@/lib/plus';
@@ -65,6 +66,8 @@ export default function App({ Component, pageProps }: AppProps) {
   useNativePush();
   // Reload onto the newest deploy when one ships (the iOS app never restarts on its own)
   useFreshBuild();
+  // Nothing keeps playing once the app is off screen
+  usePauseWhenHidden();
 
   // ─── Plus paywall, mounted once above the page swap ───
   // Any surface anywhere opens it with openPlusPaywall(source) from lib/plus,

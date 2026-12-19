@@ -114,12 +114,18 @@ export default function Profile() {
       .catch(() => { /* transient/offline — keep cached view, do NOT log out */ })
       .finally(() => setLoading(false));
 
-    // Posts load independently — they must never block first paint.
-    fetchWithTimeout(`${API_URL}/api/posts?limit=30`, { headers: { Authorization: `Bearer ${token}` } })
+  }, [router]);
+
+  // My own posts, loaded on their own so they never block first paint.
+  const myId = user?.id;
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (!myId || !token) return;
+    fetchWithTimeout(`${API_URL}/api/posts?limit=30&userId=${encodeURIComponent(myId)}`, { headers: { Authorization: `Bearer ${token}` } })
       .then((res) => (res.ok ? res.json() : { posts: [] }))
       .then((data) => setPosts(data.posts || []))
       .catch(() => {});
-  }, [router]);
+  }, [myId]);
 
   async function handleAvatarUpload(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
@@ -498,7 +504,7 @@ export default function Profile() {
           <div className="px-4 mb-6">
             <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Posts</p>
             <div className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden">
-              {posts.filter((p: any) => p.userId === user.id).map((post: any) => (
+              {posts.map((post: any) => (
                 <button key={post.id} type="button" onClick={() => setZoomSrc(post.imageUrl)} aria-label="View photo" className="block aspect-square bg-charcoal overflow-hidden">
                   <img
                     src={post.imageUrl}

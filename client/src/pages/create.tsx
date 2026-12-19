@@ -25,8 +25,8 @@ export default function CreatePost() {
     const f = e.target.files?.[0];
     if (!f) return;
 
-    if (f.size > 10 * 1024 * 1024) {
-      setError('Image must be under 10MB');
+    if (f.size > 40 * 1024 * 1024) {
+      setError('That photo is too large. Pick one under 40MB.');
       return;
     }
 
@@ -43,6 +43,27 @@ export default function CreatePost() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
+  /**
+   * Phone photos are often 5 to 12 MB. Shrink to a 1600px JPEG in the browser
+   * first: the upload is fast on cellular and never hits the size limit.
+   * Falls back to the original file if the browser cannot decode it.
+   */
+  async function shrink(original: File): Promise<Blob> {
+    if (original.type === 'image/gif') return original;
+    try {
+      const bitmap = await createImageBitmap(original, { imageOrientation: 'from-image' } as ImageBitmapOptions);
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(bitmap.width * scale);
+      canvas.height = Math.round(bitmap.height * scale);
+      canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.86));
+      return blob && blob.size < original.size ? blob : original;
+    } catch {
+      return original;
+    }
+  }
+
   async function handlePost() {
     if (!file) return;
     setPosting(true);
@@ -56,7 +77,8 @@ export default function CreatePost() {
       }
 
       const formData = new FormData();
-      formData.append('image', file);
+      const image = await shrink(file);
+      formData.append('image', image, image === file ? file.name : 'photo.jpg');
       if (caption.trim()) formData.append('caption', caption.trim());
 
       const res = await fetch(`${API_URL}/api/posts`, {
@@ -70,7 +92,8 @@ export default function CreatePost() {
         throw new Error(data?.error?.message || 'Failed to create post');
       }
 
-      router.push('/');
+      // Land where the new post is visible.
+      router.push('/profile');
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -143,7 +166,7 @@ export default function CreatePost() {
               </div>
               <div className="text-center">
                 <p className="text-sm font-semibold text-secondary group-hover:text-primary transition-colors">Tap to upload a photo</p>
-                <p className="text-xs text-decorative mt-1">JPEG, PNG, WebP, GIF up to 10MB</p>
+                <p className="text-xs text-decorative mt-1">Any photo from your phone</p>
               </div>
             </button>
           ) : (

@@ -61,8 +61,22 @@ export const rawPrisma =
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = rawPrisma;
 
+/** Same idea for photo posts: the picture is served by GET /api/posts/:id/image. */
+function servedPostImageUrl(id: string, stored: string): string {
+  if (!stored.startsWith('data:')) return stored;
+  return `${apiBase()}/api/posts/${id}/image`;
+}
+
 export const prisma = rawPrisma.$extends({
   result: {
+    post: {
+      imageUrl: {
+        needs: { id: true, imageUrl: true },
+        compute(post) {
+          return servedPostImageUrl(post.id, post.imageUrl);
+        },
+      },
+    },
     user: {
       avatarUrl: {
         needs: { id: true, avatarUrl: true },

@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { prisma } from '../utils/prisma';
+import { prisma, rawPrisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { notifyPostLike, notifyComment } from '../services/notifications';
@@ -11,7 +11,7 @@ export const postRouter = Router();
 // Configure multer for image uploads — store in memory as base64
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB, the same limit the app states
   fileFilter: (_req, file, cb) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
     if (allowed.includes(file.mimetype)) {
@@ -58,7 +58,29 @@ postRouter.post(
   }
 );
 
-// GET /api/posts — Get feed (all posts, newest first)
+// GET /api/posts/:id/image — the stored photo as a real, cacheable image.
+// A post's photo never changes after it is created, so this can cache hard.
+const POST_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+postRouter.get('/:id/image', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const row = await rawPrisma.post.findUnique({ where: { id: req.params.id }, select: { imageUrl: true } });
+    const stored = row?.imageUrl;
+    if (!stored) return res.status(404).end();
+    if (!stored.startsWith('data:')) return res.redirect(302, stored);
+    const comma = stored.indexOf(',');
+    const mime = stored.slice(5, comma).split(';')[0].toLowerCase();
+    if (comma < 0 || !POST_IMAGE_TYPES.has(mime)) return res.status(404).end();
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.end(Buffer.from(stored.slice(comma + 1), 'base64'));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/posts — Get feed (newest first; ?userId= for one person's posts)
 postRouter.get(
   '/',
   async (req: Request, res: Response, next: NextFunction) => {
@@ -66,8 +88,10 @@ postRouter.get(
       const limit = Math.min(Number(req.query.limit) || 20, 50);
       const cursor = req.query.cursor as string | undefined;
 
+      const ofUser = typeof req.query.userId === 'string' && req.query.userId ? req.query.userId : undefined;
       const posts = await prisma.post.findMany({
         take: limit,
+        ...(ofUser ? { where: { userId: ofUser } } : {}),
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         orderBy: { createdAt: 'desc' },
         include: {
