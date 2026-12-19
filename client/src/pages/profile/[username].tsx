@@ -91,6 +91,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const router = useRouter();
   const { username } = router.query;
   const [user, setUser] = useState<any>(null);
+  const [openingChat, setOpeningChat] = useState(false);
   const [reels, setReels] = useState<any[]>([]);
   const [posts, setPosts] = useState<any[]>([]);
   const [liveStream, setLiveStream] = useState<any>(null);
@@ -433,25 +434,33 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               </motion.button>
               <motion.button
                 whileTap={{ scale: 0.95 }}
+                disabled={openingChat}
                 onClick={async () => {
                   const token = localStorage.getItem('token');
                   if (!token) { router.push('/auth/login'); return; }
+                  if (openingChat) return;
+                  // Show the tap landed straight away; the chat opens when the
+                  // server answers, and a slow answer falls back to the inbox.
+                  setOpeningChat(true);
                   // Open the conversation with an EMPTY composer — never send
                   // words the user didn't write.
                   try {
-                    const res = await fetch(`${API_URL}/api/messages/open`, {
+                    const res = await fetchWithTimeout(`${API_URL}/api/messages/open`, {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
                       body: JSON.stringify({ recipientId: user.id }),
-                    });
+                    }, 8000);
                     const data = await res.json();
-                    if (data.conversationId) router.push(`/messages/${data.conversationId}`);
-                    else router.push('/messages');
-                  } catch { router.push('/messages'); }
+                    if (data.conversationId) await router.push(`/messages/${data.conversationId}`);
+                    else await router.push('/messages');
+                  } catch { await router.push('/messages'); }
+                  finally { setOpeningChat(false); }
                 }}
-                className="btn-couture-ghost flex-1 max-w-[150px] min-h-[44px] !px-3 !py-3 text-sm font-medium"
+                className="btn-couture-ghost flex-1 max-w-[150px] min-h-[44px] !px-3 !py-3 text-sm font-medium disabled:opacity-70"
               >
-                <MessageCircle className="w-4 h-4 inline mr-1" /> Message
+                {openingChat
+                  ? <Loader2 className="w-4 h-4 inline mr-1 animate-spin" />
+                  : <MessageCircle className="w-4 h-4 inline mr-1" />} Message
               </motion.button>
               {giftable && (
                 <motion.button

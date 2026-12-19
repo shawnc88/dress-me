@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import { prisma, rawPrisma } from '../utils/prisma';
+import { prisma, rawPrisma, savePostImage, deletePostImage, loadStoredImage } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { notifyPostLike, notifyComment } from '../services/notifications';
@@ -37,14 +37,23 @@ postRouter.post(
 
       // Convert buffer to base64 data URL
       const base64 = req.file.buffer.toString('base64');
-      const imageUrl = `data:${req.file.mimetype};base64,${base64}`;
+      const dataUrl = `data:${req.file.mimetype};base64,${base64}`;
 
-      const post = await prisma.post.create({
-        data: {
-          userId: req.user!.userId,
-          imageUrl,
-          caption,
-        },
+      // The row gets a marker; the picture itself goes to StoredImage so
+      // listing posts never loads megabytes of image text.
+      const created = await rawPrisma.post.create({
+        data: { userId: req.user!.userId, imageUrl: 'stored:', caption },
+        select: { id: true },
+      });
+      try {
+        await savePostImage(created.id, dataUrl);
+      } catch (err) {
+        await rawPrisma.post.delete({ where: { id: created.id } }).catch(() => {});
+        throw err;
+      }
+
+      const post = await prisma.post.findUniqueOrThrow({
+        where: { id: created.id },
         include: {
           user: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
           _count: { select: { likes: true, comments: true } },
@@ -64,7 +73,7 @@ const POST_IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'imag
 postRouter.get('/:id/image', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const row = await rawPrisma.post.findUnique({ where: { id: req.params.id }, select: { imageUrl: true } });
-    const stored = row?.imageUrl;
+    const stored = await loadStoredImage(`post:${req.params.id}`, row?.imageUrl);
     if (!stored) return res.status(404).end();
     if (!stored.startsWith('data:')) return res.redirect(302, stored);
     const comma = stored.indexOf(',');
@@ -252,6 +261,7 @@ postRouter.delete(
       }
 
       await prisma.post.delete({ where: { id: req.params.id } });
+      await deletePostImage(req.params.id);
       res.json({ deleted: true });
     } catch (err) {
       next(err);

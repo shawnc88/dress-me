@@ -2,7 +2,7 @@ import { importYouTubeFor, clearImported, resolvePastedLink } from '../services/
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import Stripe from 'stripe';
-import { prisma, rawPrisma, isServedAvatarUrl } from '../utils/prisma';
+import { prisma, rawPrisma, avatarColumnFor, loadStoredImage } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
@@ -68,7 +68,7 @@ const AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gi
 userRouter.get('/:id/avatar', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const row = await rawPrisma.user.findUnique({ where: { id: req.params.id }, select: { avatarUrl: true } });
-    const stored = row?.avatarUrl;
+    const stored = await loadStoredImage(`avatar:${req.params.id}`, row?.avatarUrl);
     if (!stored) return res.status(404).end();
     if (!stored.startsWith('data:')) return res.redirect(302, stored);
     const comma = stored.indexOf(',');
@@ -97,7 +97,7 @@ userRouter.post(
       }
 
       const base64 = req.file.buffer.toString('base64');
-      const avatarUrl = `data:${req.file.mimetype};base64,${base64}`;
+      const avatarUrl = await avatarColumnFor(req.user!.userId, `data:${req.file.mimetype};base64,${base64}`);
 
       const user = await prisma.user.update({
         where: { id: req.user!.userId },
@@ -225,7 +225,7 @@ userRouter.patch('/me', authenticate, async (req: Request, res: Response, next: 
     const { displayName, bio, avatarUrl, socialLinks } = updateProfileSchema.parse(req.body);
     const user = await prisma.user.update({
       where: { id: req.user!.userId },
-      data: { displayName, bio, avatarUrl: isServedAvatarUrl(avatarUrl) ? undefined : avatarUrl },
+      data: { displayName, bio, avatarUrl: await avatarColumnFor(req.user!.userId, avatarUrl) },
       select: {
         id: true,
         username: true,
@@ -271,7 +271,7 @@ userRouter.patch('/profile', authenticate, async (req: Request, res: Response, n
     const { displayName, bio, avatarUrl } = updateProfileSchema.parse(req.body);
     const user = await prisma.user.update({
       where: { id: req.user!.userId },
-      data: { displayName, bio, avatarUrl: isServedAvatarUrl(avatarUrl) ? undefined : avatarUrl },
+      data: { displayName, bio, avatarUrl: await avatarColumnFor(req.user!.userId, avatarUrl) },
       select: {
         id: true,
         username: true,
@@ -395,7 +395,7 @@ userRouter.delete('/me', authenticate, async (req: Request, res: Response, next:
         username: marker.slice(0, 30),
         displayName: 'Deleted user',
         bio: null,
-        avatarUrl: null,
+        avatarUrl: await avatarColumnFor(userId, null),
         passwordHash: 'DELETED', // not a valid bcrypt hash — login will always fail
         role: 'VIEWER',
         threadBalance: 0,

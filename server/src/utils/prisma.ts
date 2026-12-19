@@ -43,15 +43,22 @@ export function isServedAvatarUrl(value: unknown): boolean {
 }
 
 /**
- * Profile photos are stored as base64 text on the user row (often over 1 MB).
- * Sending that text inside every feed, search and chat response made single
- * requests weigh megabytes. Responses carry a short link instead; the photo
- * itself is served, cacheable, by GET /api/users/:id/avatar.
+ * Photo bytes are kept in the StoredImage table. The User / Post row holds only
+ * a short marker ("stored:<version>"), and responses carry a link to
+ * GET /api/users/:id/avatar or GET /api/posts/:id/image. Older rows that still
+ * hold the full data: text are handled the same way until they are moved.
  */
+const STORED = 'stored:';
+
+function versionOf(dataUrl: string): string {
+  return `${dataUrl.length}${dataUrl.slice(-10).replace(/[^A-Za-z0-9]/g, '')}`;
+}
+
 function servedAvatarUrl(id: string, stored: string | null): string | null {
-  if (!stored || !stored.startsWith('data:')) return stored;
-  const version = `${stored.length}${stored.slice(-10).replace(/[^A-Za-z0-9]/g, '')}`;
-  return `${apiBase()}/api/users/${id}/avatar?v=${version}`;
+  if (!stored) return stored;
+  if (stored.startsWith(STORED)) return `${apiBase()}/api/users/${id}/avatar?v=${stored.slice(STORED.length)}`;
+  if (stored.startsWith('data:')) return `${apiBase()}/api/users/${id}/avatar?v=${versionOf(stored)}`;
+  return stored;
 }
 
 /** The plain client: use it only where the stored photo text itself is needed. */
@@ -61,10 +68,52 @@ export const rawPrisma =
 
 if (process.env.NODE_ENV !== 'production') globalForPrisma.prisma = rawPrisma;
 
-/** Same idea for photo posts: the picture is served by GET /api/posts/:id/image. */
 function servedPostImageUrl(id: string, stored: string): string {
-  if (!stored.startsWith('data:')) return stored;
-  return `${apiBase()}/api/posts/${id}/image`;
+  if (stored.startsWith(STORED) || stored.startsWith('data:')) return `${apiBase()}/api/posts/${id}/image`;
+  return stored;
+}
+
+/**
+ * What to write in User.avatarUrl for an incoming value. A data: URL is saved
+ * to StoredImage and replaced by its marker; null removes the saved photo;
+ * a link this API handed out means "unchanged" (undefined); anything else
+ * (a plain http link) is kept as is.
+ */
+export async function avatarColumnFor(
+  userId: string,
+  value: string | null | undefined,
+): Promise<string | null | undefined> {
+  if (value === undefined || isServedAvatarUrl(value)) return undefined;
+  const id = `avatar:${userId}`;
+  if (value === null) {
+    await rawPrisma.storedImage.deleteMany({ where: { id } });
+    return null;
+  }
+  if (!value.startsWith('data:')) return value;
+  await rawPrisma.storedImage.upsert({ where: { id }, create: { id, data: value }, update: { data: value } });
+  return STORED + versionOf(value);
+}
+
+/** Save a new photo post's picture; returns what to write in Post.imageUrl. */
+export async function savePostImage(postId: string, dataUrl: string): Promise<string> {
+  const id = `post:${postId}`;
+  await rawPrisma.storedImage.upsert({ where: { id }, create: { id, data: dataUrl }, update: { data: dataUrl } });
+  return STORED;
+}
+
+export async function deletePostImage(postId: string): Promise<void> {
+  await rawPrisma.storedImage.deleteMany({ where: { id: `post:${postId}` } });
+}
+
+/**
+ * The picture behind a row's column value: the full data: URL, a plain link,
+ * or null. `key` is "avatar:<userId>" or "post:<postId>".
+ */
+export async function loadStoredImage(key: string, column: string | null | undefined): Promise<string | null> {
+  if (!column) return null;
+  if (!column.startsWith(STORED)) return column;
+  const row = await rawPrisma.storedImage.findUnique({ where: { id: key }, select: { data: true } });
+  return row?.data ?? null;
 }
 
 export const prisma = rawPrisma.$extends({

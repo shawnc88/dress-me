@@ -1405,3 +1405,12 @@ model ExternalPost {
   @@unique([platform, externalId])
   @@index([creatorId, publishedAt])
 }
+
+// Photo bytes (profile photos, photo posts) live here, not on the User / Post
+// row, so ordinary queries never drag megabytes of image text along.
+// id = "avatar:<userId>" or "post:<postId>"; data = the full data: URL.
+model StoredImage {
+  id        String   @id
+  data      String
+  updatedAt DateTime @default(now()) @updatedAt
+}

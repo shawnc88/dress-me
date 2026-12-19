@@ -9,6 +9,7 @@ import { HaloGlyph } from '@/components/plus/PlusGlyphs';
 import { getGift } from '@/lib/liveEffects/catalog';
 import { connectSocket } from '@/utils/socket';
 
+import { fetchWithTimeout } from '@/utils/api';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 // Curated quick-emoji rows — native glyphs, no library. Ordered by chat energy.
@@ -59,8 +60,13 @@ export default function ChatPage() {
     const token = localStorage.getItem('token');
     if (!token) { router.push('/auth/login'); return; }
 
+    // One request at a time: a slow answer must not let the 5-second poll
+    // stack more requests behind it.
+    let inFlight = false;
     function fetchMessages() {
-      fetch(`${API_URL}/api/messages/${conversationId}`, {
+      if (inFlight) return;
+      inFlight = true;
+      fetchWithTimeout(`${API_URL}/api/messages/${conversationId}`, {
         headers: { Authorization: `Bearer ${token}` },
       })
         .then(r => r.ok ? r.json() : null)
@@ -69,7 +75,7 @@ export default function ChatPage() {
           if (d?.otherUser) setOtherUser(d.otherUser);
         })
         .catch(() => {})
-        .finally(() => setLoading(false));
+        .finally(() => { inFlight = false; setLoading(false); });
     }
 
     fetchMessages();
