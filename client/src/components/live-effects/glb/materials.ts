@@ -91,6 +91,14 @@ export function upgradeGltfMaterials(root: THREE.Object3D, look: GiftLook) {
     if (!mesh.isMesh) return;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
+    // The shipped GLBs carry POSITION + TEXCOORD_0 only, no NORMAL.
+    // glTF says such a mesh is flat-shaded, and GLTFLoader honours
+    // that by setting `flatShading` on the material it hands us. Rebuilding the
+    // material without carrying it over makes the shader read a normal
+    // attribute that does not exist: normalize(vec3(0)) is NaN, NaN renders
+    // black, and the takeover bloom then smears that NaN over every lit pixel
+    // on the stage (the confetti went black with the crown).
+    const noNormals = !mesh.geometry?.attributes.normal;
     const upgrade = (mat: THREE.Material): THREE.Material => {
       const src = mat as THREE.MeshStandardMaterial;
       const m = new THREE.MeshPhysicalMaterial({
@@ -108,6 +116,7 @@ export function upgradeGltfMaterials(root: THREE.Object3D, look: GiftLook) {
         transparent: src.transparent,
         opacity: src.opacity,
         side: src.side,
+        flatShading: src.flatShading === true || noNormals,
       });
       if (look.iridescence) {
         m.iridescence = look.iridescence;
