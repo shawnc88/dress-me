@@ -9,5 +9,5 @@
  * procedural audio layer, and the couture/ accent kit (TiltCard et al.).
  */
 export { GiftHud } from './GiftHud';
-export { playGiftSound, playBronze, playSilver, playGold } from './giftSounds';
+export { playGiftSound, playGiftSoundFor, playBronze, playSilver, playGold } from './giftSounds';
 export type { SenderInfo, ComboInfo } from './GiftHud';

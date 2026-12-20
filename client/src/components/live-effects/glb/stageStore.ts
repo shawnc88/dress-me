@@ -15,7 +15,7 @@
  */
 import { create } from 'zustand';
 import { getGift, getTier, type GiftDef, type GiftIntensity, type TierDef } from '@/lib/liveEffects/catalog';
-import { playGiftSound } from '@/components/3d/giftSounds';
+import { playGiftSoundFor } from '@/components/3d/giftSounds';
 import { haptic } from '@/utils/native';
 import { boostRung, isTakeover, ENTRANCE, PIN, RUNG_TOTAL, STATIC } from './choreography';
 import { detectCapability, degradeToLottie, prefersReducedMotion, type StageCapability } from './capability';
@@ -376,7 +376,7 @@ export const useStageStore = create<StageState>((set, get) => ({
 
     if (fits(state.plays, play)) {
       patch.plays = [...state.plays, play];
-      if (play.mode === 'full') void playGiftSound(gift.tier);
+      if (play.mode === 'full') void playGiftSoundFor(gift.id, gift.tier);
       later(() => get().endPlay(key), play.total, frozen);
     } else {
       patch.queue = [...state.queue.slice(-(MAX_QUEUE - 1)), play];
@@ -397,7 +397,7 @@ export const useStageStore = create<StageState>((set, get) => ({
         const t0 = now();
         const fresh = { ...candidate, startedAt: t0 };
         started.push(fresh);
-        if (fresh.mode === 'full') void playGiftSound(fresh.gift.tier);
+        if (fresh.mode === 'full') void playGiftSoundFor(fresh.gift.id, fresh.gift.tier);
         later(() => get().endPlay(fresh.key), fresh.total, s.freezeAt !== null);
       } else {
         i++;

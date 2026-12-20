@@ -20,6 +20,7 @@ import { registerServiceWorker } from '@/utils/pwa';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
+import { armUiSound } from '@/lib/uiSound';
 import '@/styles/globals.css';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
@@ -70,6 +71,8 @@ export default function App({ Component, pageProps }: AppProps) {
   useFreshBuild();
   // Nothing keeps playing once the app is off screen
   usePauseWhenHidden();
+  // Tap, swoosh and pop sounds on buttons and tabs
+  useEffect(() => { armUiSound(); }, []);
 
   // ─── Plus paywall, mounted once above the page swap ───
   // Any surface anywhere opens it with openPlusPaywall(source) from lib/plus,
