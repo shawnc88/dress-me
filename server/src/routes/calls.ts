@@ -328,11 +328,29 @@ callRouter.post('/:id/end', authenticate, async (req: Request, res: Response, ne
     const userId = req.user!.userId;
     const call = await prisma.call.findUnique({ where: { id: req.params.id } });
     if (!call || (call.callerId !== userId && call.calleeId !== userId)) throw new AppError(404, 'Call not found');
+    const why = typeof req.body?.why === 'string' ? req.body.why.slice(0, 300) : '';
+    if (why) logger.warn(`[calls] ${call.id} failed on ${call.callerId === userId ? 'caller' : 'callee'} side: ${why}`);
     if (call.status === 'RINGING') {
       await finishCall(call.id, call.callerId === userId ? 'canceled' : 'declined');
     } else if (call.status === 'ACTIVE') {
       await finishCall(call.id, 'ended');
     }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/calls/:id/note — a phone reports that its mic or camera would not
+// start. The call carries on; this only leaves a line in the log.
+callRouter.post('/:id/note', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.userId;
+    const call = await prisma.call.findUnique({ where: { id: req.params.id } });
+    if (!call || (call.callerId !== userId && call.calleeId !== userId)) throw new AppError(404, 'Call not found');
+    const what = String(req.body?.what || '').slice(0, 20);
+    const why = String(req.body?.why || '').slice(0, 300);
+    logger.warn(`[calls] ${call.id} ${what} would not start on ${call.callerId === userId ? 'caller' : 'callee'} side: ${why}`);
     res.json({ ok: true });
   } catch (err) {
     next(err);

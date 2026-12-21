@@ -200,14 +200,39 @@ export function CallHost() {
     await room.connect(wsUrl, token);
     if (roomRef.current !== room) { room.disconnect().catch(() => {}); return; }
     room.startAudio().catch(() => {});
-    await room.localParticipant.setMicrophoneEnabled(true);
-    if (kind === 'video') {
-      await room.localParticipant.setCameraEnabled(true, { facingMode: 'user' });
-      setCamOn(true);
-      showLocalVideo();
-    }
     if (room.remoteParticipants.size > 0) otherIsHere();
-  }, [hangUp, showLocalVideo, stopRing, update]);
+    // A blocked or missing mic or camera must not hang up the call: stay
+    // connected (you can still hear and see them) and say what is off.
+    const note = (what: string, err: unknown) => {
+      const e = err as { name?: string; message?: string };
+      const id = sessionRef.current?.id;
+      if (id) {
+        apiFetch(`/api/calls/${id}/note`, {
+          method: 'POST',
+          body: JSON.stringify({ what, why: `${e?.name || 'Error'}: ${e?.message || ''}`.slice(0, 300) }),
+        }).catch(() => {});
+      }
+    };
+    try {
+      await room.localParticipant.setMicrophoneEnabled(true);
+    } catch (err) {
+      if (roomRef.current !== room) return;
+      setMicOn(false);
+      say("Your microphone is off, so they can't hear you. Allow it in Settings.");
+      note('mic', err);
+    }
+    if (kind === 'video' && roomRef.current === room) {
+      try {
+        await room.localParticipant.setCameraEnabled(true, { facingMode: 'user' });
+        setCamOn(true);
+        showLocalVideo();
+      } catch (err) {
+        if (roomRef.current !== room) return;
+        say("Your camera is off, so they can't see you. Allow it in Settings.");
+        note('camera', err);
+      }
+    }
+  }, [hangUp, say, showLocalVideo, stopRing, update]);
 
   const failed = useCallback((err: unknown) => {
     const name = (err as { name?: string })?.name || '';
@@ -218,7 +243,12 @@ export function CallHost() {
       say(message && message.length < 90 ? message : "The call couldn't connect. Try again.");
     }
     const s = sessionRef.current;
-    if (s?.id) apiFetch(`/api/calls/${s.id}/end`, { method: 'POST' }).catch(() => {});
+    if (s?.id) {
+      apiFetch(`/api/calls/${s.id}/end`, {
+        method: 'POST',
+        body: JSON.stringify({ why: `${name || 'Error'}: ${message}`.slice(0, 300) }),
+      }).catch(() => {});
+    }
     teardown();
   }, [say, teardown]);
 
