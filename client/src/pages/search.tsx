@@ -109,7 +109,10 @@ export default function SearchRoute() {
       const data = await res.json();
       if (queryRef.current !== q) return;
       setUsers(data.users || []);
-      setReels(data.reels || []);
+      // With no search typed, the grid belongs to the browse request, which
+      // may already have answered; this one only fills an empty grid.
+      if (q) setReels(data.reels || []);
+      else setReels((prev) => (prev.length ? prev : data.reels || []));
       setTags(data.tags || []);
     } catch {
       setError('Search failed. Check your connection.');
