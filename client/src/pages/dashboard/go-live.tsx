@@ -208,6 +208,9 @@ export default function GoLive() {
   }
 
   const isCreator = user?.role === 'CREATOR' || user?.role === 'ADMIN';
+  // The Mac build of the app has no live audio or video. Say so up front.
+  const noLive = typeof window !== 'undefined'
+    && (typeof window.RTCPeerConnection === 'undefined' || !navigator.mediaDevices?.getUserMedia);
 
   return (
     <Layout>
@@ -232,6 +235,11 @@ export default function GoLive() {
           </div>
         </div>
 
+        {noLive && (
+          <div className="glass-card border-accent-amber/30 p-4 mb-5 text-sm text-accent-amber font-semibold leading-relaxed" role="status">
+            Going live doesn&apos;t work in this version of the app, because it can&apos;t use the camera or microphone. Use your phone, or open bewithme.live in Safari or Chrome.
+          </div>
+        )}
         {error && (
           <div className="bg-live/10 backdrop-blur-xl border border-live/30 text-live px-4 py-3 rounded-2xl text-sm font-medium mb-6">
             {error}
