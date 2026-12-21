@@ -112,7 +112,11 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
       take: 10,
     });
 
-    // Search reels by caption or hashtags
+    // Search reels by caption or hashtags, plus the videos of any creator the
+    // search matched: looking up a person should fill the grid with their work.
+    const matchedProfiles = isHashtag || users.length === 0
+      ? []
+      : await prisma.creatorProfile.findMany({ where: { userId: { in: users.map((u) => u.id) } }, select: { id: true } });
     const reels = await prisma.reel.findMany({
       where: isHashtag
         ? { hashtags: { has: cleanTag } }
@@ -120,10 +124,11 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
             OR: [
               { caption: { contains: q, mode: 'insensitive' } },
               { hashtags: { has: cleanTag } },
+              ...(matchedProfiles.length ? [{ creatorId: { in: matchedProfiles.map((c) => c.id) } }] : []),
             ],
           },
-      orderBy: { viewsCount: 'desc' },
-      take: 20,
+      orderBy: [{ viewsCount: 'desc' }, { createdAt: 'desc' }],
+      take: 30,
     });
 
     // Enrich reels with creator data
@@ -294,6 +299,7 @@ searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunct
           id: r.id,
           thumbnailUrl: r.thumbnailUrl,
           muxPlaybackId: r.muxPlaybackId,
+          videoUrl: r.muxPlaybackId ? null : r.videoUrl,
           caption: r.caption,
           category: r.category,
           viewsCount: r.viewsCount,

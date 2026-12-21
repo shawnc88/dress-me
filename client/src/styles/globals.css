@@ -641,6 +641,16 @@
     border-radius: 50%;
   }
 
+  /* The revolving ring around a profile picture (RingAvatar). */
+  .ring-orbit {
+    animation: ringOrbit 5s linear infinite;
+    will-change: transform;
+  }
+
+  @keyframes ringOrbit {
+    to { transform: rotate(360deg); }
+  }
+
   @keyframes ringRotate {
     0% { background-position: 0% 50%; }
     50% { background-position: 100% 50%; }
@@ -783,6 +793,7 @@ a, button, input, select, textarea, [role="button"] {
   .animate-float,
   .text-couture-gold,
   .text-plus-gold,
+  .ring-orbit,
   .ring-creator {
     animation: none !important;
   }
