@@ -31,7 +31,7 @@ personalizedFeedRouter.post('/event', optionalAuth, async (req: Request, res: Re
 
     const data = z.object({
       contentId: z.string(),
-      contentType: z.enum(['stream', 'reel', 'story']),
+      contentType: z.enum(['stream', 'reel', 'story', 'post']),
       creatorId: z.string(),
       event: z.enum([
         'view', 'like', 'comment', 'share', 'follow', 'skip',

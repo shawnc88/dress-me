@@ -22,7 +22,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface FeedItem {
   id: string;
-  type: 'stream' | 'reel';
+  type: 'stream' | 'reel' | 'post';
   creatorId: string;
   username: string;
   displayName: string;
@@ -32,6 +32,8 @@ interface FeedItem {
   hashtags: string[];
   muxPlaybackId: string | null;
   videoUrl: string | null;
+  /** Photo posts only. */
+  imageUrl?: string | null;
   musicTrackUrl?: string | null;
   isLive: boolean;
   streamId: string | null;
@@ -98,8 +100,8 @@ export default function Home() {
     if (!token) { router.push('/auth/login'); return; }
     if (liked[item.id]) return; // double-tap only ever likes, never unlikes
     setLiked(prev => ({ ...prev, [item.id]: true }));
-    if (item.type === 'reel') {
-      fetch(`${API_URL}/api/reels/${item.id}/like`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+    if (item.type === 'reel' || item.type === 'post') {
+      fetch(`${API_URL}/api/${item.type === 'post' ? 'posts' : 'reels'}/${item.id}/like`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
     }
     fetch(`${API_URL}/api/feed/event`, {
       method: 'POST',
@@ -517,8 +519,9 @@ export default function Home() {
               viewerCount: s.viewerCount || 0, likesCount: s.peakViewers || 0, commentsCount: 0,
             });
           }
+          const videos: FeedItem[] = [];
           for (const r of (data.forYou || [])) {
-            combined.push({
+            videos.push({
               id: r.id, type: 'reel', creatorId: r.creatorId,
               username: r.creator?.username || 'creator',
               displayName: r.creator?.displayName || 'Creator',
@@ -529,6 +532,23 @@ export default function Home() {
               viewerCount: r.viewsCount || 0, likesCount: r.likesCount || 0, commentsCount: r.commentsCount || 0,
             });
           }
+          const photos: FeedItem[] = (data.photoPosts || [])
+            .filter((p: any) => p.imageUrl && p.creatorId)
+            .map((p: any) => ({
+              id: p.id, type: 'post' as const, creatorId: p.creatorId,
+              username: p.creator?.username || 'creator',
+              displayName: p.creator?.displayName || 'Creator',
+              avatarUrl: p.creator?.avatarUrl || null,
+              title: null, caption: p.caption || null, hashtags: [],
+              muxPlaybackId: null, videoUrl: null, imageUrl: p.imageUrl, isLive: false, streamId: null,
+              viewerCount: 0, likesCount: p.likesCount || 0, commentsCount: p.commentsCount || 0,
+            }));
+          // Videos lead; a photo follows every third one, and any left over close the feed.
+          videos.forEach((v, i) => {
+            combined.push(v);
+            if ((i + 1) % 3 === 0 && photos.length) combined.push(photos.shift()!);
+          });
+          combined.push(...photos);
         }
       } catch {}
 
@@ -841,6 +861,19 @@ export default function Home() {
                         />
                       )}
 
+                      {/* Photo post: the whole picture, uncropped, over a soft blur of itself. */}
+                      {item.type === 'post' && item.imageUrl && (
+                        <>
+                          <img src={item.imageUrl} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60" />
+                          <img
+                            src={item.imageUrl}
+                            alt={item.caption || `Photo by ${item.displayName}`}
+                            loading={Math.abs(index - settledIndex) <= 2 ? 'eager' : 'lazy'}
+                            className="absolute inset-0 w-full h-full object-contain"
+                          />
+                        </>
+                      )}
+
                       {/* Poster (Mux thumbnail); hides itself if the asset has no thumb yet. */}
                       {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && (
                         <img
@@ -892,7 +925,7 @@ export default function Home() {
                           (no asset, still processing, or errored) for BOTH live streams
                           and reels. Guarantees the screen always reads as the app, never
                           a black page. */}
-                      {((!item.muxPlaybackId && !item.videoUrl) || videoOffline[item.id] || (item.type === 'stream' && !item.isLive)) && (
+                      {item.type !== 'post' && ((!item.muxPlaybackId && !item.videoUrl) || videoOffline[item.id] || (item.type === 'stream' && !item.isLive)) && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10 pointer-events-none">
                           <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-white/20 shadow-glow mb-5 bg-white/5">
                             {item.avatarUrl ? (
@@ -950,8 +983,8 @@ export default function Home() {
                           setLiked(prev => ({ ...prev, [item.id]: nowLiked }));
                           // Reels persist through the real like API; the analytics
                           // event alone never changed the count for anyone.
-                          if (item.type === 'reel') {
-                            fetch(`${API_URL}/api/reels/${item.id}/like`, {
+                          if (item.type === 'reel' || item.type === 'post') {
+                            fetch(`${API_URL}/api/${item.type === 'post' ? 'posts' : 'reels'}/${item.id}/like`, {
                               method: 'POST',
                               headers: { Authorization: `Bearer ${token}` },
                             }).catch(() => setLiked(prev => ({ ...prev, [item.id]: !nowLiked })));
@@ -964,6 +997,7 @@ export default function Home() {
                         }}
                         onComment={() => {
                           if (item.streamId) router.push(`/stream/${item.streamId}`);
+                          else if (item.type === 'post') router.push(`/profile/${item.username}`);
                           else router.push(`/reels/${item.id}`);
                         }}
                         onGift={item.streamId ? () => setShowGifts(true) : undefined}

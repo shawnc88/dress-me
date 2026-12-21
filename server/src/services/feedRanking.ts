@@ -102,6 +102,7 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
   liveNow: any[];
   forYou: any[];
   suggestedReels: any[];
+  photoPosts: any[];
   risingCreators: any[];
 }> {
   const now = new Date();
@@ -190,6 +191,36 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
     _score: r.score,
   }));
 
+  // ── Photo posts ──
+  // A creator who posts photos shows up where people scroll, not only on
+  // their own profile. Newest first; the client weaves them between videos.
+  const photoRows = await prisma.post.findMany({
+    where: {
+      user: {
+        role: 'CREATOR',
+        hiddenFromPublic: false,
+        NOT: { username: { startsWith: 'deleted_' } },
+        creatorProfile: excludedCreatorIds.length > 0 ? { is: { id: { notIn: excludedCreatorIds } } } : { isNot: null },
+      },
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 8,
+    include: {
+      user: { select: { id: true, username: true, displayName: true, avatarUrl: true, creatorProfile: { select: { id: true } } } },
+      _count: { select: { likes: true, comments: true } },
+    },
+  });
+  const photoPosts = photoRows.map((p) => ({
+    id: p.id,
+    imageUrl: p.imageUrl,
+    caption: p.caption,
+    createdAt: p.createdAt,
+    creatorId: p.user.creatorProfile?.id || null,
+    creator: { id: p.user.id, username: p.user.username, displayName: p.user.displayName, avatarUrl: p.user.avatarUrl },
+    likesCount: p._count.likes,
+    commentsCount: p._count.comments,
+  }));
+
   // ── Rising Creators ──
   const risingCreators = await prisma.creatorProfile.findMany({
     where: {
@@ -208,6 +239,7 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
     liveNow: liveStreams,
     forYou: enrichedReels.slice(0, 15),
     suggestedReels: enrichedReels.slice(15, 30),
+    photoPosts,
     risingCreators: risingCreators.map(c => ({ ...c.user, category: c.category })),
   };
 }

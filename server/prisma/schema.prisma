@@ -859,7 +859,7 @@ model ContentRankingSignal {
   id              String   @id @default(cuid())
   userId          String
   contentId       String   // stream/reel/story ID
-  contentType     String   // "stream" | "reel" | "story"
+  contentType     String   // "stream" | "reel" | "story" | "post"
   creatorId       String
   watchTimeMs     Int      @default(0)
   completed       Boolean  @default(false)
