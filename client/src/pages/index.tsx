@@ -32,6 +32,8 @@ interface FeedItem {
   hashtags: string[];
   muxPlaybackId: string | null;
   videoUrl: string | null;
+  /** Still frame shown until the video starts. */
+  thumbnailUrl?: string | null;
   /** Photo posts only. */
   imageUrl?: string | null;
   musicTrackUrl?: string | null;
@@ -48,6 +50,13 @@ interface FeedItem {
 // warm feed onboarding guarantees is never empty.
 type FeedTab = 'live' | 'for_you' | 'following';
 
+interface SuggestedCreator {
+  creatorId: string;
+  username: string;
+  displayName: string;
+  picture: string | null;
+}
+
 // Session-scoped feed cache: returning to Home paints the last feed instantly
 // (no full-screen splash on every tab switch) while a fresh load runs behind it.
 let feedCache: { tab: FeedTab; items: FeedItem[] } | null = null;
@@ -56,6 +65,16 @@ let feedCache: { tab: FeedTab; items: FeedItem[] } | null = null;
 const PAGE_MESSAGES = 0;
 const PAGE_FEED = 1;
 const PAGE_STUDIO = 2;
+
+// A phone can refuse to start a video with sound when nobody has tapped yet.
+// Start it silent instead of leaving the card frozen; the next tap on the
+// sound button brings the audio back.
+function playOrMute(v: HTMLVideoElement) {
+  const p = v.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch(() => { v.muted = true; v.play().catch(() => {}); });
+  }
+}
 
 export default function Home() {
   const router = useRouter();
@@ -93,6 +112,47 @@ export default function Home() {
       })
       .catch(() => {});
   }, []);
+  function toggleFollow(creatorId: string) {
+    const token = localStorage.getItem('token');
+    if (!token) { router.push('/auth/login'); return; }
+    const next = !followedCreators[creatorId];
+    setFollowedCreators(prev => ({ ...prev, [creatorId]: next }));
+    fetch(`${API_URL}/api/feed/follow`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ creatorId }),
+    })
+      .then(r => { if (!r.ok) throw new Error(); })
+      .catch(() => setFollowedCreators(prev => ({ ...prev, [creatorId]: !next })));
+  }
+  // People to follow, shown when the Following tab is empty: everyone who has
+  // posted a video, most recent first.
+  const [suggested, setSuggested] = useState<SuggestedCreator[]>([]);
+  const [followedHere, setFollowedHere] = useState(0);
+  useEffect(() => {
+    if (tab !== 'following' || suggested.length > 0) return;
+    let off = false;
+    fetchWithTimeout(`${API_URL}/api/reels?limit=40`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (off || !d) return;
+        const byId = new Map<string, SuggestedCreator>();
+        for (const r of d.reels || []) {
+          if (!r.creatorId || !r.creator?.username || byId.has(r.creatorId)) continue;
+          byId.set(r.creatorId, {
+            creatorId: r.creatorId,
+            username: r.creator.username,
+            displayName: r.creator.displayName || r.creator.username,
+            picture: r.creator.avatarUrl
+              || r.thumbnailUrl
+              || (r.muxPlaybackId ? `https://image.mux.com/${r.muxPlaybackId}/thumbnail.jpg?time=2&width=160&height=160&fit_mode=smartcrop` : null),
+          });
+        }
+        setSuggested([...byId.values()].slice(0, 8));
+      })
+      .catch(() => {});
+    return () => { off = true; };
+  }, [tab, suggested.length]);
   // Double-tap like on the video zone — same gesture vocabulary as the reels tab.
   const feedLastTapRef = useRef(0);
   function likeFeedItem(item: FeedItem) {
@@ -355,7 +415,7 @@ export default function Home() {
       }
       if (!v) return;
       v.muted = !audible;
-      if (audible) { v.volume = 1; v.play().catch(() => {}); }
+      if (audible) { v.volume = 1; playOrMute(v); }
     });
   }, []);
   // A video that finishes loading after you've swiped past it must not start
@@ -377,7 +437,7 @@ export default function Home() {
       const v = ((el.querySelector('mux-player') as any)?.shadowRoot?.querySelector('video')
         || el.querySelector('video')) as HTMLVideoElement | null;
       if (!v) return;
-      if (idx === activeIndex && page === PAGE_FEED) { if (v.paused) v.play().catch(() => {}); }
+      if (idx === activeIndex && page === PAGE_FEED) { if (v.paused) playOrMute(v); }
       else if (!v.paused) v.pause();
     });
   }, [activeIndex, settledIndex, page]);
@@ -527,13 +587,13 @@ export default function Home() {
               displayName: r.creator?.displayName || 'Creator',
               avatarUrl: r.creator?.avatarUrl || null,
               title: null, caption: r.caption, hashtags: r.hashtags || [],
-              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, isLive: false, streamId: null,
+              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, thumbnailUrl: r.thumbnailUrl || null, isLive: false, streamId: null,
               musicTrackUrl: r.musicTrackUrl || null,
               viewerCount: r.viewsCount || 0, likesCount: r.likesCount || 0, commentsCount: r.commentsCount || 0,
             });
           }
           const photos: FeedItem[] = (data.photoPosts || [])
-            .filter((p: any) => p.imageUrl && p.creatorId)
+            .filter((p: any) => /^https?:\/\//.test(p.imageUrl || '') && p.creatorId)
             .map((p: any) => ({
               id: p.id, type: 'post' as const, creatorId: p.creatorId,
               username: p.creator?.username || 'creator',
@@ -552,11 +612,11 @@ export default function Home() {
         }
       } catch {}
 
-      // Top up a thin For You from the public reels so there is always
-      // something to swipe to.
-      if (tab === 'for_you' && combined.filter(i => i.type === 'reel').length < 5) {
+      // Top up a thin feed from the public reels so there is always something
+      // to swipe to, and so Following can show a followed creator's older videos.
+      if (combined.filter(i => i.type === 'reel').length < 15) {
         try {
-          const res = await fetchWithTimeout(`${API_URL}/api/reels?limit=20`, { headers });
+          const res = await fetchWithTimeout(`${API_URL}/api/reels?limit=40`, { headers });
           const data = res.ok ? await res.json() : { reels: [] };
           for (const r of (data.reels || [])) {
             combined.push({
@@ -565,7 +625,7 @@ export default function Home() {
               displayName: r.creator?.displayName || 'Creator',
               avatarUrl: r.creator?.avatarUrl || null,
               title: null, caption: r.caption, hashtags: r.hashtags || [],
-              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, isLive: false, streamId: null,
+              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, thumbnailUrl: r.thumbnailUrl || null, isLive: false, streamId: null,
               musicTrackUrl: r.musicTrackUrl || null,
               viewerCount: r.viewsCount || 0, likesCount: r.likesCount || 0, commentsCount: r.commentsCount || 0,
             });
@@ -778,7 +838,62 @@ export default function Home() {
             style={{ touchAction: 'none' }}
             onWheel={onFeedWheel}
           >
-            {items.length === 0 ? (
+            {items.length === 0 && tab === 'following' && suggested.length > 0 ? (
+              /* ─── FOLLOWING, EMPTY — people to follow, one tap each ─── */
+              <div className="absolute inset-0 celebration-canvas grain bg-ink-950 overflow-y-auto safe-area-pt safe-area-pb" style={{ touchAction: 'pan-y' }}>
+                <div className="relative z-10 mx-auto w-full max-w-[440px] px-5 pt-[200px] pb-[120px]">
+                  <p className="text-[11px] uppercase tracking-[0.42em] text-secondary mb-2">Following</p>
+                  <h2 className="font-sans font-extrabold tracking-tightest text-[30px] text-white leading-[1.08] mb-2">
+                    Pick a few people to <span className="text-celebration">follow</span>
+                  </h2>
+                  <p className="text-secondary text-sm leading-relaxed mb-6">
+                    Their videos and lives show up here.
+                  </p>
+                  <ul className="flex flex-col gap-2.5">
+                    {suggested.map((c) => {
+                      const on = !!followedCreators[c.creatorId];
+                      return (
+                        <li key={c.creatorId} className="flex items-center gap-3 rounded-2xl bg-white/[0.05] border border-white/10 px-3 py-2.5">
+                          <button
+                            onClick={() => router.push(`/profile/${c.username}`)}
+                            className="flex items-center gap-3 min-w-0 flex-1 text-left min-h-[48px]"
+                          >
+                            <span className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-white/20 bg-ink-800 flex-shrink-0 flex items-center justify-center text-lg font-extrabold text-primary">
+                              {c.picture ? (
+                                <img src={c.picture} alt="" className="w-full h-full object-cover" />
+                              ) : (
+                                c.displayName.charAt(0).toUpperCase()
+                              )}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block text-[15px] font-bold text-white truncate">{c.displayName}</span>
+                              <span className="block text-[13px] text-accent-cyan truncate">@{c.username}</span>
+                            </span>
+                          </button>
+                          <button
+                            onClick={() => { toggleFollow(c.creatorId); setFollowedHere(n => n + (on ? -1 : 1)); }}
+                            aria-pressed={on}
+                            className={`flex-shrink-0 rounded-full px-5 min-h-[40px] text-sm font-bold transition-all duration-200 active:scale-[0.96] ${
+                              on ? 'bg-white/10 text-secondary border border-white/15' : 'bg-white text-black'
+                            }`}
+                          >
+                            {on ? 'Following' : 'Follow'}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {followedHere > 0 && (
+                    <button
+                      onClick={() => { retryCountRef.current = 0; setRetryTick(t => t + 1); }}
+                      className="btn-couture min-h-[48px] text-sm w-full mt-6"
+                    >
+                      Show my feed
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : items.length === 0 ? (
               /* ─── EMPTY — celebration moment; header stays so the tabs still work ─── */
               <div className="absolute inset-0 celebration-canvas grain bg-ink-950 overflow-hidden flex flex-col items-center justify-center text-center px-8 safe-area-pt safe-area-pb">
                 <div className="relative z-10 flex flex-col items-center">
@@ -884,6 +999,18 @@ export default function Home() {
                         />
                       )}
 
+                      {/* Still frame for a direct-URL reel. Stays under the video, so a
+                          clip that is slow, refused or broken shows its picture, not an
+                          empty screen. */}
+                      {!item.muxPlaybackId && item.videoUrl && item.thumbnailUrl && (
+                        <img
+                          src={item.thumbnailUrl}
+                          alt=""
+                          onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
+                          className="absolute inset-0 w-full h-full object-cover"
+                        />
+                      )}
+
                       {/* Player — only near the active index, and only until it errors.
                           A live stream that isn't actually broadcasting fires onError →
                           we drop to the poster instead of Mux's stuck loading screen. */}
@@ -906,10 +1033,13 @@ export default function Home() {
                       {!item.muxPlaybackId && item.videoUrl && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && !videoOffline[item.id] && (
                         <video
                           src={item.videoUrl}
+                          poster={item.thumbnailUrl || undefined}
+                          preload="auto"
                           autoPlay={index === activeIndex}
                           muted={!!item.musicTrackUrl || !(soundOn && index === activeIndex)}
                           playsInline
                           loop
+                          onCanPlay={(e) => { if (index === activeIdxRef.current && pageRef.current === PAGE_FEED && e.currentTarget.paused) playOrMute(e.currentTarget); }}
                           onPlaying={(e: any) => { videoPlayingRef.current[item.id] = true; stopIfOffScreen(index, e); }}
                           onError={() => setVideoOffline((p) => ({ ...p, [item.id]: true }))}
                           className="absolute inset-0 w-full h-full object-cover pointer-events-none"
@@ -925,7 +1055,7 @@ export default function Home() {
                           (no asset, still processing, or errored) for BOTH live streams
                           and reels. Guarantees the screen always reads as the app, never
                           a black page. */}
-                      {item.type !== 'post' && ((!item.muxPlaybackId && !item.videoUrl) || videoOffline[item.id] || (item.type === 'stream' && !item.isLive)) && (
+                      {item.type !== 'post' && ((!item.muxPlaybackId && !item.videoUrl) || (videoOffline[item.id] && !(item.videoUrl && item.thumbnailUrl && !item.muxPlaybackId)) || (item.type === 'stream' && !item.isLive)) && (
                         <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10 pointer-events-none">
                           <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-white/20 shadow-glow mb-5 bg-white/5">
                             {item.avatarUrl ? (

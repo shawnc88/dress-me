@@ -33,6 +33,12 @@ feedRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
 });
 
 // POST /api/feed/event — Track feed events
+// The home feed's watch signals (they carry a contentId) belong to the ranking
+// handler mounted after this router; this one used to answer first and reject
+// every one of them, so the ranking never learned what anyone watched.
+feedRouter.post('/event', (req: Request, _res: Response, next: NextFunction) => {
+  next(req.body?.contentId ? 'router' : undefined);
+});
 feedRouter.post('/event', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { creatorId, streamId, event, meta } = req.body;
