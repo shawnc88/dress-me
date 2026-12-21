@@ -50,6 +50,7 @@ import { fanClubRouter } from './routes/fanClub';
 import { playbookRouter } from './routes/playbook';
 import { callRouter } from './routes/calls';
 import { sweepWelcomes } from './services/welcome';
+import { sweepHouseChannels } from './services/houseChannels';
 import { setupChatSocket } from './services/streaming/chat';
 import { setupSuiteSocket } from './services/suite/suiteSocket';
 import { startSubscriptionExpiryJob } from './services/subscriptionExpiry';
@@ -265,6 +266,10 @@ httpServer.listen(env.PORT, () => {
   // Welcome message from the house account: catch up shortly after boot, then hourly.
   setTimeout(() => { sweepWelcomes().catch(() => {}); }, 60 * 1000);
   setInterval(() => { sweepWelcomes().catch(() => {}); }, 60 * 60 * 1000);
+
+  // House channels post their scheduled clips; checked every 15 minutes.
+  setTimeout(() => { sweepHouseChannels().catch(() => {}); }, 3 * 60 * 1000);
+  setInterval(() => { sweepHouseChannels().catch(() => {}); }, 15 * 60 * 1000);
 
   // Playbook reminders — run daily at 10am UTC (Mon/Wed/Fri only)
   const PLAYBOOK_INTERVAL_MS = 60 * 60 * 1000; // check every hour
