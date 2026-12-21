@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
-import { createNotification } from '../services/notifications';
+import { sendDirectMessage } from '../services/directMessages';
 
 export const messageRouter = Router();
 
@@ -123,45 +123,7 @@ messageRouter.post('/send', authenticate, async (req: Request, res: Response, ne
     const recipient = await prisma.user.findUnique({ where: { id: recipientId }, select: { id: true } });
     if (!recipient) throw new AppError(404, 'Recipient not found');
 
-    // Find or create conversation AND write the message atomically — prevents orphaned
-    // conversation rows (empty conversation bug) if message insert fails.
-    const [id1, id2] = [userId, recipientId].sort();
-    const { conv, message } = await prisma.$transaction(async (tx) => {
-      const existing = await tx.conversation.findUnique({
-        where: { user1Id_user2Id: { user1Id: id1, user2Id: id2 } },
-      });
-
-      const conv = existing
-        ? await tx.conversation.update({
-            where: { id: existing.id },
-            data: { lastMessage: content, lastAt: new Date() },
-          })
-        : await tx.conversation.create({
-            data: { user1Id: id1, user2Id: id2, lastMessage: content, lastAt: new Date() },
-          });
-
-      const message = await tx.directMessage.create({
-        data: { conversationId: conv.id, senderId: userId, content },
-        include: { sender: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
-      });
-
-      return { conv, message };
-    });
-
-    // Notify the recipient (in-app bell + web push) — DMs were silent before.
-    createNotification({
-      userId: recipientId,
-      type: 'new_message',
-      title: message.sender.displayName || message.sender.username || 'New message',
-      body: content.length > 80 ? `${content.slice(0, 77)}…` : content,
-      data: { conversationId: conv.id, senderId: userId },
-      url: `/messages/${conv.id}`,
-    }).catch(() => {});
-
-    // Deliver to an open thread or inbox instantly (clients still poll as a fallback).
-    import('../index')
-      .then(({ io }) => io.to(`user:${recipientId}`).emit('dm:new', { conversationId: conv.id, message }))
-      .catch(() => {});
+    const { conv, message } = await sendDirectMessage({ senderId: userId, recipientId, content });
 
     res.status(201).json({ message, conversationId: conv.id });
   } catch (err) {

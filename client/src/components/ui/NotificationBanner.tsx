@@ -57,6 +57,8 @@ export function NotificationBanner() {
     function accept(n: Notif) {
       if (seenRef.current.has(n.id)) return;
       seenRef.current.add(n.id);
+      // A ring has its own full-screen call screen (CallHost), not a banner.
+      if (n.type === 'incoming_call') return;
       const isMessage = n.type === 'new_message';
       if (isMessage) playMessageChime();
       // Already reading that conversation: the message appears in the thread.
@@ -127,7 +129,7 @@ export function NotificationBanner() {
     dismiss();
     const d = n.data || {};
     if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
-    else if (n.type === 'new_message' && d.conversationId) router.push(`/messages/${d.conversationId}`);
+    else if ((n.type === 'new_message' || n.type === 'missed_call') && d.conversationId) router.push(`/messages/${d.conversationId}`);
     else if (n.type === 'new_follower') router.push('/profile');
     else router.push('/notifications');
   }

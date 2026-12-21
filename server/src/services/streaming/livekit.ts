@@ -211,3 +211,31 @@ export async function waitForPublisher(roomName: string, timeoutMs = 30000): Pro
   logger.warn(`Room "${roomName}": timed out waiting for publisher tracks after ${attempt} polls`);
   return false;
 }
+
+// ─── Person-to-person calls ───────────────────────────────────────
+
+/** A two-person room. Closes a minute after the last person leaves. */
+export async function createCallRoom(roomName: string): Promise<void> {
+  await getRoomService().createRoom({ name: roomName, emptyTimeout: 60, maxParticipants: 2 });
+}
+
+/** Token for one side of a call: publish and subscribe, this room only. */
+export async function generateCallToken(roomName: string, identity: string, name: string): Promise<string> {
+  const token = new AccessToken(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+    identity,
+    name,
+    ttl: 4 * 60 * 60,
+  });
+  token.addGrant({ room: roomName, roomJoin: true, canPublish: true, canPublishData: true, canSubscribe: true });
+  return token.toJwt();
+}
+
+/** How many people are in the room right now. A missing room counts as zero. */
+export async function countRoomParticipants(roomName: string): Promise<number> {
+  try {
+    const people = await getRoomService().listParticipants(roomName);
+    return people.length;
+  } catch {
+    return 0;
+  }
+}

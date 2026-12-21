@@ -48,6 +48,8 @@ import { monetizationRouter } from './routes/monetization';
 import { noteRouter } from './routes/notes';
 import { fanClubRouter } from './routes/fanClub';
 import { playbookRouter } from './routes/playbook';
+import { callRouter } from './routes/calls';
+import { sweepWelcomes } from './services/welcome';
 import { setupChatSocket } from './services/streaming/chat';
 import { setupSuiteSocket } from './services/suite/suiteSocket';
 import { startSubscriptionExpiryJob } from './services/subscriptionExpiry';
@@ -182,6 +184,7 @@ app.use('/api/monetization', monetizationRouter);
 app.use('/api/notes', noteRouter);
 app.use('/api/fan-club', fanClubRouter);
 app.use('/api/creators/playbook', playbookRouter);
+app.use('/api/calls', callRouter);
 
 // Rate-limited subscription endpoints
 const checkoutLimiter = rateLimit({
@@ -258,6 +261,10 @@ httpServer.listen(env.PORT, () => {
 
   // Start background jobs
   startSubscriptionExpiryJob();
+
+  // Welcome message from the house account: catch up shortly after boot, then hourly.
+  setTimeout(() => { sweepWelcomes().catch(() => {}); }, 60 * 1000);
+  setInterval(() => { sweepWelcomes().catch(() => {}); }, 60 * 60 * 1000);
 
   // Playbook reminders — run daily at 10am UTC (Mon/Wed/Fri only)
   const PLAYBOOK_INTERVAL_MS = 60 * 60 * 1000; // check every hour

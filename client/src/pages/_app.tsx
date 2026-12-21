@@ -8,6 +8,7 @@ import { BottomTabBar } from '@/components/layout/BottomTabBar';
 import { GetStarted } from '@/components/guide/GetStarted';
 import { GuidePointer } from '@/components/guide/GuidePointer';
 import { NotificationBanner } from '@/components/ui/NotificationBanner';
+import { CallHost } from '@/components/calls/CallHost';
 import { useNativePush } from '@/hooks/useNativePush';
 import { useFreshBuild } from '@/hooks/useFreshBuild';
 import { usePauseWhenHidden } from '@/hooks/usePauseWhenHidden';
@@ -143,6 +144,8 @@ export default function App({ Component, pageProps }: AppProps) {
             onClose={() => setPlusPaywall((s) => ({ ...s, open: false }))}
           />
           <PlusDropMoment />
+          {/* Person-to-person calls: rings on any screen, draws the call full screen. */}
+          <CallHost />
           {!TAB_BAR_HIDDEN.has(router.pathname) && (
             <BottomTabBar floating={TAB_BAR_FLOATING.has(router.pathname)} />
           )}

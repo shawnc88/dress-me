@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { env } from '../config/env';
 import { AppError } from '../middleware/error';
+import { scheduleWelcome } from '../services/welcome';
 import { authenticate } from '../middleware/auth';
 import { sendPasswordResetEmail } from '../services/email';
 import { logger } from '../utils/logger';
@@ -65,6 +66,8 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
       algorithm: 'HS256',
       expiresIn: env.JWT_EXPIRES_IN as any,
     });
+
+    scheduleWelcome(user.id);
 
     res.status(201).json({ user, token });
   } catch (err) {

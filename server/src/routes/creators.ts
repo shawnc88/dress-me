@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { scheduleWelcome } from '../services/welcome';
 import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
@@ -44,6 +45,8 @@ creatorRouter.post('/apply', authenticate, async (req: Request, res: Response, n
       algorithm: 'HS256',
       expiresIn: env.JWT_EXPIRES_IN as any,
     });
+
+    scheduleWelcome(req.user!.userId);
 
     res.status(201).json({ profile, token });
   } catch (err) {
@@ -96,6 +99,8 @@ creatorRouter.post('/onboard', authenticate, async (req: Request, res: Response,
       `${updated.user.displayName || updated.user.username} finished creator setup (${updated.category}).`,
       `Profile: ${env.CLIENT_URL || 'https://bewithme.live'}/profile/${updated.user.username}`,
     ]);
+
+    scheduleWelcome(userId);
 
     res.json({ creator: updated, token });
   } catch (err) {

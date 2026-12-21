@@ -3,11 +3,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Send, Loader2, Smile, Gift } from 'lucide-react';
+import { ArrowLeft, Send, Loader2, Smile, Gift, Phone, PhoneMissed, Video } from 'lucide-react';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import { HaloGlyph } from '@/components/plus/PlusGlyphs';
 import { getGift } from '@/lib/liveEffects/catalog';
 import { connectSocket } from '@/utils/socket';
+import { startCall, type CallKind } from '@/lib/calls';
 
 import { fetchWithTimeout } from '@/utils/api';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -26,6 +27,8 @@ interface Message {
   id: string;
   content: string;
   senderId: string;
+  /** "call" is a call log line written by the server. */
+  type?: string;
   createdAt: string;
   sender: { id: string; username: string; displayName: string; avatarUrl: string | null };
 }
@@ -41,6 +44,8 @@ export default function ChatPage() {
   const [showEmoji, setShowEmoji] = useState(false);
   const [showGift, setShowGift] = useState(false);
   const [giftToast, setGiftToast] = useState('');
+  // Whether I may ring this person, and the reason shown when I may not.
+  const [callRule, setCallRule] = useState<{ allowed: boolean; reason: string | null } | null>(null);
   // The other party's public creator record — the gift affordance only exists
   // when there is somewhere for the money to land.
   const [otherCreator, setOtherCreator] = useState<{ creatorId: string; live: boolean; liveStreamId?: string } | null>(null);
@@ -114,6 +119,31 @@ export default function ChatPage() {
       .catch(() => {});
     return () => { cancelled = true; };
   }, [otherUser?.username]);
+
+  // May I call them? Asked again when a message arrives, because their first
+  // reply is what opens calling.
+  const theirTexts = messages.filter(m => m.senderId !== myUserId && m.type !== 'call').length;
+  useEffect(() => {
+    if (!otherUser?.id) return;
+    const token = localStorage.getItem('token');
+    if (!token) return;
+    let cancelled = false;
+    fetch(`${API_URL}/api/calls/can-call/${otherUser.id}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => { if (!cancelled && d) setCallRule({ allowed: !!d.allowed, reason: d.reason || null }); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [otherUser?.id, theirTexts > 0]);
+
+  function call(kind: CallKind) {
+    if (!otherUser) return;
+    if (callRule && !callRule.allowed) {
+      setGiftToast(callRule.reason || "You can't call this person yet.");
+      setTimeout(() => setGiftToast(''), 3500);
+      return;
+    }
+    startCall(otherUser, kind);
+  }
 
   // Auto-scroll on new messages
   useEffect(() => {
@@ -191,6 +221,27 @@ export default function ChatPage() {
             </div>
           )}
 
+          {otherUser && (
+            <div className={`flex items-center gap-2 flex-shrink-0 ${callRule && !callRule.allowed ? 'opacity-40' : ''}`}>
+              <button
+                type="button"
+                onClick={() => call('audio')}
+                aria-label={`Voice call ${otherUser.displayName}`}
+                className="w-11 h-11 min-w-[44px] rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-gold-400 hover:bg-white/10 active:scale-95 transition-all duration-150 no-select"
+              >
+                <Phone className="w-[18px] h-[18px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => call('video')}
+                aria-label={`Video call ${otherUser.displayName}`}
+                className="w-11 h-11 min-w-[44px] rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-gold-400 hover:bg-white/10 active:scale-95 transition-all duration-150 no-select"
+              >
+                <Video className="w-5 h-5" />
+              </button>
+            </div>
+          )}
+
           {/* neon hairline seam */}
           <div
             className="pointer-events-none absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-brand-500/25 via-accent-violet/30 to-accent-cyan/25"
@@ -213,6 +264,26 @@ export default function ChatPage() {
 
           {messages.map(msg => {
             const isMe = msg.senderId === myUserId;
+            if (msg.type === 'call') {
+              // A call log line reads from where you sit: the caller's
+              // unanswered ring is "No answer", the other side's is "Missed".
+              const unanswered = /^(Missed|Declined)/.test(msg.content);
+              const text = unanswered && isMe ? msg.content.replace(/^Missed/, 'No answer:') : msg.content;
+              const Icon = unanswered ? PhoneMissed : /video/i.test(msg.content) ? Video : Phone;
+              return (
+                <div key={msg.id} className="flex justify-center">
+                  <div className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold ${
+                    /^Missed/.test(msg.content) && !isMe ? 'border-live/40 bg-live/10 text-live' : 'border-white/10 bg-white/[0.05] text-secondary'
+                  }`}>
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{text}</span>
+                    <span className="font-normal opacity-60">
+                      {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                </div>
+              );
+            }
             return (
               <div key={msg.id} className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}>
                 <div
@@ -226,7 +297,7 @@ export default function ChatPage() {
                     boxShadow: '0 4px 16px -4px rgba(245,176,68,0.4)',
                   } : undefined}
                 >
-                  <p className="text-sm leading-relaxed">{msg.content}</p>
+                  <p className="text-sm leading-relaxed whitespace-pre-line">{msg.content}</p>
                   <p className={`text-[11px] mt-1 ${isMe ? 'text-ink-950/60' : 'text-decorative'}`}>
                     {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </p>

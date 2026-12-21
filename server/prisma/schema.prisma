@@ -25,6 +25,8 @@ model User {
   // creators, top gifters, gift walls). The account still logs in and uses
   // the app normally — a curation switch, not a ban.
   hiddenFromPublic Boolean @default(false)
+  // Person-to-person calls: off means nobody can ring this account.
+  allowCalls    Boolean  @default(true)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -1177,6 +1179,23 @@ model Conversation {
   @@index([lastAt])
 }
 
+// A person-to-person voice or video call. One LiveKit room per call.
+model Call {
+  id         String    @id @default(cuid())
+  callerId   String
+  calleeId   String
+  kind       String    // "video" | "audio"
+  // RINGING -> ACTIVE -> ENDED, or RINGING -> DECLINED | MISSED | CANCELED
+  status     String    @default("RINGING")
+  roomName   String    @unique
+  createdAt  DateTime  @default(now())
+  answeredAt DateTime?
+  endedAt    DateTime?
+
+  @@index([callerId, status])
+  @@index([calleeId, status])
+}
+
 model DirectMessage {
   id             String       @id @default(cuid())
   conversationId String
@@ -1184,6 +1203,10 @@ model DirectMessage {
   senderId       String
   sender         User         @relation("MessageSender", fields: [senderId], references: [id])
   content        String
+  // "text" for what a person typed. "call" for a call log line and "welcome"
+  // for the house account's first message, so each can be drawn and counted
+  // on its own.
+  type           String       @default("text")
   read           Boolean      @default(false)
   createdAt      DateTime     @default(now())
 

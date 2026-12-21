@@ -1,6 +1,7 @@
 import Head from 'next/head';
 import { Layout } from '@/components/layout/Layout';
 import { NotificationSettings } from '@/features/growth/NotificationSettings';
+import { CallSettings } from '@/components/calls/CallSettings';
 
 export default function NotificationSettingsPage() {
   return (
@@ -10,6 +11,7 @@ export default function NotificationSettingsPage() {
       </Head>
       <div className="max-w-[630px] mx-auto px-4 py-8">
         <NotificationSettings />
+        <CallSettings />
       </div>
     </Layout>
   );
