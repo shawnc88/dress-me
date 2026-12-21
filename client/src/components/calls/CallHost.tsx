@@ -78,6 +78,13 @@ function RoundButton({
   );
 }
 
+/** Live audio and video need WebRTC, which the Mac build of the app's built-in browser lacks. */
+function canDoCalls() {
+  return typeof window !== 'undefined'
+    && typeof window.RTCPeerConnection !== 'undefined'
+    && !!navigator.mediaDevices?.getUserMedia;
+}
+
 export function CallHost() {
   const [session, setSession] = useState<Session | null>(null);
   const [notice, setNotice] = useState('');
@@ -256,6 +263,10 @@ export function CallHost() {
   useEffect(() => {
     return onStartCall(async ({ other, kind }) => {
       if (sessionRef.current) return;
+      if (!canDoCalls()) {
+        say("Calls don't work in this version of the app. Use your phone, or open bewithme.live in Safari or Chrome.");
+        return;
+      }
       // Hold the slot at once so a double tap can't place two calls.
       update({ id: '', kind, other, phase: 'outgoing' });
       try {
@@ -279,6 +290,9 @@ export function CallHost() {
 
   const ring = useCallback((call: CallInfo) => {
     if (sessionRef.current) return;
+    // A device that can't carry a call stays quiet, so answering here can't
+    // cut off a call that is also ringing on the person's phone.
+    if (!canDoCalls()) return;
     update({ ...call, phase: 'incoming' });
     stopRingRef.current = startRing('incoming');
   }, [update]);
