@@ -171,6 +171,8 @@ interface LiveTabProps {
   onNote: (text: string) => void;
 }
 
+const pictured = (s: Show) => !!s.thumbnailUrl;
+
 /** The Live tab while nobody is live: the next start time as a poster, then things to watch. */
 export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, onNote }: LiveTabProps) {
   const [at, setAt] = useState(0);
@@ -192,7 +194,7 @@ export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, on
               style={shows.length > 1 ? { touchAction: 'pan-x pan-y' } : undefined}
               onScroll={(e) => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
             >
-              {shows.map((s) => <RemindPoster key={s.id} show={s} topGap={71} onNote={onNote} className="w-full flex-none snap-center" />)}
+              {shows.map((s) => <RemindPoster key={s.id} show={s} topGap={!pictured(s) && shows.some(pictured) ? 202 : 71} onNote={onNote} className="w-full flex-none snap-center" />)}
             </div>
             {shows.length > 1 && (
               <p className="flex justify-center gap-2 pt-3" aria-label={`Show ${at + 1} of ${shows.length}`}>
