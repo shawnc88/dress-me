@@ -1,6 +1,16 @@
 import { prisma } from '../utils/prisma';
 import { sendPushToUser } from './pushNotifications';
 
+/**
+ * Realtime copy for anyone with the app open: the banner shows at once instead
+ * of on its next poll. Lazy import avoids a cycle with index.ts.
+ */
+export function emitNotifications(rows: { userId: string }[]): void {
+  import('../index')
+    .then(({ io }) => rows.forEach((row) => io.to(`user:${row.userId}`).emit('notification:new', row)))
+    .catch(() => {});
+}
+
 export async function createNotification(params: {
   userId: string;
   type: string;
@@ -28,11 +38,7 @@ export async function createNotification(params: {
     url: params.url || '/',
   }).catch(() => {});
 
-  // Realtime copy for anyone with the app open: the banner shows at once
-  // instead of on its next poll. Lazy import avoids a cycle with index.ts.
-  import('../index')
-    .then(({ io }) => io.to(`user:${params.userId}`).emit('notification:new', notification))
-    .catch(() => {});
+  emitNotifications([notification]);
 
   return notification;
 }

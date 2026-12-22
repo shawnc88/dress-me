@@ -2,53 +2,35 @@ import { prisma } from '../utils/prisma';
 import { sendPushToUser } from './pushNotifications';
 import { logger } from '../utils/logger';
 import { alertOwners } from './ownerAlerts';
+import { emitNotifications } from './notifications';
+import { liveAlertData, preferencesAllow } from './liveAlerts';
 
 // ─── Check if notification should be sent ───────────────────────
 
+const DEDUPE_MS = 5 * 60 * 1000;
+
+/**
+ * Preferences, quiet hours, then dedupe: the same type to the same person at
+ * most once per window. With a streamId the dedupe is about that room only, so
+ * two creators close together are two alerts.
+ */
 async function shouldSend(
   userId: string,
   type: string,
+  { streamId, windowMs = DEDUPE_MS }: { streamId?: string; windowMs?: number } = {},
 ): Promise<boolean> {
-  // Check user preferences
   const prefs = await prisma.notificationPreference.findUnique({ where: { userId } });
-  if (prefs) {
-    const prefMap: Record<string, boolean> = {
-      creator_live: prefs.creatorLive,
-      creator_reel: prefs.creatorReel,
-      creator_story: prefs.creatorStory,
-      like: prefs.likes,
-      comment: prefs.comments,
-      follow: prefs.follows,
-      gift: prefs.gifts,
-      mention: prefs.mentions,
-      streak_reminder: prefs.streakReminder,
-      comeback_alert: prefs.comebackAlert,
-    };
-    if (prefMap[type] === false) return false;
+  if (!preferencesAllow(prefs, type)) return false;
 
-    // Check quiet hours
-    if (prefs.quietHoursStart != null && prefs.quietHoursEnd != null) {
-      const hour = new Date().getUTCHours();
-      if (prefs.quietHoursStart <= prefs.quietHoursEnd) {
-        if (hour >= prefs.quietHoursStart && hour < prefs.quietHoursEnd) return false;
-      } else {
-        // Wraps midnight (e.g., 22-7)
-        if (hour >= prefs.quietHoursStart || hour < prefs.quietHoursEnd) return false;
-      }
-    }
-  }
-
-  // Dedupe: don't send same type to same user within 5 minutes
   const recent = await prisma.notificationDelivery.findFirst({
     where: {
       userId,
       notificationType: type,
-      sentAt: { gt: new Date(Date.now() - 5 * 60 * 1000) },
+      sentAt: { gt: new Date(Date.now() - windowMs) },
+      ...(streamId ? { data: { path: ['streamId'], equals: streamId } } : {}),
     },
   });
-  if (recent) return false;
-
-  return true;
+  return !recent;
 }
 
 // ─── Record delivery ────────────────────────────────────────────
@@ -66,11 +48,15 @@ async function recordDelivery(userId: string, type: string, title: string, body:
 // this many installed devices it falls back to followers + RSVPs so it never
 // turns into spam at scale.
 const GO_LIVE_BROADCAST_MAX_DEVICES = 500;
+const PUSHES_AT_ONCE = 10;
 
 export async function notifyCreatorLive(creatorId: string, creatorName: string, streamTitle: string, streamId: string) {
   const creator = await prisma.creatorProfile.findUnique({
     where: { id: creatorId },
-    select: { userId: true, user: { select: { hiddenFromPublic: true } } },
+    select: {
+      userId: true,
+      user: { select: { hiddenFromPublic: true, username: true, displayName: true, avatarUrl: true } },
+    },
   });
   const creatorUserId = creator?.userId;
 
@@ -84,7 +70,9 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
     where: { streamId },
     select: { userId: true },
   }).catch(() => [] as { userId: string }[]);
-  const fans = new Set([...follows.map(f => f.followerId), ...rsvps.map(r => r.userId)]);
+  const followers = new Set(follows.map(f => f.followerId));
+  const going = new Set(rsvps.map(r => r.userId));
+  const fans = new Set([...followers, ...going]);
 
   // Everyone else with the app installed. Skipped for hidden (test/review)
   // accounts, whose rooms should not page real people.
@@ -113,30 +101,75 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
     blocks.forEach(b => { skip.add(b.blockerId); skip.add(b.blockedId); });
   }
 
-  const recipients = [...new Set([...fans, ...everyone])].filter(id => !skip.has(id));
+  const candidates = [...new Set([...fans, ...everyone])].filter(id => !skip.has(id));
 
-  let sent = 0;
-  for (const userId of recipients) {
-    if (await shouldSend(userId, 'creator_live')) {
-      const title = fans.has(userId) ? `${creatorName} is LIVE!` : `${creatorName} just went live`;
-      const body = streamTitle;
-      await sendPushToUser(userId, { title, body, url: `/stream/${streamId}` });
-      // In-app bell row too — push permission is optional, the bell is not.
-      // Raw create (not createNotification) so we don't double-send the push.
-      await prisma.notification.create({
-        data: { userId, type: 'stream_live', title, body, data: { streamId, creatorId } },
-      }).catch(() => {});
-      await recordDelivery(userId, 'creator_live', title, body, { streamId, creatorId });
-      sent++;
+  // One alert per room per person, however often the broadcast drops and comes
+  // back. Follows and RSVPs can outlive an account, so check it still exists.
+  const [people, prefs, alerted] = await Promise.all([
+    prisma.user.findMany({ where: { id: { in: candidates }, deletedAt: null }, select: { id: true } }),
+    prisma.notificationPreference.findMany({ where: { userId: { in: candidates } } }),
+    prisma.notificationDelivery.findMany({
+      where: {
+        userId: { in: candidates },
+        notificationType: 'creator_live',
+        data: { path: ['streamId'], equals: streamId },
+      },
+      select: { userId: true },
+    }),
+  ]);
+  const prefsOf = new Map(prefs.map(p => [p.userId, p]));
+  const already = new Set(alerted.map(d => d.userId));
+  const recipients = people
+    .map(p => p.id)
+    .filter(id => !already.has(id) && preferencesAllow(prefsOf.get(id), 'creator_live'));
+
+  if (recipients.length > 0) {
+    const live = liveAlertData(
+      { id: streamId, title: streamTitle, creatorId },
+      creator && { userId: creator.userId, ...creator.user },
+      creatorName,
+    );
+    const titleFor = (id: string) => (fans.has(id) ? `${creatorName} is live now` : `${creatorName} just went live`);
+
+    // Everyone's row in one write, then the open apps, then the phones. A push
+    // can take a second each, and the drop-down must not wait in that line.
+    const rows = await prisma.notification.createManyAndReturn({
+      data: recipients.map(userId => ({
+        userId,
+        type: 'stream_live',
+        title: titleFor(userId),
+        body: streamTitle,
+        data: { ...live, follows: followers.has(userId), going: going.has(userId) },
+      })),
+    });
+    emitNotifications(rows);
+    await prisma.notificationDelivery.createMany({
+      data: recipients.map(userId => ({
+        userId,
+        notificationType: 'creator_live',
+        title: titleFor(userId),
+        body: streamTitle,
+        data: { streamId, creatorId },
+      })),
+    });
+    for (let i = 0; i < recipients.length; i += PUSHES_AT_ONCE) {
+      await Promise.allSettled(
+        recipients.slice(i, i + PUSHES_AT_ONCE).map(userId =>
+          sendPushToUser(userId, { title: titleFor(userId), body: streamTitle, url: `/stream/${streamId}` }),
+        ),
+      );
     }
   }
-  logger.info(`Smart push: creator_live for ${creatorName} sent to ${sent}/${recipients.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
+  logger.info(`Smart push: creator_live for ${creatorName} sent to ${recipients.length}/${candidates.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
 }
 
 // T-minus-15 reminder for scheduled shows. Swept every 5 minutes from
 // index.ts: each stream sits in the [10m, 15m) window for exactly one sweep
-// (the 5-min NotificationDelivery dedup absorbs boundary double-hits and
-// restarts). RSVPs + followers, quiet hours honored via shouldSend.
+// (the per-show dedup absorbs boundary double-hits and restarts). RSVPs +
+// followers, quiet hours honored via shouldSend. Recorded as its own type, so
+// the reminder never uses up the real go-live alert.
+const SOON_DEDUPE_MS = 10 * 60 * 1000;
+
 export async function notifyShowsStartingSoon() {
   const now = Date.now();
   const upcoming = await prisma.stream.findMany({
@@ -167,15 +200,15 @@ export async function notifyShowsStartingSoon() {
     const recipients = [...new Set([...rsvps.map(r => r.userId), ...follows.map(f => f.followerId)])];
     let sent = 0;
     for (const uid of recipients) {
-      if (await shouldSend(uid, 'creator_live')) {
+      if (await shouldSend(uid, 'creator_live_soon', { streamId: s.id, windowMs: SOON_DEDUPE_MS })) {
         const title = `${name} is due to go live in 15 minutes`;
         const body = s.title;
         const url = `/class/${s.id}`; // landing works logged-out + flips to Join at go-live
         await sendPushToUser(uid, { title, body, url });
         await prisma.notification.create({
-          data: { userId: uid, type: 'stream_live', title, body, data: { streamId: s.id, creatorId: s.creatorId } },
+          data: { userId: uid, type: 'stream_live', title, body, data: { kind: 'soon', streamId: s.id, creatorId: s.creatorId } },
         }).catch(() => {});
-        await recordDelivery(uid, 'creator_live', title, body, { streamId: s.id });
+        await recordDelivery(uid, 'creator_live_soon', title, body, { streamId: s.id });
         sent++;
       }
     }
