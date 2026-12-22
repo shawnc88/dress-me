@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Layout } from '@/components/layout/Layout';
 import { DollarSign, TrendingUp, Gift, ArrowRight, ChevronDown, Clock, CheckCircle2, XCircle } from 'lucide-react';
+import { GIFT_HOLD_DAYS } from '@/lib/money';
 import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -37,10 +38,11 @@ interface PayoutInfo {
   savedHandle: string | null;
   balance: number;
   payoutRate: number;
-  /** Off-live gifts sit in a 14-day hold; these land with the gifting
-   *  expansion, so every read of them is optional. */
+  /** Gifts wait out a hold before they can be withdrawn. Optional: an older
+   *  server may not send these. */
   heldThreads?: number;
   nextClearAt?: string | null;
+  holdDays?: number;
   clearingCents?: number;
   clearsAt?: string | null;
 }
@@ -124,6 +126,8 @@ export default function EarningsPage() {
       ? Math.round((payouts.clearingCents / 100) * rate)
       : 0;
   const clearsAt = payouts?.nextClearAt || payouts?.clearsAt || null;
+  const holdDays = payouts?.holdDays ?? GIFT_HOLD_DAYS;
+  const pendingUsd = Math.min(heldThreads, payouts?.balance ?? 0) / rate;
   const balanceUsd = payouts ? Math.max(0, payouts.balance - heldThreads) / rate : 0;
   const hasPending = !!payouts?.requests.some(r => r.status === 'PENDING');
   const canRequest = balanceUsd >= 10 && !hasPending && handle.trim().length >= 3;
@@ -192,10 +196,13 @@ export default function EarningsPage() {
 
         {/* Summary cards */}
         <div className="grid grid-cols-2 gap-3">
-          <StatCard icon={DollarSign} label="Paid Out" value={`$${(data?.totalEarningsUsd || 0).toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={0} />
-          <StatCard icon={Gift} label="Total Gifts" value={String(data?.totalGifts || 0)} color="text-accent-amber" chip="bg-accent-amber/10" border="border-white/[0.08] hover:border-accent-amber/40" hairline="via-accent-amber/40" delay={70} />
-          <StatCard icon={TrendingUp} label="Streams" value={String(data?.totalStreams || 0)} color="text-accent-cyan" chip="bg-accent-cyan/10" border="border-white/[0.08] hover:border-accent-cyan/40" hairline="via-accent-cyan/40" delay={140} />
-          <StatCard icon={DollarSign} label="Available" value={`$${balanceUsd.toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={210} />
+          <StatCard icon={DollarSign} label="Available" value={`$${balanceUsd.toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={0} />
+          <StatCard icon={Clock} label="Pending" value={`$${pendingUsd.toFixed(2)}`} color="text-accent-amber" chip="bg-accent-amber/10" border="border-white/[0.08] hover:border-accent-amber/40" hairline="via-accent-amber/40" delay={70} />
+          <StatCard icon={DollarSign} label="Paid Out" value={`$${(data?.totalEarningsUsd || 0).toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={140} />
+          <StatCard icon={Gift} label="Total Gifts" value={String(data?.totalGifts || 0)} color="text-accent-amber" chip="bg-accent-amber/10" border="border-white/[0.08] hover:border-accent-amber/40" hairline="via-accent-amber/40" delay={210} />
+          <div className="col-span-2">
+            <StatCard icon={TrendingUp} label="Streams" value={String(data?.totalStreams || 0)} color="text-accent-cyan" chip="bg-accent-cyan/10" border="border-white/[0.08] hover:border-accent-cyan/40" hairline="via-accent-cyan/40" delay={280} />
+          </div>
         </div>
 
         {/* ─── Payout request ─── */}
@@ -210,14 +217,14 @@ export default function EarningsPage() {
               {FIRST_PAYOUT_DATE ? (
                 <>Next payout run: <span className="text-white font-semibold">{FIRST_PAYOUT_DATE}</span> — sent personally via Wise or Payoneer. Every dollar is tracked.</>
               ) : (
-                <>Payouts are sent by hand via Wise or Payoneer. Request anytime over $10.</>
+                <>Payouts are sent by hand via Wise or Payoneer. Request anytime you have $10 or more available.</>
               )}
             </p>
             {heldThreads > 0 && (
               <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-tertiary">
                 <Clock className="w-3 h-3 flex-shrink-0" />
-                On hold &middot; {heldThreads.toLocaleString()} Threads
-                {clearsAt ? ` · clears ${new Date(clearsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}
+                Pending &middot; {heldThreads.toLocaleString()} Threads
+                {clearsAt ? ` · next gifts clear ${new Date(clearsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}
               </p>
             )}
           </div>
@@ -269,7 +276,7 @@ export default function EarningsPage() {
                 {requesting ? 'Requesting…' : `Request payout · $${balanceUsd.toFixed(2)}`} <ArrowRight className="w-4 h-4" />
               </motion.button>
               {balanceUsd < 10 && (
-                <p className="text-tertiary text-[11px] text-center">Minimum payout is $10.00 — you&apos;re at ${balanceUsd.toFixed(2)}. Keep the room loud.</p>
+                <p className="text-tertiary text-[11px] text-center">Minimum payout is $10.00 — you have ${balanceUsd.toFixed(2)} available{pendingUsd > 0 ? ` and $${pendingUsd.toFixed(2)} still pending` : ''}. Keep the room loud.</p>
               )}
             </>
           )}
@@ -357,7 +364,7 @@ export default function EarningsPage() {
             aria-hidden
           />
           <p className="text-accent-green/80 text-[11px] font-semibold uppercase tracking-[0.28em] mb-1">How payouts work</p>
-          <p className="text-tertiary text-xs">210 threads = $1.00 USD — the full rate, no fee on gifts &middot; Minimum payout: $10 &middot; Paid by hand via Wise or Payoneer &middot; Gifts sent off stage clear after 14 days</p>
+          <p className="text-tertiary text-xs">210 threads = $1.00 USD — the full rate, no fee on gifts &middot; Minimum payout: $10 &middot; Paid by hand via Wise or Payoneer &middot; New gifts show as pending first and become available {holdDays} days after they&apos;re sent</p>
         </div>
       </div>
     </Layout>

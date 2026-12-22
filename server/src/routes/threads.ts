@@ -6,7 +6,11 @@ import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
-import { verifyAppleTransaction } from '../services/appleIap';
+import { assertAppleTransactionAllowed, verifyAppleTransaction } from '../services/appleIap';
+import { creditCoinPurchase } from '../services/coinPurchases';
+import { applePaymentKey, openPayoutReview } from '../services/paymentLedger';
+import { handleStripeWebhook } from '../services/stripeEvents';
+import { serializable } from '../utils/serializable';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { notifyGiftReceived } from '../services/notifications';
 import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue'; // 210 threads = $1
@@ -21,15 +25,12 @@ import {
 } from '../utils/gifts';
 import { getViewerFlair } from '../services/viewerFlair';
 import { sendModerationAlert } from '../services/email';
-import { OFFLIVE_HOLD_DAYS, handlePlusStripeEvent, isPlus, scoreMultiplierFor } from '../services/plus';
-// Wave 2: gifted Plus / sponsored seats are one-time payments that land on
-// this same signed webhook, and the iOS gift rail is a CONSUMABLE verified
-// through the coin path below.
+import { OFFLIVE_HOLD_DAYS, isPlus, scoreMultiplierFor } from '../services/plus';
+// The iOS gift rail is a CONSUMABLE verified through the coin path below.
 import {
   APPLE_PLUS_GIFT_PRODUCT,
   APPLE_SEAT_GIFT_PRODUCT,
   createPlusGrant,
-  handleGiftStripeEvent,
 } from '../services/plusGifts';
 
 export const threadRouter = Router();
@@ -67,7 +68,7 @@ const THREAD_PACKAGES: CoinPackage[] = [
 const LEGACY_PACKAGE_MAP: Record<string, CoinPackage> = {};
 THREAD_PACKAGES.forEach(p => { LEGACY_PACKAGE_MAP[p.id] = p; });
 
-/** Threads a creator has received but can't withdraw yet (off-live hold). */
+/** Threads a creator has received but can't withdraw yet (gift hold). */
 async function heldThreadsFor(
   creatorId: string,
   client: { gift: { aggregate: Function; findFirst: Function } } = prisma as any,
@@ -240,7 +241,13 @@ threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response
       throw new AppError(403, 'Transaction verification failed');
     }
 
-    const { transactionId, originalTransactionId, productId } = verifiedTx;
+    const { transactionId, productId } = verifiedTx;
+    const userId = req.user!.userId;
+    const paymentKey = applePaymentKey(transactionId);
+    const buyer = await prisma.user.findUnique({ where: { id: userId }, select: { username: true } });
+    if (!buyer) throw new AppError(404, 'User not found');
+    assertAppleTransactionAllowed(verifiedTx, buyer);
+    const quantity = Math.max(1, verifiedTx.quantity || 1);
 
     // ─── Gift consumables ride this same verified path ──────────────────
     // Apple has no gift-subscription API (StoreKit gifting covers apps, not
@@ -251,19 +258,25 @@ threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response
       // Was this exact transaction already converted? (Same idempotency
       // question the coin path asks of ThreadPurchase.)
       const already = await prisma.plusGrant.findUnique({
-        where: { stripeSessionId: `apple_${transactionId}` },
+        where: { stripeSessionId: paymentKey },
         select: { id: true },
       });
       const grant = await createPlusGrant({
-        granterId: req.user!.userId,
+        granterId: userId,
         // Apple tells us nothing about a recipient, so the buyer gets the
         // code and shares it themselves.
         recipientUserId: null,
         months: 1,
         provider: 'APPLE_IAP',
-        paymentRef: `apple_${transactionId}`,
+        paymentRef: paymentKey,
       });
-      logger.info(`Apple IAP Plus gift: user=${req.user!.userId}, grant=${grant.id}, txId=${transactionId}`);
+      // An existing grant comes back as-is, claim code included: only its
+      // buyer may see it.
+      if (grant.granterId !== userId) {
+        throw new AppError(409, 'This purchase was already used on another account.')
+          .withCode('PAYMENT_ALREADY_USED');
+      }
+      logger.info(`Apple IAP Plus gift: user=${userId}, grant=${grant.id}, txId=${transactionId}`);
       return res.json({
         plusGift: true,
         claimCode: grant.claimCode,
@@ -287,141 +300,31 @@ threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response
       throw new AppError(400, `Invalid product: ${productId}`);
     }
 
-    // Idempotency: check if this transaction was already credited
-    const existingPurchase = await prisma.threadPurchase.findFirst({
-      where: { stripePaymentId: `apple_${transactionId}` },
+    const total = threads * quantity;
+    const result = await creditCoinPurchase({
+      userId,
+      threads: total,
+      amountCents: 0, // Apple handles pricing; we don't know exact amount after Apple's cut
+      provider: 'APPLE_IAP',
+      paymentKey,
+      productId,
+      environment: verifiedTx.environment,
     });
-    if (existingPurchase) {
-      // Already credited — return current balance
-      const user = await prisma.user.findUnique({
-        where: { id: req.user!.userId },
-        select: { threadBalance: true },
-      });
-      return res.json({ balance: user?.threadBalance || 0, duplicate: true });
+    if (result.duplicate) {
+      return res.json({ balance: result.balance, duplicate: true });
     }
 
-    // Credit threads atomically
-    const user = await prisma.user.update({
-      where: { id: req.user!.userId },
-      data: { threadBalance: { increment: threads } },
-      select: { threadBalance: true },
-    });
-
-    await prisma.threadPurchase.create({
-      data: {
-        userId: req.user!.userId,
-        threads,
-        amountCents: 0, // Apple handles pricing; we don't know exact amount after Apple's cut
-        stripePaymentId: `apple_${transactionId}`, // reuse field for idempotency
-        status: 'completed',
-      },
-    });
-
-    logger.info(`Apple IAP thread purchase: user=${req.user!.userId}, product=${productId}, threads=${threads}, txId=${transactionId}`);
-    res.json({ balance: user.threadBalance, threads });
+    logger.info(`Apple IAP thread purchase: user=${userId}, product=${productId}, threads=${total}, txId=${transactionId}`);
+    res.json({ balance: result.balance, threads: total });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/threads/webhook — Stripe webhook for payment confirmation
-threadRouter.post('/webhook', async (req: Request, res: Response) => {
-  if (!stripe) return res.status(503).json({ error: 'Stripe not configured' });
-
-  let event: Stripe.Event;
-
-  if (env.STRIPE_WEBHOOK_SECRET) {
-    const sig = req.headers['stripe-signature'] as string;
-    try {
-      event = stripe.webhooks.constructEvent(req.body, sig, env.STRIPE_WEBHOOK_SECRET);
-    } catch (err: any) {
-      logger.error(`Stripe webhook signature verification failed: ${err.message}`);
-      return res.status(400).json({ error: 'Webhook signature failed' });
-    }
-  } else if (env.NODE_ENV === 'production') {
-    logger.error('STRIPE_WEBHOOK_SECRET not configured in production — rejecting webhook');
-    return res.status(500).json({ error: 'Webhook secret not configured' });
-  } else {
-    // Dev mode — parse directly
-    event = req.body;
-  }
-
-  // Idempotency check — skip if already processed
-  const eventId = event.id;
-  if (eventId) {
-    const existing = await prisma.webhookEventLog.findUnique({ where: { id: eventId } });
-    if (existing) {
-      logger.info(`Thread webhook event ${eventId} already processed, skipping`);
-      return res.json({ received: true, duplicate: true });
-    }
-  }
-
-  // Plus subscription events may land on EITHER configured Stripe endpoint.
-  // Both routes share the WebhookEventLog guard, so handling Plus here too is
-  // idempotent and means a single-endpoint Stripe config still works.
-  try {
-    const plusHandled = await handlePlusStripeEvent(event);
-    if (plusHandled) {
-      if (eventId) {
-        await prisma.webhookEventLog.create({
-          data: { id: eventId, provider: 'stripe', eventType: event.type },
-        }).catch(() => {});
-      }
-      return res.json({ received: true, plus: true });
-    }
-
-    // Gifted Plus / sponsored seats (metadata.kind 'plus_gift' | 'seat_gift').
-    // Same reason as above: either configured endpoint may receive them, and
-    // the grant writers are idempotent on the Checkout session id.
-    const giftHandled = await handleGiftStripeEvent(event);
-    if (giftHandled) {
-      if (eventId) {
-        await prisma.webhookEventLog.create({
-          data: { id: eventId, provider: 'stripe', eventType: event.type },
-        }).catch(() => {});
-      }
-      return res.json({ received: true, gift: true });
-    }
-  } catch (err: any) {
-    logger.error(`Plus webhook branch error: ${err?.message || err}`);
-  }
-
-  if (event.type === 'checkout.session.completed') {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const userId = session.metadata?.userId;
-    const threads = Number(session.metadata?.threads);
-    const packageId = session.metadata?.packageId;
-
-    if (userId && threads > 0) {
-      logger.info(`Stripe payment complete: user=${userId}, threads=${threads}, package=${packageId}`);
-
-      await prisma.user.update({
-        where: { id: userId },
-        data: { threadBalance: { increment: threads } },
-      });
-
-      await prisma.threadPurchase.create({
-        data: {
-          userId,
-          threads,
-          amountCents: session.amount_total || 0,
-          stripePaymentId: session.payment_intent as string,
-          status: 'completed',
-        },
-      });
-
-      logger.info(`Threads credited: ${threads} to user ${userId}`);
-    }
-  }
-
-  // Record processed event for idempotency
-  if (eventId) {
-    await prisma.webhookEventLog.create({
-      data: { id: eventId, provider: 'stripe', eventType: event.type },
-    }).catch(() => {}); // Ignore if already exists (race)
-  }
-
-  res.json({ received: true });
+// POST /api/threads/webhook — Stripe. Same dispatcher as the fan-subscription
+// webhook URL, so either endpoint may receive any event.
+threadRouter.post('/webhook', (req: Request, res: Response, next: NextFunction) => {
+  handleStripeWebhook(req, res).catch(next);
 });
 
 // ─── POST /api/threads/gift ───────────────────────────────────────────────
@@ -525,13 +428,14 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
     // is live. SCORE only — `threads` (the payout number) is never doubled.
     const scoreMultiplier = await scoreMultiplierFor(senderId, creator);
 
-    const holdUntil = isOffLive
-      ? new Date(Date.now() + OFFLIVE_HOLD_DAYS * 24 * 60 * 60 * 1000)
-      : null;
+    // Every gift clears a hold before it can be withdrawn, so a payment that
+    // gets refunded or disputed is noticed first.
+    const holdDays = isOffLive ? OFFLIVE_HOLD_DAYS : env.LIVE_HOLD_DAYS;
+    const holdUntil = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
 
     // Atomic balance check + deduction inside Serializable transaction
     // Prevents race condition where concurrent gifts overdraft balance
-    const { sender, gift } = await prisma.$transaction(async (tx) => {
+    const { sender, gift } = await serializable(async (tx) => {
       const user = await tx.user.findUnique({
         where: { id: senderId },
         select: { threadBalance: true, displayName: true, username: true, avatarUrl: true },
@@ -571,7 +475,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
       });
 
       return { sender: user, gift: created };
-    }, { isolationLevel: 'Serializable' });
+    });
 
     // Persist gift message in chat history (only when there IS a stream —
     // an off-live gift is a chat-less record).
@@ -803,18 +707,20 @@ threadRouter.post('/request-payout', authenticate, async (req: Request, res: Res
   try {
     const { method, handle } = payoutRequestSchema.parse(req.body ?? {});
 
-    const result = await prisma.$transaction(async (tx) => {
+    const result = await serializable(async (tx) => {
       const creator = await tx.creatorProfile.findUnique({
         where: { userId: req.user!.userId },
+        include: { user: { select: { username: true } } },
       });
-      if (!creator) throw new AppError(403, 'Creator profile required');
+      // A token can outlive its account.
+      if (!creator || creator.user?.username.startsWith('deleted_')) throw new AppError(403, 'Creator profile required');
 
       const pending = await tx.payoutRequest.findFirst({
         where: { creatorId: creator.id, status: 'PENDING' },
       });
       if (pending) throw new AppError(409, 'You already have a payout on the way — it will be paid in the next batch.');
 
-      // Off-live gifts hold for OFFLIVE_HOLD_DAYS before they can leave the
+      // Gifts hold for LIVE_HOLD_DAYS / OFFLIVE_HOLD_DAYS before they leave the
       // building (anti-laundering). Held Threads stay on the balance and are
       // simply not withdrawable yet.
       const { heldThreads, nextClearAt } = await heldThreadsFor(creator.id, tx as any);
@@ -834,7 +740,10 @@ threadRouter.post('/request-payout', authenticate, async (req: Request, res: Res
       const amountCents = Math.round(payoutUsd * 100);
 
       const request = await tx.payoutRequest.create({
-        data: { creatorId: creator.id, amountCents, threads: threadsToDeduct, method, handle },
+        data: {
+          creatorId: creator.id, amountCents, threads: threadsToDeduct, method, handle,
+          ...(await openPayoutReview(tx, creator.id)),
+        },
       });
 
       await tx.creatorProfile.update({
@@ -847,13 +756,14 @@ threadRouter.post('/request-payout', authenticate, async (req: Request, res: Res
       });
 
       return { request, payoutUsd: payoutUsd.toFixed(2), threadsDeducted: threadsToDeduct };
-    }, { isolationLevel: 'Serializable' });
+    });
 
     // Alert the owner — payouts are settled by hand at this scale.
     sendModerationAlert('New payout request', [
       `Amount: $${result.payoutUsd}`,
       `Method: ${method} → ${handle}`,
       `Request: ${result.request.id}`,
+      ...(result.request.needsReview ? ['Needs review first: some gifts came from refunded or disputed payments.'] : []),
       'Mark it paid in /admin/payouts once the transfer is sent.',
     ]).catch(() => {});
 
@@ -889,10 +799,11 @@ threadRouter.get('/payouts', authenticate, async (req: Request, res: Response, n
       savedMethod: creator.payoutMethod,
       savedHandle: creator.payoutHandle,
       balance: creator.threadBalance,
-      // Additive: off-live gifts clearing their 14-day hold. withdrawable is
+      // Additive: gifts still clearing their hold. withdrawable is
       // what a payout request can actually take today.
       heldThreads: held.heldThreads,
       nextClearAt: held.nextClearAt,
+      holdDays: Math.max(env.LIVE_HOLD_DAYS, OFFLIVE_HOLD_DAYS),
       withdrawable: Math.max(0, creator.threadBalance - held.heldThreads),
       payoutRate: CREATOR_PAYOUT_RATE,
     });

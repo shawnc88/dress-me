@@ -1,5 +1,7 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
+import { serializable } from '../utils/serializable';
+import { env } from '../config/env';
 import { GIFT_PRICE_BY_TYPE, largestGiftWithin } from '../utils/gifts';
 import { isPlus, scoreMultiplierFor } from './plus';
 import { getSubscriptionBadge } from './streaming/chat';
@@ -362,7 +364,7 @@ export async function chipIn(poolId: string, userId: string, threads: number): P
   // Money: the clamp, the debit and the escrow all inside one Serializable
   // transaction — the same shape /api/threads/gift uses, so two fans racing
   // for the last 40 Threads can never overfill the pool or overdraft.
-  const { contributed, raised, balance } = await prisma.$transaction(
+  const { contributed, raised, balance } = await serializable(
     async (tx) => {
       const fresh = await tx.giftPool.findUnique({
         where: { id: poolId },
@@ -407,7 +409,6 @@ export async function chipIn(poolId: string, userId: string, threads: number): P
 
       return { contributed: amount, raised: updated.raised, balance: debited.threadBalance };
     },
-    { isolationLevel: 'Serializable' },
   );
 
   // Fires IMMEDIATELY on reaching the target — never waits for 0:00.
@@ -491,19 +492,6 @@ async function firePool(poolId: string, mode: 'full' | 'partial'): Promise<Seria
   });
   if (!creator) return null;
 
-  // What are we actually sending? A full pool sends its target gift; a
-  // partial one converts to the largest gift the room could afford.
-  let giftType = pool.giftType;
-  let giftTotal = pool.target;
-  if (mode === 'partial') {
-    const best = largestGiftWithin(pool.raised);
-    if (!best) return null; // below the cheapest gift — caller refunds instead
-    giftType = best.giftType;
-    giftTotal = best.threads;
-  }
-
-  const alloc = allocateProRata(totals, giftTotal);
-
   // Double Impact rides each contributor's OWN entitlement (score only —
   // `threads` is the payout number and is never doubled).
   const multipliers = new Map<string, number>();
@@ -511,57 +499,76 @@ async function firePool(poolId: string, mode: 'full' | 'partial'): Promise<Seria
     multipliers.set(userId, await scoreMultiplierFor(userId, creator));
   }
 
-  const giftIds: string[] = [];
-  try {
-    await prisma.$transaction(
-      async (tx) => {
-        // Re-read under the lock: an expiry tick and a final chip can race.
-        const fresh = await tx.giftPool.findUnique({ where: { id: poolId }, select: { status: true } });
-        if (!fresh || fresh.status !== 'OPEN') {
-          throw new PoolError(409, 'Pool already resolved', 'POOL_RESOLVED');
-        }
+  const fired = await serializable(async (tx) => {
+    // Claim the pool FIRST, then count the chips. A chip writes this same row,
+    // so one landing right now either is counted here or finds the pool closed.
+    const claimed = await tx.giftPool.updateMany({
+      where: { id: poolId, status: 'OPEN' },
+      data: { status: 'FIRED' },
+    });
+    if (claimed.count === 0) return null;
+    const chips = await tx.giftPoolContribution.findMany({
+      where: { poolId },
+      select: { userId: true, threads: true },
+    });
+    const chipped = totalsByUser(chips);
 
-        for (const [userId, threads] of alloc) {
-          if (threads <= 0) continue;
-          const gift = await tx.gift.create({
-            data: {
-              streamId: pool.streamId,
-              creatorId: pool.creatorId,
-              senderId: userId,
-              giftType,
-              threads,
-              quantity: 1,
-              surface: 'live',
-              poolId: pool.id,
-              scoreMultiplier: multipliers.get(userId) || 1,
-            },
-            select: { id: true },
-          });
-          giftIds.push(gift.id);
+    // What are we actually sending? A full pool sends its target gift; a
+    // partial one converts to the largest gift the room could afford.
+    let giftType = pool.giftType;
+    let giftTotal = pool.target;
+    if (mode === 'partial') {
+      const best = largestGiftWithin([...chipped.values()].reduce((a, b) => a + b, 0));
+      if (!best) throw new PoolError(409, 'Nothing to send', 'POOL_TOO_SMALL');
+      giftType = best.giftType;
+      giftTotal = best.threads;
+    }
 
-          // Anything they chipped above their allocation goes back.
-          const refund = (totals.get(userId) || 0) - threads;
-          if (refund > 0) {
-            await tx.user.update({
-              where: { id: userId },
-              data: { threadBalance: { increment: refund } },
-            });
-          }
-        }
-
-        await tx.creatorProfile.update({
-          where: { id: pool.creatorId },
-          data: { threadBalance: { increment: giftTotal } },
+    // Same withdrawal hold as any other gift.
+    const holdUntil = new Date(Date.now() + env.LIVE_HOLD_DAYS * 24 * 60 * 60 * 1000);
+    const giftIds: string[] = [];
+    for (const [userId, threads] of allocateProRata(chipped, giftTotal)) {
+      if (threads > 0) {
+        const gift = await tx.gift.create({
+          data: {
+            streamId: pool.streamId,
+            creatorId: pool.creatorId,
+            senderId: userId,
+            giftType,
+            threads,
+            quantity: 1,
+            surface: 'live',
+            poolId: pool.id,
+            scoreMultiplier: multipliers.get(userId) ?? (await scoreMultiplierFor(userId, creator)),
+            holdUntil,
+          },
+          select: { id: true },
         });
+        giftIds.push(gift.id);
+      }
 
-        await tx.giftPool.update({ where: { id: poolId }, data: { status: 'FIRED' } });
-      },
-      { isolationLevel: 'Serializable' },
-    );
-  } catch (err: any) {
-    if (err instanceof PoolError && err.code === 'POOL_RESOLVED') return null;
+      // Anything they chipped above their allocation goes back.
+      const refund = (chipped.get(userId) || 0) - threads;
+      if (refund > 0) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { threadBalance: { increment: refund } },
+        });
+      }
+    }
+
+    await tx.creatorProfile.update({
+      where: { id: pool.creatorId },
+      data: { threadBalance: { increment: giftTotal } },
+    });
+    return { giftType, giftTotal, giftIds };
+  }).catch((err: any) => {
+    // Below the cheapest gift — caller refunds instead.
+    if (err instanceof PoolError && err.code === 'POOL_TOO_SMALL') return null;
     throw err;
-  }
+  });
+  if (!fired) return null;
+  const { giftType, giftTotal, giftIds } = fired;
 
   clearTick(poolId);
 
@@ -654,34 +661,34 @@ async function firePool(poolId: string, mode: 'full' | 'partial'): Promise<Seria
 async function refundPool(poolId: string, status: 'REFUNDED' | 'CLOSED'): Promise<SerializedPool | null> {
   const pool = await prisma.giftPool.findUnique({
     where: { id: poolId },
-    include: { contributions: { select: { userId: true, threads: true } } },
+    select: { id: true, streamId: true, status: true },
   });
   if (!pool || pool.status !== 'OPEN') return null;
 
-  const totals = totalsByUser(pool.contributions);
-
-  await prisma.$transaction(
-    async (tx) => {
-      const fresh = await tx.giftPool.findUnique({ where: { id: poolId }, select: { status: true } });
-      if (!fresh || fresh.status !== 'OPEN') {
-        throw new PoolError(409, 'Pool already resolved', 'POOL_RESOLVED');
-      }
-      // Every Thread back, in one transaction — the refund promise printed
-      // under the chip CTA is a money guarantee, not a best effort.
-      for (const [userId, threads] of totals) {
-        if (threads <= 0) continue;
-        await tx.user.update({
-          where: { id: userId },
-          data: { threadBalance: { increment: threads } },
-        });
-      }
-      await tx.giftPool.update({ where: { id: poolId }, data: { status } });
-    },
-    { isolationLevel: 'Serializable' },
-  ).catch((err: any) => {
-    if (err instanceof PoolError && err.code === 'POOL_RESOLVED') return;
-    throw err;
+  const totals = await serializable(async (tx) => {
+    // Claim first, count second — see firePool.
+    const claimed = await tx.giftPool.updateMany({
+      where: { id: poolId, status: 'OPEN' },
+      data: { status },
+    });
+    if (claimed.count === 0) return null;
+    const chips = await tx.giftPoolContribution.findMany({
+      where: { poolId },
+      select: { userId: true, threads: true },
+    });
+    // Every Thread back, in one transaction — the refund promise printed
+    // under the chip CTA is a money guarantee, not a best effort.
+    const owed = totalsByUser(chips);
+    for (const [userId, threads] of owed) {
+      if (threads <= 0) continue;
+      await tx.user.update({
+        where: { id: userId },
+        data: { threadBalance: { increment: threads } },
+      });
+    }
+    return owed;
   });
+  if (!totals) return null;
 
   clearTick(poolId);
 

@@ -48,6 +48,8 @@ vi.mock('../../src/utils/prisma', () => {
       create: h.payoutCreate,
       findMany: vi.fn(async () => []),
     },
+    payoutReviewFlag: { findMany: vi.fn(async () => []) },
+    $executeRaw: vi.fn(async () => 0),
     threadPurchase: { create: vi.fn(), findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
     webhookEventLog: { findUnique: vi.fn(async () => null), create: vi.fn() },
     subscription: { findUnique: vi.fn(async () => null), updateMany: vi.fn() },
@@ -133,7 +135,10 @@ describe('request-payout held-threads cap', () => {
     expect(res.body.payoutUsd).toBe('19.05');
     expect(res.body.threadsDeducted).toBe(4_000);
     expect(h.payoutCreate).toHaveBeenCalledWith({
-      data: { creatorId: 'cp_1', amountCents: 1905, threads: 4_000, method: 'wise', handle: 'shawn@example.com' },
+      data: {
+        creatorId: 'cp_1', amountCents: 1905, threads: 4_000, method: 'wise', handle: 'shawn@example.com',
+        needsReview: false, reviewAmountCents: 0, reviewReason: null,
+      },
     });
     // Held Threads stay on the balance — only the cleared ones are escrowed.
     expect(h.creatorUpdate).toHaveBeenCalledWith(
