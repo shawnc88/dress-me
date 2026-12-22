@@ -31,7 +31,8 @@ export function VideoSurface({ playbackId, creatorName, title, viewerUserId, isL
     say.current?.(s);
   };
 
-  useEffect(() => { state.current = 'loading'; say.current?.('loading'); }, [playbackId]);
+  // A new try is a new player, and it starts muted: the room must hear about it.
+  useEffect(() => { state.current = 'loading'; say.current?.('loading'); }, [playbackId, attempt]);
 
   // Coming back to the app: the phone paused the picture, so start it again.
   useEffect(() => {

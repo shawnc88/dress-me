@@ -10,6 +10,7 @@ import PlusBadge from '@/components/plus/PlusBadge';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Row } from '@/components/ui/Row';
 import { ROOM_FOOT } from '@/components/room/GiftMoment';
+import { attemptFor, attemptKey, isAnswer, settleAttempt, UNSURE } from '@/lib/giftAttempt';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { firstName } from '@/lib/shows';
 // Knows which gift pictures exist. Carries no three.js.
@@ -270,6 +271,8 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         const token = localStorage.getItem('token');
         if (!token) throw new Error('Sign in to send a gift.');
 
+        const key = attemptKey(streamId, gift.id, qty);
+        const attemptId = attemptFor(key);
         const res = await fetch(`${API_URL}/api/threads/gift`, {
           method: 'POST',
           headers: {
@@ -281,8 +284,10 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
             giftType: gift.id,
             surface: 'live',
             quantity: qty,
+            attemptId,
           }),
         });
+        if (isAnswer(res.status)) settleAttempt(key, attemptId);
 
         if (!res.ok) {
           const data = await res.json().catch(() => null);
@@ -310,6 +315,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
             setToast("You can't gift yourself");
             return false;
           }
+          if (!isAnswer(res.status)) { refreshBalance(); throw new Error(UNSURE); }
           throw new Error(data?.error?.message || data?.message || "The gift didn't send. Try again.");
         }
 
@@ -331,8 +337,8 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         refreshClub();
         return true;
       } catch (err: any) {
-        // The line dropped mid-send: we can't know, so say what to look at.
-        if (err instanceof TypeError) { setError('No connection. Check what you have before you send again.'); refreshBalance(); }
+        // The line dropped mid-send: we can't know. The same gift again carries the same attempt.
+        if (err instanceof TypeError) { setError(UNSURE); refreshBalance(); }
         else setError(err.message || "The gift didn't send. Try again.");
         return false;
       } finally {
@@ -361,6 +367,8 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
 
     for (let i = 0; i < 10; i++) {
       const bal = await refreshBalance();
+      // Another resume, or the fan, may have sent it while this one was waiting.
+      if (!readPending()?.armed) return;
       if (bal != null && bal >= need) {
         await sendGift({ giftType: pending.giftType, quantity: pending.quantity });
         return;

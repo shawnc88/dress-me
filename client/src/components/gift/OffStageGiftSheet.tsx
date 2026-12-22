@@ -16,6 +16,7 @@ import { BuyCoinsModal, packFor } from '@/components/payment/BuyCoinsModal';
 import { Face } from '@/components/ui/Face';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { goSignIn } from '@/lib/signIn';
+import { attemptFor, attemptKey, isAnswer, settleAttempt, UNSURE } from '@/lib/giftAttempt';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { GIFTS, giftWords, type GiftDef } from '@/lib/liveEffects/catalog';
 import { approxFanUsd } from '@/lib/money';
@@ -128,6 +129,8 @@ export default function OffStageGiftSheet({
     setError('');
     setShort(null);
     try {
+      const key = attemptKey(creatorId, g.id, 1);
+      const attemptId = attemptFor(key);
       const res = await fetch(`${API_URL}/api/threads/gift`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -135,10 +138,12 @@ export default function OffStageGiftSheet({
           giftType: g.id,
           creatorId,
           surface,
+          attemptId,
           ...(postId ? { postId } : {}),
           ...(conversationId ? { conversationId } : {}),
         }),
       });
+      if (isAnswer(res.status)) settleAttempt(key, attemptId);
 
       if (res.ok) {
         const data = await res.json().catch(() => null);
@@ -171,9 +176,10 @@ export default function OffStageGiftSheet({
       if (res.status === 403 && code === 'PLUS_REQUIRED') { openPlusPaywall('halo'); return; }
       if (code === 'SELF_GIFT') { setError("You can't send a gift to yourself."); return; }
       if (code === 'CREATOR_NOT_READY') { setError("This creator isn't set up for gifts yet."); return; }
+      if (!isAnswer(res.status)) { setError(UNSURE); return; }
       setError(message || "That didn't send. Nothing was charged.");
     } catch {
-      setError('No connection. Nothing was sent.');
+      setError(UNSURE);
     } finally {
       setSending(false);
     }

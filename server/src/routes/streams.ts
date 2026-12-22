@@ -110,10 +110,19 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
     const streams = await prisma.stream.findMany({
       where: {
         status: status as any,
-        // Open shows, plus the viewer's own and those of creators they are a
-        // member of. Only from accounts that may be listed.
-        OR: [{ streamType: 'PUBLIC' }, ...(await memberOnlyShows(req.user?.userId))],
-        creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
+        AND: [
+          // Open shows, plus the viewer's own and those of creators they are a
+          // member of. Staff may enter every room, so they see every show.
+          ...(req.user?.role === 'ADMIN' ? [] : [{ OR: [{ streamType: 'PUBLIC' as const }, ...(await memberOnlyShows(req.user?.userId))] }]),
+          // Only from accounts that may be listed. A hidden creator still sees
+          // their own: the studio and Go live find their booked show here.
+          {
+            OR: [
+              { creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } } },
+              ...(req.user ? [{ creator: { userId: req.user.userId } }] : []),
+            ],
+          },
+        ],
         ...(blockedCreatorIds.size > 0 ? { creatorId: { notIn: [...blockedCreatorIds] } } : {}),
         // The Scheduled shelf only makes sense for streams with a real, upcoming
         // date — undated placeholders and past sessions would sit there forever.
@@ -467,6 +476,9 @@ streamRouter.post(
       if (existing.creator.userId !== req.user!.userId) {
         throw new AppError(403, 'Not your stream');
       }
+
+      // Asked again after the first answer was lost: it is on air, leave it there.
+      if (existing.status === 'LIVE') return res.json({ stream: existing });
 
       const sid = req.params.id;
       // A booked show can be renamed as it starts.
