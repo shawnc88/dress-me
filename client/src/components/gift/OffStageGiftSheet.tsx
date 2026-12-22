@@ -308,7 +308,7 @@ export default function OffStageGiftSheet({
 
                 {view.warning && !sending && (
                   <div role="alert" className="flex items-center gap-2 pt-2 text-body text-live">
-                    <p className="min-w-0 flex-1">We couldn&apos;t confirm your {view.warning.label}. Check what you have before you send it again.</p>
+                    <p className="min-w-0 flex-1">We couldn&apos;t confirm your {view.warning.label}. Check what you have. Sending the same gift again won&apos;t charge you twice.</p>
                     <button type="button" onClick={() => guard.dismiss()} aria-label="OK, hide this message" className="q-btn q-btn-sm q-btn-quiet flex-none">OK</button>
                   </div>
                 )}
