@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import {
   LiveKitRoom,
   VideoTrack,
@@ -11,9 +10,11 @@ import {
   useLocalParticipant,
 } from '@livekit/components-react';
 import { Track, ConnectionState, RoomEvent, DisconnectReason, createLocalTracks } from 'livekit-client';
-import { Wifi, WifiOff, Crown, Star, Sparkles, Mic, MicOff, Video, VideoOff, RotateCcw, PhoneOff, Users, AlertTriangle, XCircle, Volume2, VolumeX } from 'lucide-react';
+import { MicOff, VolumeX } from 'lucide-react';
+import { Face } from '@/components/ui/Face';
 import { SuiteControlBar } from './SuiteControlBar';
 import { SuiteChatOverlay } from './SuiteChatOverlay';
+import { SuiteNotice } from './SuiteInviteModal';
 
 interface MultiGuestLiveLayoutProps {
   token: string;
@@ -31,21 +32,12 @@ export default function MultiGuestLiveLayout({ token, wsUrl, role, onLeave, onRe
 
   if (roomError) {
     return (
-      <div className="fixed inset-0 bg-black flex flex-col items-center justify-center px-8">
-        <AlertTriangle className="w-16 h-16 text-amber-400 mb-4" />
-        <h2 className="text-white text-xl font-extrabold mb-2">Suite Connection Failed</h2>
-        <p className="text-tertiary text-sm text-center mb-6 max-w-xs">{roomError}</p>
-        <div className="flex gap-3">
-          <motion.button whileTap={{ scale: 0.95 }} onClick={() => { setRoomError(null); onReconnect(); }}
-            className="px-6 py-3 rounded-xl bg-violet-500 text-white text-sm font-bold">
-            Retry
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.95 }} onClick={onLeave}
-            className="px-6 py-3 rounded-xl bg-white/10 text-white text-sm font-bold">
-            Leave
-          </motion.button>
-        </div>
-      </div>
+      <SuiteNotice
+        title="Couldn't connect"
+        detail={roomError}
+        other={{ label: 'Leave', onClick: onLeave }}
+        action={{ label: 'Try again', onClick: () => { setRoomError(null); onReconnect(); } }}
+      />
     );
   }
 
@@ -60,7 +52,7 @@ export default function MultiGuestLiveLayout({ token, wsUrl, role, onLeave, onRe
       onDisconnected={() => setRoomReady(false)}
       onError={(err) => {
         console.error('[Suite] LiveKitRoom error:', err);
-        setRoomError(err?.message || 'Could not connect to Suite. Check your network and try again.');
+        setRoomError(err?.message || 'Check your connection and try again.');
       }}
     >
       {roomReady ? (
@@ -150,16 +142,16 @@ function SuiteRoomInner({
         console.error('[Suite] Track creation failed:', err);
         setTrackError(
           err.name === 'NotAllowedError'
-            ? 'Camera/microphone access denied. Please allow permissions and rejoin.'
+            ? 'Allow the camera and microphone for this app, then join again.'
             : err.name === 'NotFoundError'
               ? 'No camera or microphone found.'
-              : `Device error: ${err.message}`
+              : `The camera didn't start: ${err.message}`
         );
         return;
       }
 
       if (!tracks || tracks.length === 0) {
-        setTrackError('No media tracks available. Check your camera and microphone.');
+        setTrackError('Check your camera and microphone, then join again.');
         return;
       }
 
@@ -171,7 +163,7 @@ function SuiteRoomInner({
         setTracksPublished(true);
       } catch (err: any) {
         console.error('[Suite] Track publish failed:', err);
-        setTrackError(`Failed to publish tracks: ${err.message}`);
+        setTrackError(`Your picture couldn't be sent: ${err.message}`);
       }
     }
     publishTracks();
@@ -192,61 +184,32 @@ function SuiteRoomInner({
 
   // Show track error screen
   if (trackError) {
-    return (
-      <div className="fixed inset-0 bg-black flex flex-col items-center justify-center px-8">
-        <AlertTriangle className="w-16 h-16 text-amber-400 mb-4" />
-        <h2 className="text-white text-xl font-extrabold mb-2">Camera/Mic Error</h2>
-        <p className="text-tertiary text-sm text-center mb-6 max-w-xs">{trackError}</p>
-        <motion.button whileTap={{ scale: 0.95 }} onClick={onLeave}
-          className="px-8 py-3 rounded-xl bg-white/10 text-white text-sm font-bold">
-          Return to Stream
-        </motion.button>
-      </div>
-    );
+    return <SuiteNotice title="No camera or microphone" detail={trackError} action={{ label: 'Back to the show', onClick: onLeave }} />;
   }
 
   // Show "removed by host" screen
   if (removedByHost) {
-    return (
-      <div className="fixed inset-0 bg-black flex flex-col items-center justify-center px-8">
-        <XCircle className="w-16 h-16 text-red-400 mb-4" />
-        <h2 className="text-white text-xl font-extrabold mb-2">Removed from Suite</h2>
-        <p className="text-tertiary text-sm text-center mb-6">The host has removed you from the Suite session.</p>
-        <motion.button whileTap={{ scale: 0.95 }} onClick={onLeave}
-          className="px-8 py-3 rounded-xl bg-white/10 text-white text-sm font-bold">
-          Return to Stream
-        </motion.button>
-      </div>
-    );
+    return <SuiteNotice title="You're off camera" detail="The host ended your turn. You can keep watching." action={{ label: 'Back to the show', onClick: onLeave }} />;
   }
 
   // Show "disconnected" screen (also when the connection is stuck-stale)
   if (disconnected || staleConn || connectionState === ConnectionState.Disconnected) {
     return (
-      <div className="fixed inset-0 bg-black flex flex-col items-center justify-center px-8">
-        <AlertTriangle className="w-16 h-16 text-amber-400 mb-4" />
-        <h2 className="text-white text-xl font-extrabold mb-2">Connection Lost</h2>
-        <p className="text-tertiary text-sm text-center mb-6">Your connection to the Suite was lost.</p>
-        <div className="flex gap-3">
-          <motion.button whileTap={{ scale: 0.95 }} onClick={onReconnect}
-            className="px-6 py-3 rounded-xl bg-violet-500 text-white text-sm font-bold">
-            Reconnect
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.95 }} onClick={onLeave}
-            className="px-6 py-3 rounded-xl bg-white/10 text-white text-sm font-bold">
-            Leave
-          </motion.button>
-        </div>
-      </div>
+      <SuiteNotice
+        title="Connection lost"
+        detail="Check your connection and try again."
+        other={{ label: 'Leave', onClick: onLeave }}
+        action={{ label: 'Reconnect', onClick: onReconnect }}
+      />
     );
   }
 
   // Group tracks by participant
-  const participantTracks = new Map<string, { video?: any; audio?: any; metadata?: any }>();
+  const participantTracks = new Map<string, { name?: string; video?: any; audio?: any; metadata?: any }>();
   for (const track of tracks) {
     const identity = track.participant.identity;
     if (!participantTracks.has(identity)) {
-      participantTracks.set(identity, { metadata: track.participant.metadata });
+      participantTracks.set(identity, { name: track.participant.name, metadata: track.participant.metadata });
     }
     const entry = participantTracks.get(identity)!;
     if (track.source === Track.Source.Camera) entry.video = track;
@@ -254,8 +217,8 @@ function SuiteRoomInner({
   }
 
   // Separate host from guests
-  let hostEntry: { identity: string; video?: any; audio?: any } | null = null;
-  const guestEntries: { identity: string; video?: any; audio?: any }[] = [];
+  let hostEntry: { identity: string; name?: string; video?: any; audio?: any } | null = null;
+  const guestEntries: { identity: string; name?: string; video?: any; audio?: any }[] = [];
 
   for (const [identity, data] of participantTracks) {
     let participantRole = 'selected_guest';
@@ -274,23 +237,11 @@ function SuiteRoomInner({
   const totalOnScreen = (hostEntry ? 1 : 0) + guestEntries.length;
 
   return (
-    <div className="fixed inset-0 bg-black flex flex-col">
-      {/* Connection status */}
-      {connectionState !== ConnectionState.Connected && (
-        <div className="absolute top-0 left-0 right-0 z-50 bg-amber-500/90 text-black text-xs font-bold text-center py-1.5">
-          {connectionState === ConnectionState.Connecting ? 'Connecting to Suite...' : 'Reconnecting...'}
-        </div>
-      )}
-
-      {/* Video grid */}
-      <div className="flex-1 relative">
+    <div className="fixed inset-0 z-10 mx-auto flex max-w-[430px] flex-col bg-ground text-primary">
+      {/* The people on camera */}
+      <div className="relative min-h-0 flex-1 overflow-hidden rounded-b-[28px] bg-ink-900">
         {totalOnScreen === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="text-center">
-              <Users className="w-12 h-12 text-white/20 mx-auto mb-3" />
-              <p className="text-tertiary text-sm">Waiting for participants...</p>
-            </div>
-          </div>
+          <p className="absolute inset-0 flex items-center justify-center text-body text-secondary">Nobody is on camera yet.</p>
         )}
 
         {/* Layout: 1 person = full screen, 2 = split, 3 = 1 big + 2 small, 4 = 2x2 grid */}
@@ -305,7 +256,7 @@ function SuiteRoomInner({
         )}
 
         {totalOnScreen === 2 && (
-          <div className="absolute inset-0 flex flex-col">
+          <div className="absolute inset-0 flex flex-col gap-0.5">
             {hostEntry && (
               <ParticipantTile
                 entry={hostEntry}
@@ -325,7 +276,7 @@ function SuiteRoomInner({
         )}
 
         {totalOnScreen === 3 && (
-          <div className="absolute inset-0 flex flex-col">
+          <div className="absolute inset-0 flex flex-col gap-0.5">
             {/* Host gets 60% height */}
             {hostEntry && (
               <ParticipantTile
@@ -336,7 +287,7 @@ function SuiteRoomInner({
               />
             )}
             {/* Guests share remaining 40% */}
-            <div className="flex" style={{ height: hostEntry ? '40%' : '100%' }}>
+            <div className="flex gap-0.5" style={{ height: hostEntry ? '40%' : '100%' }}>
               {guestEntries.slice(0, 2).map((entry) => (
                 <ParticipantTile
                   key={entry.identity}
@@ -350,7 +301,7 @@ function SuiteRoomInner({
         )}
 
         {totalOnScreen >= 4 && (
-          <div className="absolute inset-0 grid grid-cols-2 grid-rows-2">
+          <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-0.5">
             {hostEntry && (
               <ParticipantTile
                 entry={hostEntry}
@@ -369,73 +320,27 @@ function SuiteRoomInner({
           </div>
         )}
 
-        {/* Suite badge */}
-        <div className="absolute top-4 left-4 z-30 pointer-events-none">
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-violet-500/30 backdrop-blur-md border border-violet-500/30">
-            <Sparkles className="w-3 h-3 text-violet-300" />
-            <span className="text-violet-200 text-[11px] font-bold uppercase tracking-wider">Be With Me Suite</span>
-          </div>
-        </div>
-
-        {/* Sound toggle + participant count */}
-        <div className="absolute top-4 right-4 z-30 flex items-center gap-2">
-          <motion.button
-            whileTap={{ scale: 0.9 }}
-            onClick={enableAudio}
-            className={`w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center ${
-              audioEnabled ? 'bg-white/20' : 'bg-red-500/60'
-            }`}
-          >
-            {audioEnabled ? (
-              <Volume2 className="w-4 h-4 text-white" />
-            ) : (
-              <VolumeX className="w-4 h-4 text-white" />
-            )}
-          </motion.button>
-          <div className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-md pointer-events-none">
-            <Users className="w-3 h-3 text-secondary" />
-            <span className="text-primary text-[11px] font-bold">{totalOnScreen}</span>
-          </div>
-        </div>
-
-        {/* Tap to unmute overlay — shows once when first joining */}
-        <AnimatePresence>
+        <div className="scrim-top" />
+        <div className="absolute inset-x-4 z-30 flex min-h-[44px] items-center justify-between text-[#fff]" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+          <p role="status" className="t-name tabular-nums">
+            {connectionState === ConnectionState.Connecting ? 'Connecting' : connectionState !== ConnectionState.Connected ? 'Reconnecting' : `${totalOnScreen} on camera`}
+          </p>
+          {/* Browsers keep sound off until the first tap. */}
           {!audioEnabled && totalOnScreen > 1 && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={enableAudio}
-              className="absolute inset-0 z-20 flex items-center justify-center cursor-pointer"
-            >
-              <div className="bg-black/60 backdrop-blur-sm rounded-2xl px-6 py-4 text-center">
-                <VolumeX className="w-8 h-8 text-secondary mx-auto mb-2" />
-                <p className="text-white text-sm font-bold">Tap to unmute</p>
-                <p className="text-tertiary text-[11px]">Audio is muted by your browser</p>
-              </div>
-            </motion.div>
+            <button type="button" onClick={enableAudio} className="q-btn q-btn-video">
+              <VolumeX aria-hidden className="h-6 w-6" strokeWidth={1.9} /> Tap for sound
+            </button>
           )}
-        </AnimatePresence>
+        </div>
       </div>
 
-      {/* Suite Chat */}
       <SuiteChatOverlay suiteId={suiteId} />
 
-      {/* Controls */}
-      {role !== 'audience' && (
+      {role !== 'audience' ? (
         <SuiteControlBar role={role} onLeave={onLeave} suiteId={suiteId} streamId={streamId} />
-      )}
-
-      {/* Audience view: minimal controls */}
-      {role === 'audience' && (
-        <div className="flex items-center justify-center py-4 bg-black/80 border-t border-white/5">
-          <motion.button
-            whileTap={{ scale: 0.95 }}
-            onClick={onLeave}
-            className="px-6 py-2 rounded-full bg-white/10 text-white text-xs font-medium"
-          >
-            Leave Suite
-          </motion.button>
+      ) : (
+        <div className="flex-none px-4 pt-3" style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))' }}>
+          <button type="button" onClick={onLeave} className="q-btn q-btn-quiet w-full">Leave</button>
         </div>
       )}
     </div>
@@ -458,7 +363,7 @@ function ParticipantTile({
   className = '',
   style,
 }: {
-  entry: { identity: string; video?: any; audio?: any };
+  entry: { identity: string; name?: string; video?: any; audio?: any };
   isHost: boolean;
   className?: string;
   style?: React.CSSProperties;
@@ -466,40 +371,23 @@ function ParticipantTile({
   const hasVideo = isTrackReady(entry.video);
   const hasAudio = isTrackReady(entry.audio);
 
+  const name = entry.name || entry.identity;
+
   return (
-    <div className={`relative bg-charcoal overflow-hidden border border-white/[0.04] ${className}`} style={style}>
-      {/* Video */}
+    <div className={`relative overflow-hidden bg-ink-900 ${className}`} style={style}>
       {hasVideo ? (
-        <VideoTrack
-          trackRef={entry.video}
-          className="w-full h-full object-cover"
-        />
+        <VideoTrack trackRef={entry.video} className="h-full w-full object-cover" />
       ) : (
-        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-charcoal to-black">
-          <div className="w-16 h-16 rounded-full bg-white/10 flex items-center justify-center text-2xl font-bold text-tertiary">
-            {entry.identity.charAt(0).toUpperCase()}
-          </div>
-        </div>
+        <div className="flex h-full w-full items-center justify-center"><Face name={name} size={52} /></div>
       )}
+      {hasAudio && <AudioTrack trackRef={entry.audio} />}
 
-      {/* Audio track (hidden) */}
-      {hasAudio && (
-        <AudioTrack trackRef={entry.audio} />
-      )}
-
-      {/* Name overlay */}
-      <div className="absolute bottom-2 left-2 right-2 z-10 pointer-events-none">
-        <div className="flex items-center gap-1.5">
-          {isHost && (
-            <span className="px-1.5 py-0.5 rounded bg-violet-500/80 text-[11px] font-bold text-white">HOST</span>
-          )}
-          <span className="text-white text-xs font-semibold drop-shadow-lg truncate">
-            {entry.identity}
-          </span>
-          {!hasAudio && (
-            <MicOff className="w-3 h-3 text-red-400 flex-shrink-0" />
-          )}
-        </div>
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex">
+        <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-[rgb(7_6_14/.58)] px-3 py-1 text-[#fff]">
+          <span className="truncate text-body font-[650]">{name}</span>
+          {isHost && <span className="flex-none text-label">Host</span>}
+          {!hasAudio && <MicOff aria-label="Muted" className="h-4 w-4 flex-none" strokeWidth={2.2} />}
+        </span>
       </div>
     </div>
   );
@@ -514,21 +402,5 @@ function ConnectingCover({ onLeave }: { onLeave: () => void }) {
     const t = setTimeout(() => setShowLeave(true), 6000);
     return () => clearTimeout(t);
   }, []);
-  return (
-    <div className="fixed inset-0 bg-black flex flex-col items-center justify-center">
-      <Sparkles className="w-8 h-8 text-violet-400 animate-pulse mb-3" />
-      <p className="text-tertiary text-sm">Connecting to Suite...</p>
-      {showLeave && (
-        <motion.button
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          whileTap={{ scale: 0.95 }}
-          onClick={onLeave}
-          className="mt-6 px-8 py-3 rounded-xl bg-white/10 text-white text-sm font-bold"
-        >
-          Leave
-        </motion.button>
-      )}
-    </div>
-  );
+  return <SuiteNotice title="Connecting" other={showLeave ? { label: 'Leave', onClick: onLeave } : undefined} />;
 }

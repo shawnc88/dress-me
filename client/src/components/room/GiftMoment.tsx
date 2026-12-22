@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
-import { getGift } from '@/lib/liveEffects/catalog';
+import { thumbUrl } from '@/components/live-effects/glb/manifest';
+import { GIFTS, getGift } from '@/lib/liveEffects/catalog';
 import { firstName } from '@/lib/shows';
 import { haptic } from '@/utils/native';
 import { connectSocket, getSocket } from '@/utils/socket';
@@ -103,6 +104,12 @@ export function GiftMoment({ streamId, originFor, compact = false, onActive }: G
       setNow(null);
     };
   }, [streamId, show]);
+
+  // The art has to be there the instant a gift lands, so fetch it once the room has settled.
+  useEffect(() => {
+    const t = setTimeout(() => GIFTS.forEach((g) => { const src = thumbUrl(g.id); if (src) new Image().src = src; }), 1500);
+    return () => clearTimeout(t);
+  }, []);
 
   const active = !!now;
   useEffect(() => { onActive?.(active); }, [active, onActive]);

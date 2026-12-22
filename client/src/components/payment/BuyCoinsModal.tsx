@@ -23,6 +23,11 @@ const PACKAGES = [
   { id: 'pack_11500', appleProductId: 'bwm_threads_8000', coins: 6250, price: '$49.99' },
 ];
 
+/** The smallest pack that covers a shortfall. */
+export function packFor(short: number): string {
+  return (PACKAGES.find((p) => p.coins >= short) ?? PACKAGES[PACKAGES.length - 1]).id;
+}
+
 interface BuyCoinsModalProps {
   open: boolean;
   onClose: () => void;

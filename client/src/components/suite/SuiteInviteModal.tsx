@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, Video, Clock, X, Check, Loader2 } from 'lucide-react';
+import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { apiFetch } from '@/utils/api';
 
 interface SuiteInviteModalProps {
@@ -15,6 +14,7 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
   const [timeLeft, setTimeLeft] = useState(0);
   const [responding, setResponding] = useState(false);
   const [expired, setExpired] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     if (!isOpen || !expiresAt) return;
@@ -34,6 +34,7 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
 
   const handleAccept = useCallback(async () => {
     setResponding(true);
+    setError('');
     try {
       await apiFetch(`/api/streams/${streamId}/suite/respond`, {
         method: 'POST',
@@ -41,7 +42,7 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
       });
       onAccept();
     } catch (err: any) {
-      alert(err.message || 'Failed to join suite');
+      setError(err.message || "That didn't work. Try again.");
     } finally {
       setResponding(false);
     }
@@ -64,94 +65,45 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
   const seconds = timeLeft % 60;
 
   return (
-    <AnimatePresence>
-      {isOpen && (
+    <GlassBottomSheet open={isOpen} onClose={handleDecline} title={expired ? 'This invite has ended' : "You're invited on camera"}>
+      {expired ? (
+        <p role="status" className="pb-2 text-body text-secondary">You can keep watching from here.</p>
+      ) : (
         <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/70 backdrop-blur-md z-50"
-          />
-          <motion.div
-            initial={{ opacity: 0, scale: 0.9 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.9 }}
-            className="fixed inset-0 z-50 flex items-center justify-center px-6"
-          >
-            <div className="w-full max-w-sm rounded-3xl bg-surface-dark border border-violet-500/20 p-6 relative overflow-hidden">
-              {/* Decorative glow */}
-              <div className="absolute top-0 left-1/2 -translate-x-1/2 w-40 h-40 bg-violet-500/15 rounded-full blur-3xl pointer-events-none" />
-
-              <div className="relative text-center">
-                {/* Icon */}
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-violet-500/30 to-brand-500/30 flex items-center justify-center mx-auto mb-4">
-                  <Video className="w-8 h-8 text-violet-300" />
-                </div>
-
-                {/* Title */}
-                <h2 className="text-white text-xl font-extrabold mb-1">You're Invited!</h2>
-                <p className="text-tertiary text-sm mb-4">
-                  Join the Be With Me Suite and appear live with the creator
-                </p>
-
-                {/* Timer */}
-                <div className="flex items-center justify-center gap-1.5 mb-5">
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
-                  <span className={`text-sm font-bold tabular-nums ${
-                    timeLeft < 30 ? 'text-red-400' : 'text-amber-300'
-                  }`}>
-                    {minutes}:{seconds.toString().padStart(2, '0')}
-                  </span>
-                  <span className="text-decorative text-xs">remaining</span>
-                </div>
-
-                {/* Info */}
-                <div className="space-y-2 mb-5 text-left bg-white/[0.03] rounded-xl p-3 border border-white/[0.05]">
-                  <div className="flex items-start gap-2">
-                    <Sparkles className="w-3.5 h-3.5 text-violet-400 mt-0.5 flex-shrink-0" />
-                    <span className="text-tertiary text-xs">Your camera and microphone will be used</span>
-                  </div>
-                  <div className="flex items-start gap-2">
-                    <Video className="w-3.5 h-3.5 text-violet-400 mt-0.5 flex-shrink-0" />
-                    <span className="text-tertiary text-xs">You'll appear on-screen with the creator</span>
-                  </div>
-                </div>
-
-                {/* Buttons */}
-                {expired ? (
-                  <div className="py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm font-bold text-center">
-                    Invite Expired
-                  </div>
-                ) : (
-                  <div className="flex gap-3">
-                    <motion.button
-                      whileTap={{ scale: 0.95 }}
-                      onClick={handleDecline}
-                      disabled={responding}
-                      className="flex-1 py-3 rounded-xl bg-white/10 text-secondary text-sm font-bold border border-white/10 disabled:opacity-50"
-                    >
-                      Decline
-                    </motion.button>
-                    <motion.button
-                      whileTap={{ scale: 0.95 }}
-                      onClick={handleAccept}
-                      disabled={responding}
-                      className="flex-1 py-3 rounded-xl bg-gradient-to-r from-violet-500 to-brand-500 text-white text-sm font-bold shadow-lg shadow-violet-500/30 disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      {responding ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <><Check className="w-4 h-4" /> Join Suite</>
-                      )}
-                    </motion.button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </motion.div>
+          <p className="text-body text-secondary">Everyone in the show will see and hear you, next to the host. Your camera and microphone turn on when you join.</p>
+          <p className="pt-2 text-body tabular-nums text-secondary">
+            {timeLeft > 0 && `Open for ${minutes}:${seconds.toString().padStart(2, '0')}`}&nbsp;
+          </p>
+          {error && <p role="alert" className="pt-1 text-body text-live">{error}</p>}
+          <div className="mt-3 flex gap-2">
+            <button type="button" onClick={handleDecline} disabled={responding} className="q-btn q-btn-lg q-btn-quiet flex-1">Not now</button>
+            <button type="button" onClick={handleAccept} disabled={responding} aria-busy={responding || undefined} className="q-btn q-btn-lg q-btn-gold flex-1">
+              {responding ? 'Joining' : 'Join'}
+            </button>
+          </div>
         </>
       )}
-    </AnimatePresence>
+    </GlassBottomSheet>
+  );
+}
+
+/** A whole screen of words for when the camera room can't be shown. */
+export function SuiteNotice({ title, detail, action, other }: {
+  title: string;
+  detail?: string;
+  action?: { label: string; onClick: () => void };
+  other?: { label: string; onClick: () => void };
+}) {
+  return (
+    <div role={action || other ? 'alert' : 'status'} className="fixed inset-0 z-10 mx-auto flex max-w-[430px] flex-col justify-center bg-ground px-4">
+      <h1 className="t-h1 text-primary">{title}</h1>
+      {detail && <p className="mt-2 text-body text-secondary">{detail}</p>}
+      {(action || other) && (
+        <div className="mt-6 flex gap-2">
+          {other && <button type="button" onClick={other.onClick} className="q-btn q-btn-lg q-btn-quiet flex-1">{other.label}</button>}
+          {action && <button type="button" onClick={action.onClick} className="q-btn q-btn-lg q-btn-gold flex-1">{action.label}</button>}
+        </div>
+      )}
+    </div>
   );
 }
