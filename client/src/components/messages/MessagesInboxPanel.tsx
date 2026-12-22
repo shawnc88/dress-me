@@ -1,202 +1,280 @@
-import { useRouter } from 'next/router';
-import { useState, useEffect } from 'react';
-import { connectSocket } from '@/utils/socket';
-import { MessageCircle, Loader2, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
+import { useRouter } from 'next/router';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { NotesRow } from '@/components/messages/NotesRow';
+import { findShowLink } from '@/components/messages/ShowMessageCard';
+import { ShowPoster } from '@/components/stage/ShowPoster';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { NotificationBell } from '@/components/ui/NotificationBell';
+import { useReminder } from '@/hooks/useReminder';
+import { fetchShows, showState, type Show } from '@/lib/shows';
+import { apiFetch } from '@/utils/api';
+import { connectSocket } from '@/utils/socket';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+interface Person { id: string; username: string; displayName: string; avatarUrl: string | null }
 
 interface ConvItem {
   id: string;
-  otherUser: { id: string; username: string; displayName: string; avatarUrl: string | null };
+  otherUser: Person;
   lastMessage: string | null;
   lastAt: string;
   unreadCount: number;
 }
 
 /**
- * The Messages inbox. Lives in two places: the /messages route (wrapped in
- * Layout) and the left-hand panel of the home pager (swipe the feed
- * left-to-right, IG-style). `embedded` = pager mode: never redirects on
- * logged-out (shows a sign-in card instead) and adds its own safe-area top.
+ * The Messages inbox. Lives in two places: the /messages route and, `embedded`,
+ * a panel of the home pager. Embedded it never leaves the page when signed out
+ * (it says so instead) and shows a way back to the feed.
  */
-export function MessagesInboxPanel({
-  embedded = false,
-  onBack,
-}: {
-  embedded?: boolean;
-  onBack?: () => void;
-}) {
+export function MessagesInboxPanel({ embedded = false, onBack }: { embedded?: boolean; onBack?: () => void }) {
   const router = useRouter();
-  const [conversations, setConversations] = useState<ConvItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [conversations, setConversations] = useState<ConvItem[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [loggedOut, setLoggedOut] = useState(false);
+  const [people, setPeople] = useState<Person[] | null>(null);
+  const [show, setShow] = useState<Show | null>(null);
+
+  const load = useCallback(() => {
+    apiFetch<{ conversations: ConvItem[] }>('/api/messages')
+      .then((d) => { setConversations(d.conversations ?? []); setFailed(false); })
+      .catch(() => setFailed(true));
+  }, []);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
     if (!token) {
-      // The standalone page bounces to login; the pager panel must never
-      // hijack navigation off the home screen — it shows a sign-in card.
-      if (embedded) { setLoggedOut(true); setLoading(false); }
+      // The standalone page goes to sign-in; the pager panel must never take
+      // the person off the home screen.
+      if (embedded) setLoggedOut(true);
       else router.push('/auth/login');
       return;
     }
-    const load = () =>
-      fetch(`${API_URL}/api/messages`, { headers: { Authorization: `Bearer ${token}` } })
-        .then(r => r.ok ? r.json() : null)
-        .then(d => { if (d?.conversations) setConversations(d.conversations); })
-        .catch(() => {})
-        .finally(() => setLoading(false));
     load();
     // Keep the list and unread dots current while it is open.
     const socket = connectSocket(token);
     socket.on('dm:new', load);
     return () => { socket.off('dm:new', load); };
-  }, [router, embedded]);
+  }, [router, embedded, load]);
+
+  // Who to say hello to, and the next show worth a reminder. Read once, after
+  // the list itself: neither may hold it up or break it.
+  const ready = conversations !== null;
+  const known = useRef<ConvItem[]>([]);
+  known.current = conversations ?? [];
+  useEffect(() => {
+    if (!ready) return;
+    let on = true;
+    (async () => {
+      const follows = new Set((await apiFetch<{ following: string[] }>('/api/feed/following')).following ?? []);
+      if (!on) return;
+      if (follows.size === 0) { setPeople([]); return; }
+      nextShow(follows).then((s) => { if (on) setShow(s); }).catch(() => {});
+      const list = await unmessaged(known.current, follows);
+      if (on) setPeople(list);
+    })().catch(() => { if (on) setPeople(null); });
+    return () => { on = false; };
+  }, [ready]);
+
+  const empty = ready && conversations.length === 0;
 
   return (
-    <div className={`${embedded ? 'min-h-full' : 'min-h-screen'} celebration-canvas`}>
-      {/* ─── Slim header ─── */}
-      <div className={`sticky top-0 z-40 bg-ink-950/85 backdrop-blur-2xl ${embedded ? 'safe-area-pt' : ''}`}>
-        <div className="max-w-[630px] mx-auto px-4 py-4 flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-brand-500/10 border border-brand-500/20 flex items-center justify-center flex-shrink-0">
-            <MessageCircle className="w-5 h-5 text-brand-400" />
-          </div>
-          <h1 className="text-xl font-extrabold tracking-tight text-white flex-1">
-            Messages
-          </h1>
-          {embedded && (
-            <button
-              onClick={onBack}
-              aria-label="Back to feed"
-              className="w-11 h-11 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-primary active:scale-95 transition-all no-select"
-            >
-              <ChevronRight className="w-5 h-5" />
+    <div className={`${embedded ? 'min-h-full' : 'min-h-screen'} bg-ground text-primary`}>
+      <header className={`sticky top-0 z-40 bg-ground ${embedded ? 'safe-area-pt' : ''}`}>
+        <div className="mx-auto flex h-[60px] max-w-[630px] items-center pl-4 pr-1.5">
+          <h1 className="t-h1 mr-auto">Messages</h1>
+          {embedded ? (
+            <button type="button" onClick={onBack} aria-label="Back to the feed" className="top-action">
+              <ChevronRight className="h-6 w-6" strokeWidth={1.9} />
             </button>
-          )}
+          ) : <NotificationBell />}
         </div>
-        {/* neon hairline seam */}
-        <div
-          className="pointer-events-none absolute bottom-0 inset-x-0 h-px bg-gradient-to-r from-brand-500/25 via-accent-violet/30 to-accent-cyan/25"
-          aria-hidden
-        />
-      </div>
+      </header>
 
-      <div className="max-w-[630px] mx-auto px-4 pt-5 pb-24 safe-area-pb">
-        {/* ─── Notes — 60-char presence signals from creators you follow ─── */}
-        {!loading && !loggedOut && <NotesRow />}
-
-        {/* ─── Loading state ─── */}
-        {loading && (
-          <div className="flex justify-center py-16">
-            <div className="relative w-12 h-12 pointer-events-none" aria-hidden>
-              <div className="absolute inset-0 rounded-full gradient-celebration opacity-30 blur-2xl animate-glow-breathe" />
-              <div className="absolute inset-2 rounded-full neon-hairline animate-float flex items-center justify-center">
-                <Loader2 className="w-4 h-4 text-brand-400 animate-spin" />
+      <div className="mx-auto max-w-[630px] px-4" style={{ paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}>
+        {loggedOut ? (
+          <EmptyLine
+            title="Sign in to see your messages."
+            detail="Write to the people you watch, and hear back."
+            action={{ label: 'Sign in', href: '/auth/login', gold: true }}
+          />
+        ) : failed && !ready ? (
+          <EmptyLine title="Can't reach Be With Me." detail="Your messages are safe. Try again." action={{ label: 'Try again', onClick: load }} />
+        ) : !ready ? (
+          <div aria-label="Loading messages" className="pt-2">
+            {[0, 1, 2].map((i) => (
+              <div key={i} className="flex h-20 items-center gap-3">
+                <span className="h-[60px] w-11 flex-none rounded-[14px] bg-ink-900" />
+                <span className="h-4 w-32 rounded bg-ink-900" />
               </div>
-            </div>
+            ))}
           </div>
+        ) : (
+          <>
+            {show && <NextShow show={show} />}
+
+            {conversations.length > 0 && (
+              <ul className="pt-1">
+                {conversations.map((c) => (
+                  <li key={c.id} className="border-t border-hairline first:border-t-0">
+                    <Link href={`/messages/${c.id}`} className="flex h-20 items-center gap-3.5 transition-opacity duration-[90ms] active:opacity-60">
+                      <Photo person={c.otherUser} className="h-[60px] w-11 rounded-[14px] text-[17px]" />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline gap-3">
+                          <span className="t-name min-w-0 flex-1 truncate">{c.otherUser.displayName}</span>
+                          <span className="flex-none text-label font-normal text-tertiary">{when(c.lastAt)}</span>
+                        </span>
+                        <span className="mt-0.5 flex items-center gap-3">
+                          <span className={`min-w-0 flex-1 truncate text-chat ${c.unreadCount > 0 ? 'text-primary' : 'text-secondary'}`}>
+                            {preview(c.lastMessage)}
+                          </span>
+                          {c.unreadCount > 0 && (
+                            <span className="h-2 w-2 flex-none rounded-full bg-gold-400"><span className="sr-only">{c.unreadCount} unread</span></span>
+                          )}
+                        </span>
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {empty && people !== null && (
+              people.length > 0
+                ? <EmptyLine title="No messages yet." detail="Start with someone you follow." className="!pb-0" />
+                : <EmptyLine title="No messages yet." detail="Follow someone and you can write to them here." action={{ label: 'Find people', href: '/search', gold: true }} />
+            )}
+
+            {people && people.length > 0 && <SayHello people={people} />}
+            {!empty && people?.length === 0 && (
+              <Link href="/search" className="q-btn q-btn-quiet mt-5">Find people</Link>
+            )}
+
+            <Section><NotesRow /></Section>
+          </>
         )}
-
-        {/* ─── Logged out (pager panel only) ─── */}
-        {!loading && loggedOut && (
-          <div className="text-center pt-12 pb-16 animate-blur-in">
-            <div className="relative w-20 h-20 mx-auto mb-5 pointer-events-none" aria-hidden>
-              <div className="absolute inset-0 rounded-full gradient-celebration opacity-20 blur-2xl animate-glow-breathe" />
-              <div className="absolute inset-2 rounded-full neon-hairline flex items-center justify-center animate-float">
-                <MessageCircle className="w-6 h-6 text-accent-cyan" />
-              </div>
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight text-white mb-2">
-              Your DMs live <span className="text-celebration">here</span>
-            </h2>
-            <p className="text-tertiary text-sm leading-relaxed max-w-[240px] mx-auto mb-6">
-              Sign in to message creators and friends
-            </p>
-            <button
-              onClick={() => router.push('/auth/login')}
-              className="btn-couture min-h-[48px] px-8 text-sm"
-            >
-              Sign in
-            </button>
-          </div>
-        )}
-
-        {/* ─── Empty state ─── */}
-        {!loading && !loggedOut && conversations.length === 0 && (
-          <div className="text-center pt-12 pb-16 animate-blur-in">
-            <div className="relative w-20 h-20 mx-auto mb-5 pointer-events-none" aria-hidden>
-              <div className="absolute inset-0 rounded-full gradient-celebration opacity-20 blur-2xl animate-glow-breathe" />
-              <div className="absolute inset-2 rounded-full neon-hairline flex items-center justify-center animate-float">
-                <MessageCircle className="w-6 h-6 text-accent-cyan" />
-              </div>
-            </div>
-            <h2 className="text-2xl font-bold tracking-tight text-white mb-2">
-              No messages <span className="text-celebration">yet</span>
-            </h2>
-            <p className="text-tertiary text-sm leading-relaxed max-w-[240px] mx-auto">
-              Start a conversation from a creator&rsquo;s profile
-            </p>
-          </div>
-        )}
-
-        {/* ─── Conversation list ─── */}
-        <div className="space-y-2 animate-rise">
-          {conversations.map(conv => (
-            <Link
-              key={conv.id}
-              href={`/messages/${conv.id}`}
-              className="flex items-center gap-3 p-3.5 min-h-[72px] rounded-2xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.08] hover:border-white/20 hover:bg-white/[0.07] active:scale-[0.99] transition-all duration-200 no-select"
-            >
-              {/* Avatar with brand ring accent for unread */}
-              <div className={`relative flex-shrink-0 ${conv.unreadCount > 0 ? 'ring-creator' : ''}`}>
-                <div className="w-12 h-12 rounded-full overflow-hidden bg-ink-800 flex-shrink-0">
-                  {conv.otherUser.avatarUrl ? (
-                    <img src={conv.otherUser.avatarUrl} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-sm font-bold text-primary">
-                      {conv.otherUser.displayName.charAt(0)}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between gap-2">
-                  <p className={`text-[15px] font-semibold truncate ${conv.unreadCount > 0 ? 'text-white' : 'text-primary'}`}>
-                    {conv.otherUser.displayName}
-                  </p>
-                  <span className="text-decorative text-[11px] flex-shrink-0 uppercase tracking-wide">
-                    {timeAgo(conv.lastAt)}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2 mt-0.5">
-                  <p className={`text-xs truncate leading-relaxed ${conv.unreadCount > 0 ? 'text-secondary' : 'text-decorative'}`}>
-                    {conv.lastMessage || 'No messages yet'}
-                  </p>
-                  {conv.unreadCount > 0 && (
-                    <span className="min-w-[20px] h-5 rounded-full bg-brand-500 text-white text-[11px] font-bold flex items-center justify-center flex-shrink-0 px-1.5 shadow-glow-sm">
-                      {conv.unreadCount}
-                    </span>
-                  )}
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
       </div>
     </div>
   );
 }
 
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'now';
-  if (mins < 60) return `${mins}m`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h`;
-  const days = Math.floor(hours / 24);
-  return `${days}d`;
+function Section({ children }: { children: ReactNode }) {
+  return <div className="pt-7">{children}</div>;
+}
+
+/** The soonest booked show from someone followed, with a reminder one tap away. */
+function NextShow({ show }: { show: Show }) {
+  const router = useRouter();
+  const { mine, busy, error, toggle } = useReminder(show.id);
+  return (
+    <section aria-label="Next show" className="border-b border-hairline pb-3 pt-1">
+      <ShowPoster show={show} size="strip" mine={mine} remindBusy={busy} onRemind={toggle} onOpen={() => router.push(`/class/${show.id}`)} className="[&_.q-btn]:!px-3" />
+      {error && <p role="alert" className="pb-1.5 text-label font-normal text-live">{error}</p>}
+    </section>
+  );
+}
+
+function SayHello({ people }: { people: Person[] }) {
+  const router = useRouter();
+  const [opening, setOpening] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  // Opens an empty conversation: nothing is ever sent for the person.
+  async function open(p: Person) {
+    if (opening) return;
+    setOpening(p.id);
+    setError('');
+    try {
+      const d = await apiFetch<{ conversationId: string }>('/api/messages/open', { method: 'POST', body: JSON.stringify({ recipientId: p.id }) });
+      await router.push(`/messages/${d.conversationId}`);
+    } catch {
+      setError("That conversation didn't open. Try again.");
+    }
+    setOpening(null);
+  }
+
+  return (
+    <section className="pt-7">
+      <h2 className="t-h2">Say hello</h2>
+      <p className="mt-0.5 text-body text-secondary">People you follow and have not messaged</p>
+      {error && <p role="alert" className="mt-2 text-body text-live">{error}</p>}
+      <div data-pager-exempt-x className="scrollbar-hide -mx-4 mt-3.5 flex gap-2.5 overflow-x-auto px-4">
+        {people.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            onClick={() => open(p)}
+            aria-busy={opening === p.id || undefined}
+            aria-label={`Message ${p.displayName}`}
+            className="w-[138px] flex-none text-left transition-opacity duration-[90ms] active:opacity-60"
+          >
+            <Photo person={p} className="h-[184px] w-full rounded-2xl text-[44px]" />
+            <span className="t-name mt-2 block truncate">{p.displayName}</span>
+            <span className="q-btn q-btn-sm q-btn-quiet mt-2">{opening === p.id ? 'Opening' : 'Message'}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** A person's own picture, upright; the first letter of their name without one. */
+function Photo({ person, className }: { person: Person; className: string }) {
+  const [broken, setBroken] = useState(false);
+  return (
+    <span aria-hidden className={`flex flex-none items-center justify-center overflow-hidden bg-ink-800 font-[650] text-primary ${className}`}>
+      {person.avatarUrl && !broken ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={person.avatarUrl} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover object-[50%_30%]" />
+      ) : (Array.from(person.displayName.trim())[0] || '?').toUpperCase()}
+    </span>
+  );
+}
+
+/** Followed people with no message in either direction, up to 12. */
+async function unmessaged(conversations: ConvItem[], follows: Set<string>): Promise<Person[]> {
+  const written = new Set(conversations.map((c) => c.otherUser.id));
+  // The one endpoint that lists people I follow with their pictures. It leaves
+  // out hidden and blocked people. "dm" also covers conversations that were
+  // opened and never written in; those still count as not messaged.
+  const rows = await apiFetch<{ userId: string; username: string; displayName: string; avatarUrl: string | null; source: string }[]>('/api/plus/gift/recipients');
+  const left = rows.filter((r) => !written.has(r.userId));
+  const opened = left.filter((r) => r.source === 'dm').slice(0, 6);
+  const followedToo = await Promise.all(opened.map((r) =>
+    apiFetch<{ user: { creatorProfile?: { id: string } | null } }>(`/api/users/profile/${encodeURIComponent(r.username)}`)
+      .then((d) => !!d.user.creatorProfile && follows.has(d.user.creatorProfile.id))
+      .catch(() => false)));
+  return left
+    .filter((r) => r.source === 'following' || followedToo[opened.indexOf(r)])
+    .slice(0, 12)
+    .map((r) => ({ id: r.userId, username: r.username, displayName: r.displayName, avatarUrl: r.avatarUrl }));
+}
+
+/** The soonest show from someone I follow that I have not answered yet. */
+async function nextShow(follows: Set<string>): Promise<Show | null> {
+  const { upcoming } = await fetchShows();
+  const booked = upcoming
+    .filter((s) => follows.has(s.creator.creatorId) && ['upcoming', 'soon', 'starting'].includes(showState(s)))
+    .slice(0, 5);
+  for (const s of booked) {
+    const r = await apiFetch<{ mine: boolean }>(`/api/streams/${s.id}/rsvps`);
+    if (!r.mine) return s;
+  }
+  return null;
+}
+
+/** The last line, with a show link said in words. */
+function preview(text: string | null): string {
+  if (!text) return 'Nothing sent yet';
+  const link = findShowLink(text);
+  return link ? [link.before, link.after].filter(Boolean).join(' ') || 'A show to come to' : text;
+}
+
+/** "2:10 PM" today, "Sun" this week, then "Dec 4". */
+function when(iso: string): string {
+  const d = new Date(iso);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (now.getTime() - d.getTime() < 6 * 86_400_000) return d.toLocaleDateString(undefined, { weekday: 'short' });
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
