@@ -12,8 +12,8 @@ it('the coin store shows the amounts the server credits', () => {
   );
   const shown = Object.fromEntries(
     [...read('client/src/components/payment/BuyCoinsModal.tsx')
-      .matchAll(/id: '(pack_\d+)',\s+appleProductId: '(\w+)',\s+threads: (\d+),\s+bonusThreads: (\d+)/g)]
-      .map((m) => [m[1], [m[2], Number(m[3]) + Number(m[4])]]),
+      .matchAll(/id: '(pack_\d+)',\s+appleProductId: '(\w+)',\s+coins: (\d+)/g)]
+      .map((m) => [m[1], [m[2], Number(m[3])]]),
   );
   expect(Object.keys(credited)).toHaveLength(4);
   expect(shown).toEqual(credited);
