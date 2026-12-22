@@ -1,41 +1,27 @@
-import { Crown, Star, Gem, Shield } from 'lucide-react';
-
-const TIER_CONFIG: Record<string, { label: string; icon: any; color: string; bg: string }> = {
-  inner_circle: { label: 'Inner Circle', icon: Crown, color: 'text-amber-400', bg: 'bg-amber-500/20' },
-  elite: { label: 'Elite', icon: Gem, color: 'text-violet-400', bg: 'bg-violet-500/20' },
-  vip: { label: 'VIP', icon: Star, color: 'text-brand-500', bg: 'bg-brand-500/20' },
-  supporter: { label: 'Supporter', icon: Shield, color: 'text-gray-400', bg: 'bg-gray-500/20' },
+/** Membership level beside a name. The colour is a hint; the word carries it. */
+const TIERS: Record<string, { label: string; color: string }> = {
+  inner_circle: { label: 'Inner Circle', color: '#F5C044' },
+  elite: { label: 'Elite', color: '#B3A3FF' },
+  vip: { label: 'VIP', color: '#B3A3FF' },
+  supporter: { label: 'Supporter', color: '#7FDCFF' },
 };
 
 export function VipBadge({ tier, size = 'sm' }: { tier: string; size?: 'sm' | 'md' }) {
-  const config = TIER_CONFIG[tier] || TIER_CONFIG.supporter;
-  const Icon = config.icon;
-
-  if (size === 'md') {
-    return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg ${config.bg} ${config.color} text-xs font-bold`}>
-        <Icon className="w-3.5 h-3.5" />
-        {config.label}
-      </span>
-    );
-  }
-
+  const t = TIERS[tier] || TIERS.supporter;
   return (
-    <span className={`inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[11px] font-bold ${config.bg} ${config.color}`}>
-      <Icon className="w-2.5 h-2.5" />
-      {config.label}
+    <span
+      className={`inline-flex flex-none items-center whitespace-nowrap font-semibold ${
+        size === 'md' ? 'min-h-[26px] rounded-[8px] bg-ink-800 px-2.5 text-[14px]' : 'h-5 rounded-[6px] bg-ink-800 px-1.5 text-[13px] leading-none'
+      }`}
+      style={{ color: t.color }}
+    >
+      {t.label}
     </span>
   );
 }
 
 export function ChatVipBadge({ tier }: { tier: string }) {
   if (tier === 'supporter') return null;
-  const config = TIER_CONFIG[tier] || TIER_CONFIG.supporter;
-  const Icon = config.icon;
-
-  return (
-    <span className={`ml-1 inline-flex items-center gap-0.5 px-1 py-0.5 rounded text-[11px] font-bold ${config.bg} ${config.color}`}>
-      <Icon className="w-2 h-2" />
-    </span>
-  );
+  const t = TIERS[tier] || TIERS.supporter;
+  return <span className="ml-1 text-[13px] font-semibold" style={{ color: t.color }}>{t.label}</span>;
 }

@@ -8,16 +8,18 @@ import { motion } from 'framer-motion';
 import { Layout } from '@/components/layout/Layout';
 import {
   Camera, Loader2, FileText, Shield, ChevronRight,
-  Sparkles, Video, Gift, Settings, LogOut, Bell, BellOff, Coins,
+  BarChart3, Video, Gift, Settings, LogOut, Bell, BellOff, Coins, Pencil,
 } from 'lucide-react';
 import { usePushNotifications } from '@/hooks/usePushNotifications';
+import { NotificationBell } from '@/components/ui/NotificationBell';
 import { ShareProfileButton } from '@/components/ui/ShareProfileButton';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
 import { PlusCard } from '@/components/plus/PlusCard';
 import { fetchWithTimeout } from '@/utils/api';
+import { CURRENCY } from '@/lib/currency';
 import { useAuthStore } from '@/store/authStore';
 
-// No ambient WebGL on this page — the hero is pure CSS (.celebration-canvas + .grain).
+// No ambient WebGL on this page — the hero is pure CSS (.profile-wash + .grain).
 // 3D is reserved for live gift/entrance moments via the Live Effects Engine.
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -194,10 +196,9 @@ export default function Profile() {
       if (current) {
         useAuthStore.getState().setUser({ ...current, ...data.user });
       }
-      setMessage('Profile updated!');
       setEditing(false);
     } catch {
-      setMessage('Failed to update profile');
+      setMessage("Your changes didn't save. Try again.");
     } finally {
       setSaving(false);
     }
@@ -212,31 +213,48 @@ export default function Profile() {
   if (loading || !user) {
     return (
       <Layout>
-        <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
-          <div className="w-8 h-8 border-2 border-brand-500/70 border-t-transparent rounded-full animate-spin" />
-          <p className="text-decorative text-[11px] tracking-[0.24em] uppercase">Loading your profile</p>
+        <div className="mx-auto max-w-[630px] px-4 pt-[136px]" role="status" aria-label="Loading your profile">
+          <div className="flex items-end gap-4">
+            <div className="h-24 w-24 flex-none rounded-full bg-ink-900" />
+            <div className="pb-2">
+              <div className="h-7 w-44 rounded-full bg-ink-900" />
+              <div className="mt-3 h-4 w-28 rounded-full bg-ink-900" />
+            </div>
+          </div>
+          <div className="mt-6 h-[74px] rounded-[24px] bg-ink-900" />
         </div>
       </Layout>
     );
   }
 
   const isCreator = user.role === 'CREATOR' || user.role === 'ADMIN';
+  // One gold button at a time: while editing, Save has it.
+  const goldAction = editing ? 'q-btn-quiet' : 'q-btn-gold';
 
   return (
-    <Layout>
+    <Layout
+      action={(
+        <>
+          <NotificationBell />
+          <Link href="/settings" className="top-action" aria-label="Settings">
+            <Settings className="h-[22px] w-[22px]" strokeWidth={1.9} />
+          </Link>
+        </>
+      )}
+    >
       <Head>
         <title>{user.displayName} - Be With Me</title>
       </Head>
 
       <div className="max-w-[630px] mx-auto">
         {/* ─── Hero — colorful celebration canvas, pure CSS (no WebGL) ─── */}
-        <div className="relative h-48 celebration-canvas grain overflow-hidden">
+        <div className="relative h-48 profile-wash profile-grain overflow-hidden">
           {/* Extra color washes — all CSS, decorative only */}
-          <div className="absolute -top-10 -left-12 w-56 h-56 bg-brand-500/[0.14] rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -top-6 right-4 w-48 h-48 bg-accent-violet/[0.14] rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute top-8 right-24 w-40 h-40 bg-accent-cyan/[0.10] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-10 -left-12 w-56 h-56 bg-[#FF6A3D]/[0.14] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-6 right-4 w-48 h-48 bg-[#7C5CFF]/[0.14] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute top-8 right-24 w-40 h-40 bg-[#22E0D6]/[0.10] rounded-full blur-3xl pointer-events-none" />
           {/* Multicolor hairline at the crest */}
-          <div className="absolute top-0 left-0 right-0 h-px gradient-celebration opacity-60 pointer-events-none" />
+          <div className="absolute top-0 left-0 right-0 h-px opacity-60 pointer-events-none" style={{ background: 'linear-gradient(100deg, #FFD98E 0%, #F5A83C 24%, #FF6A3D 50%, #E14FA0 76%, #7C5CFF 100%)' }} />
           <div className="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
         </div>
 
@@ -244,14 +262,13 @@ export default function Profile() {
         <div className="px-4 -mt-14 relative z-10">
           <div className="flex items-end gap-4 mb-4">
             {/* Avatar in a vibrant multicolor frame */}
-            <motion.button
-              whileTap={{ scale: 0.95 }}
+            <button
               onClick={() => avatarInputRef.current?.click()}
               disabled={avatarUploading}
               data-guide="profile-photo"
               className="relative flex-shrink-0"
             >
-              <div className={`w-24 h-24 ${isCreator ? 'ring-creator shadow-glow-sm' : 'rounded-full p-[2px] bg-gradient-to-br from-brand-500/50 via-accent-violet/30 to-accent-sky/40'}`}>
+              <div className={`w-24 h-24 ${isCreator ? 'profile-ring' : 'rounded-full p-[2px] bg-gradient-to-br from-[#FF6A3D]/50 via-[#7C5CFF]/30 to-[#38D6FF]/40'}`}>
                 <div className="w-full h-full rounded-full bg-surface-dark overflow-hidden flex items-center justify-center">
                   {avatarUploading ? (
                     <Loader2 className="w-8 h-8 animate-spin text-brand-400" />
@@ -264,15 +281,15 @@ export default function Profile() {
                   )}
                 </div>
               </div>
-              <div className="absolute bottom-1 right-1 w-7 h-7 rounded-full bg-brand-500 border-2 border-surface-dark flex items-center justify-center shadow-glow">
+              <div className="absolute bottom-1 right-1 w-7 h-7 rounded-full bg-ink-800 border-2 border-surface-dark flex items-center justify-center">
                 <Camera className="w-3.5 h-3.5 text-white" />
               </div>
-            </motion.button>
+            </button>
             <input ref={avatarInputRef} type="file" accept="image/jpeg,image/png,image/webp" onChange={handleAvatarUpload} className="hidden" />
 
             {/* Name + username — bold, universal voice */}
             <div className="pb-1 min-w-0 animate-rise opacity-0">
-              <h1 className="text-3xl font-extrabold tracking-tight leading-[1.05] text-white truncate">{user.displayName}</h1>
+              <h1 className="font-display text-3xl font-[750] leading-[1.05] text-white truncate">{user.displayName}</h1>
               <p className="text-tertiary text-sm mt-1">@{user.username}</p>
             </div>
           </div>
@@ -284,23 +301,22 @@ export default function Profile() {
 
           {/* Thread balance + Buy */}
           <div className="mb-4">
-            <div className="rounded-4xl bg-gradient-to-b from-white/[0.06] to-white/[0.02] backdrop-blur-2xl border border-white/10 shadow-glass flex items-center justify-between px-4 py-3.5 animate-rise opacity-0" style={{ animationDelay: '140ms' }}>
+            <div className="rounded-4xl bg-ink-900 border border-hairline flex items-center justify-between px-4 py-3.5 animate-rise opacity-0" style={{ animationDelay: '140ms' }}>
               <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-full bg-accent-amber/10 border border-accent-amber/25 flex items-center justify-center">
-                  <Coins className="w-4 h-4 text-accent-amber" />
+                <span className="w-9 h-9 rounded-full bg-ink-800 flex items-center justify-center">
+                  <Coins className="w-4 h-4 text-gold-400" />
                 </span>
                 <div>
-                  <span className="text-2xl font-extrabold tracking-tight leading-none text-white">{user.threadBalance.toLocaleString()}</span>
-                  <span className="text-decorative text-xs ml-1.5">threads</span>
+                  <span className="text-2xl font-[750] leading-none text-white">{user.threadBalance.toLocaleString()}</span>
+                  <span className="text-tertiary text-[13px] leading-4 ml-1.5">{user.threadBalance === 1 ? CURRENCY.one : CURRENCY.many}</span>
                 </div>
               </div>
-              <motion.button
-                whileTap={{ scale: 0.95 }}
+              <button
                 onClick={() => setShowBuyCoins(true)}
-                className="glimmer min-h-[44px] px-5 rounded-full overflow-hidden bg-accent-amber/10 border border-accent-amber/30 text-accent-amber text-xs font-bold shadow-glow-amber"
+                className="q-btn q-btn-quiet !px-5 !text-[13px]"
               >
-                Buy Threads
-              </motion.button>
+                Buy {CURRENCY.many}
+              </button>
             </div>
 
             {/* Plus — the membership card sits directly under the money row,
@@ -316,37 +332,36 @@ export default function Profile() {
           </div>
 
           {/* Action buttons */}
-          <div className="flex gap-3 mb-6">
-            <motion.button
-              whileTap={{ scale: 0.95 }}
+          <div className={`mb-6 flex gap-3 ${isCreator ? '' : 'min-h-[64px] items-center'}`}>
+            <button
               onClick={() => setEditing(!editing)}
-              className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/15 text-primary text-sm font-semibold hover:border-accent-cyan/50 hover:text-white transition-all duration-300 flex items-center justify-center gap-2"
+              className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-ink-800 text-primary text-sm font-semibold transition-opacity duration-[90ms] active:opacity-60 flex items-center justify-center gap-2"
             >
-              <Settings className="w-4 h-4" />
-              Edit Profile
-            </motion.button>
+              <Pencil className="w-4 h-4" />
+              Edit profile
+            </button>
             {isCreator ? (
               <Link
                 href="/dashboard/go-live"
-                className="glimmer flex-1 min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gold-400 text-black text-sm font-bold shadow-gold-sm hover:brightness-110 transition-all duration-300 active:scale-[0.97] flex items-center justify-center gap-2"
+                className={`q-btn flex-1 !min-h-[48px] !whitespace-normal !px-4 !text-[14px] ${goldAction}`}
               >
                 <Video className="w-4 h-4" />
-                Go Live
+                Go live
               </Link>
             ) : (
               <Link
                 href="/become-creator"
-                className="glimmer flex-1 min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gold-400 text-black text-sm font-bold shadow-gold-sm hover:brightness-110 transition-all duration-300 active:scale-[0.97] flex items-center justify-center gap-2"
+                className={`q-btn flex-1 !min-h-[48px] !whitespace-normal !px-4 !text-[14px] ${goldAction}`}
               >
-                <Sparkles className="w-4 h-4" />
-                Become Creator
+                <Video className="w-4 h-4" />
+                Become a creator
               </Link>
             )}
             <ShareProfileButton
               username={user.username}
               displayName={user.displayName}
               iconClassName="w-4 h-4"
-              className="min-h-[48px] min-w-[48px] px-3 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/15 text-primary hover:border-accent-cyan/50 hover:text-white transition-all duration-300 flex items-center justify-center"
+              className="min-h-[48px] min-w-[48px] px-3 rounded-full bg-ink-800 text-primary flex items-center justify-center"
             />
           </div>
         </div>
@@ -361,51 +376,43 @@ export default function Profile() {
           >
             <form
               onSubmit={handleSubmit}
-              className="relative overflow-hidden rounded-4xl bg-gradient-to-b from-white/[0.07] to-white/[0.02] backdrop-blur-2xl border border-white/10 shadow-glass p-6 space-y-4"
+              className="rounded-4xl bg-ink-900 border border-hairline p-6 space-y-4"
             >
-              {/* Multicolor hairline crest — decorative only */}
-              <div className="absolute top-0 left-0 right-0 h-px gradient-celebration opacity-70 pointer-events-none" />
+              <h2 className="text-lg font-[750] text-white">Edit profile</h2>
 
-              <h2 className="text-lg font-extrabold tracking-tight text-white">Make it yours</h2>
-
-              {message && (
-                <div className={`px-4 py-3 rounded-2xl text-sm border ${
-                  message.includes('Failed')
-                    ? 'bg-live/10 border-live/20 text-live'
-                    : 'bg-accent-green/10 border-accent-green/20 text-accent-green'
-                }`}>
-                  {message}
-                </div>
-              )}
+              {message && <p role="alert" className="text-body text-live">{message}</p>}
 
               <div>
-                <label className="block text-[11px] tracking-[0.18em] uppercase text-tertiary mb-2">Display Name</label>
+                <label htmlFor="edit-name" className="block text-label text-secondary mb-2">Name</label>
                 <input
+                  id="edit-name"
                   type="text"
+                  autoComplete="name"
                   value={form.displayName}
                   onChange={(e) => setForm((p) => ({ ...p, displayName: e.target.value }))}
                   required
-                  className="w-full min-h-[48px] rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3.5 text-white placeholder-white/35 transition-all duration-200 focus:outline-none focus:border-brand-500/60 focus:bg-white/[0.06] focus:ring-1 focus:ring-brand-500/40 focus:shadow-glow-sm"
+                  className="input-field !bg-ink-950"
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] tracking-[0.18em] uppercase text-tertiary mb-2">Bio</label>
+                <label htmlFor="edit-bio" className="block text-label text-secondary mb-2">Bio</label>
                 <textarea
+                  id="edit-bio"
                   value={form.bio}
                   onChange={(e) => setForm((p) => ({ ...p, bio: e.target.value }))}
                   rows={3}
                   maxLength={500}
-                  className="w-full rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3.5 text-white placeholder-white/35 transition-all duration-200 focus:outline-none focus:border-gold-400/60 focus:bg-white/[0.06] focus:ring-1 focus:ring-gold-400/40 resize-none"
-                  placeholder="Tell viewers about yourself..."
+                  className="input-field resize-none !bg-ink-950"
+                  placeholder="What you do, and when"
                 />
-                <p className="text-[11px] text-decorative mt-1.5 text-right tabular-nums">{form.bio.length}/500</p>
+                <p className="text-[13px] text-secondary mt-1.5 text-right tabular-nums">{form.bio.length}/500</p>
               </div>
 
               {isCreator && (
                 <div>
-                  <label className="block text-[11px] tracking-[0.18em] uppercase text-tertiary mb-2">Your other pages</label>
-                  <p className="text-xs text-tertiary mb-2.5">Shown on your profile so fans can find you everywhere. Just the username.</p>
+                  <p className="block text-label text-secondary mb-2">Your other pages</p>
+                  <p className="text-[13px] leading-4 text-tertiary mb-2.5">Shown on your profile so fans can find you everywhere. Just the username.</p>
                   <div className="space-y-2">
                     {([
                       ['instagram', 'Instagram username'],
@@ -422,16 +429,18 @@ export default function Profile() {
                         onChange={(e) => setLinks((p) => ({ ...p, [key]: e.target.value }))}
                         maxLength={60}
                         placeholder={placeholder}
-                        className="w-full min-h-[48px] rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3 text-white placeholder-white/35 focus:outline-none focus:border-gold-400/60 focus:ring-1 focus:ring-gold-400/40"
+                        aria-label={placeholder}
+                        className="input-field !bg-ink-950"
                       />
                     ))}
                   </div>
-                  <p className="text-xs text-tertiary mt-2">Add your YouTube handle and your newest videos show up on your profile by themselves.</p>
+                  <p className="text-[13px] leading-4 text-tertiary mt-2">Add your YouTube handle and your newest videos show up on your profile by themselves.</p>
 
-                  <label className="block text-[11px] tracking-[0.18em] uppercase text-tertiary mt-5 mb-2">Add a post by link</label>
-                  <p className="text-xs text-tertiary mb-2.5">Paste a link to one of your Instagram, TikTok or YouTube posts.</p>
+                  <label htmlFor="edit-link" className="block text-label text-secondary mt-5 mb-2">Add a post by link</label>
+                  <p className="text-[13px] leading-4 text-tertiary mb-2.5">Paste a link to one of your Instagram, TikTok or YouTube posts.</p>
                   <div className="flex gap-2">
                     <input
+                      id="edit-link"
                       type="url"
                       inputMode="url"
                       autoCapitalize="none"
@@ -439,29 +448,29 @@ export default function Profile() {
                       value={pasteUrl}
                       onChange={(e) => setPasteUrl(e.target.value)}
                       placeholder="https://"
-                      className="flex-1 min-w-0 min-h-[48px] rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3 text-white placeholder-white/35 focus:outline-none focus:border-gold-400/60 focus:ring-1 focus:ring-gold-400/40"
+                      className="input-field min-w-0 flex-1 !bg-ink-950"
                     />
                     <button
                       type="button"
                       onClick={addLinkedPost}
                       disabled={pasting || !pasteUrl.trim()}
-                      className="min-h-[48px] px-5 rounded-2xl bg-gold-400 text-black text-sm font-bold disabled:opacity-40"
+                      className="q-btn q-btn-quiet !min-h-[48px]"
                     >
                       {pasting ? 'Adding' : 'Add'}
                     </button>
                   </div>
-                  {pasteMsg && <p role="status" className="text-xs text-secondary mt-2">{pasteMsg}</p>}
+                  {pasteMsg && <p role="status" className="text-[13px] leading-4 text-secondary mt-2">{pasteMsg}</p>}
                   {linkedPosts.length > 0 && (
                     <ul className="mt-3 space-y-1.5">
                       {linkedPosts.map((lp) => (
-                        <li key={lp.id} className="flex items-center gap-2 rounded-xl bg-white/[0.04] border border-white/10 pl-3 pr-1 min-h-[44px]">
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-gold-300 flex-shrink-0">{lp.platform}</span>
+                        <li key={lp.id} className="flex items-center gap-2 rounded-xl bg-ink-950 pl-3 pr-1 min-h-[44px]">
+                          <span className="text-[13px] leading-[16.5px] font-semibold text-secondary flex-shrink-0">{({ instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' } as Record<string, string>)[lp.platform] || lp.platform}</span>
                           <span className="text-[13px] text-secondary truncate flex-1">{lp.title}</span>
                           <button
                             type="button"
                             onClick={() => removeLinkedPost(lp.id)}
                             aria-label={`Remove ${lp.title}`}
-                            className="min-w-[44px] min-h-[44px] text-tertiary hover:text-white text-sm"
+                            className="min-w-[44px] min-h-[44px] px-2 text-secondary text-sm"
                           >
                             Remove
                           </button>
@@ -473,22 +482,21 @@ export default function Profile() {
               )}
 
               <div className="flex gap-3 pt-1">
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
+                <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-white/[0.04] backdrop-blur-xl border border-white/15 text-primary text-sm font-semibold hover:border-white/30 hover:text-white transition-all duration-300"
+                  className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-ink-800 text-primary text-sm font-semibold"
                 >
                   Cancel
-                </motion.button>
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
+                </button>
+                <button
                   type="submit"
                   disabled={saving}
-                  className="glimmer flex-[2] min-h-[48px] px-4 py-3 rounded-full overflow-hidden bg-gold-400 text-black text-sm font-bold shadow-gold-sm hover:brightness-110 transition-all duration-300 disabled:opacity-50 flex items-center justify-center"
+                  aria-busy={saving || undefined}
+                  className="q-btn q-btn-gold flex-[2] !min-h-[48px]"
                 >
-                  {saving ? 'Saving...' : 'Save Changes'}
-                </motion.button>
+                  {saving ? 'Saving' : 'Save'}
+                </button>
               </div>
             </form>
           </motion.div>
@@ -498,8 +506,8 @@ export default function Profile() {
         <div className="px-4 space-y-2 mb-6">
           {isCreator && (
             <>
-              <MenuItem href="/dashboard" icon={<Video className="w-5 h-5" />} label="Creator Dashboard" />
-              <MenuItem href="/dashboard/analytics" icon={<Sparkles className="w-5 h-5" />} label="Analytics" />
+              <MenuItem href="/dashboard" icon={<Video className="w-5 h-5" />} label="Creator dashboard" />
+              <MenuItem href="/dashboard/analytics" icon={<BarChart3 className="w-5 h-5" />} label="Analytics" />
             </>
           )}
           <MenuItem href="/giveaways" icon={<Gift className="w-5 h-5" />} label="Giveaways" />
@@ -508,7 +516,7 @@ export default function Profile() {
         {/* ─── My reels: the same tiles a visitor sees on my public page ─── */}
         {reels.length > 0 && (
           <div className="px-4 mb-6">
-            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Reels</p>
+            <p className="text-[13px] leading-[16.5px] text-tertiary mb-2.5 px-1">Reels</p>
             <div className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden">
               {reels.map((r: any) => (
                 <Link key={r.id} href={`/reels/${r.id}`} aria-label="Watch reel" className="relative block aspect-[9/16] bg-charcoal overflow-hidden">
@@ -526,7 +534,7 @@ export default function Profile() {
         {/* ─── My past lives: every recording, nothing locked for the owner ─── */}
         {pastLives.length > 0 && (
           <div className="px-4 mb-6">
-            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Past lives</p>
+            <p className="text-[13px] leading-[16.5px] text-tertiary mb-2.5 px-1">Past lives</p>
             <PastLivesGrid lives={pastLives} unlocked className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden" />
           </div>
         )}
@@ -534,7 +542,7 @@ export default function Profile() {
         {/* ─── Content Grid ─── */}
         {posts.length > 0 && (
           <div className="px-4 mb-6">
-            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Posts</p>
+            <p className="text-[13px] leading-[16.5px] text-tertiary mb-2.5 px-1">Posts</p>
             <div className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden">
               {posts.map((post: any) => (
                 <button key={post.id} type="button" onClick={() => setZoomSrc(post.imageUrl)} aria-label="View photo" className="block aspect-square bg-charcoal overflow-hidden">
@@ -552,12 +560,12 @@ export default function Profile() {
 
         {/* ─── Legal ─── */}
         <div className="px-4 mb-6">
-          <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Legal</p>
-          <div className="rounded-4xl bg-gradient-to-b from-white/[0.06] to-white/[0.02] backdrop-blur-2xl border border-white/10 shadow-glass overflow-hidden divide-y divide-white/5">
-            <PolicyLink href="/terms" icon={<FileText className="w-4 h-4" />} label="Terms of Service" />
-            <PolicyLink href="/privacy" icon={<Shield className="w-4 h-4" />} label="Privacy Policy" />
-            <PolicyLink href="/safety" icon={<Shield className="w-4 h-4" />} label="Content Policy" />
-            <PolicyLink href="/giveaway-rules" icon={<FileText className="w-4 h-4" />} label="Giveaway Rules" />
+          <p className="text-[13px] leading-[16.5px] text-tertiary mb-2.5 px-1">Legal</p>
+          <div className="rounded-4xl bg-ink-900 border border-hairline overflow-hidden divide-y divide-[var(--border-hairline)]">
+            <PolicyLink href="/terms" icon={<FileText className="w-4 h-4" />} label="Terms of service" />
+            <PolicyLink href="/privacy" icon={<Shield className="w-4 h-4" />} label="Privacy policy" />
+            <PolicyLink href="/safety" icon={<Shield className="w-4 h-4" />} label="Content policy" />
+            <PolicyLink href="/giveaway-rules" icon={<FileText className="w-4 h-4" />} label="Giveaway rules" />
           </div>
         </div>
 
@@ -566,25 +574,25 @@ export default function Profile() {
           <div className="px-4 mb-6">
             <button
               onClick={() => pushSubscribed ? pushUnsubscribe() : pushSubscribe()}
-              className={`w-full min-h-[56px] flex items-center justify-between px-4 py-3.5 rounded-4xl backdrop-blur-xl transition-colors ${
-                pushSubscribed ? 'bg-brand-500/10 border border-brand-500/20 hover:bg-brand-500/15' : 'bg-white/[0.04] border border-white/[0.07] hover:bg-white/[0.06]'
-              }`}
+              role="switch"
+              aria-checked={pushSubscribed}
+              className="w-full min-h-[56px] flex items-center justify-between px-4 py-3.5 rounded-4xl bg-ink-900 border border-hairline"
             >
               <div className="flex items-center gap-3">
                 {pushSubscribed ? (
-                  <Bell className="w-5 h-5 text-brand-500" />
+                  <Bell className="w-5 h-5 text-primary" />
                 ) : (
                   <BellOff className="w-5 h-5 text-tertiary" />
                 )}
                 <div className="text-left">
-                  <p className="text-sm font-semibold text-white">Push Notifications</p>
-                  <p className="text-[11px] text-tertiary">
-                    {pushSubscribed ? 'Enabled — you\'ll get alerts for likes, comments & more' : 'Get notified when someone interacts with your content'}
+                  <p className="text-sm font-semibold text-white">Notifications</p>
+                  <p className="text-[13px] leading-[16.5px] text-tertiary">
+                    {pushSubscribed ? 'On. Likes, comments, messages and shows starting.' : 'Off. Turn on to hear about messages and shows starting.'}
                   </p>
                 </div>
               </div>
-              <div className={`w-10 h-6 rounded-full flex items-center px-0.5 transition-colors flex-shrink-0 ${pushSubscribed ? 'bg-brand-500 justify-end' : 'bg-white/15 justify-start'}`}>
-                <div className="w-5 h-5 rounded-full bg-white shadow-sm" />
+              <div className={`w-10 h-6 rounded-full flex items-center px-0.5 transition-colors flex-shrink-0 ${pushSubscribed ? 'bg-gold-400 justify-end' : 'bg-white/15 justify-start'}`}>
+                <div className="w-5 h-5 rounded-full bg-[#fff]" />
               </div>
             </button>
           </div>
@@ -592,17 +600,15 @@ export default function Profile() {
 
         {/* ─── Account Actions ─── */}
         <div className="px-4 mb-8 space-y-3">
-          <motion.button
-            whileTap={{ scale: 0.97 }}
+          <button
             onClick={logout}
-            className="w-full min-h-[48px] py-3 rounded-full bg-live/10 border border-live/15 text-live text-sm font-semibold flex items-center justify-center gap-2 hover:bg-live/20 transition-colors"
+            className="w-full min-h-[48px] py-3 rounded-full bg-ink-800 text-primary text-sm font-semibold flex items-center justify-center gap-2 transition-opacity duration-[90ms] active:opacity-60"
           >
             <LogOut className="w-4 h-4" />
-            Log Out
-          </motion.button>
+            Log out
+          </button>
 
-          <motion.button
-            whileTap={{ scale: 0.97 }}
+          <button
             onClick={async () => {
               if (!confirm('Are you sure you want to delete your account? This action cannot be undone. All your data, posts, and history will be permanently removed.')) return;
               if (!confirm('This is your final confirmation. Delete account permanently?')) return;
@@ -622,16 +628,16 @@ export default function Profile() {
                   router.push('/');
                 } else {
                   const data = await res.json().catch(() => ({}));
-                  alert(data?.error?.message || 'Failed to delete account. Please try again.');
+                  alert(data?.error?.message || "Your account wasn't deleted. Try again.");
                 }
               } catch {
-                alert('Failed to delete account. Please try again.');
+                alert("Your account wasn't deleted. Try again.");
               }
             }}
-            className="w-full min-h-[44px] py-3 rounded-full bg-white/[0.02] border border-white/5 text-decorative text-xs font-medium flex items-center justify-center gap-2 hover:bg-white/5 transition-colors"
+            className="w-full min-h-[44px] py-3 rounded-full text-tertiary text-[13px] leading-4 font-medium flex items-center justify-center gap-2"
           >
-            Delete Account
-          </motion.button>
+            Delete account
+          </button>
         </div>
       </div>
       <BuyCoinsModal
@@ -650,11 +656,11 @@ export default function Profile() {
 function StatTile({ label, value, delay = 0 }: { label: string; value: string; delay?: number }) {
   return (
     <div
-      className="rounded-2xl bg-gradient-to-b from-white/[0.06] to-white/[0.02] backdrop-blur-2xl border border-white/10 shadow-glass px-4 py-3 text-center animate-rise opacity-0"
+      className="rounded-2xl bg-ink-900 border border-hairline px-4 py-3 text-center animate-rise opacity-0"
       style={{ animationDelay: `${delay}ms` }}
     >
       <p className="text-white text-lg font-bold tracking-tight leading-none">{value}</p>
-      <p className="text-tertiary text-[11px] tracking-[0.22em] uppercase mt-1.5">{label}</p>
+      <p className="text-tertiary text-[13px] leading-[16.5px] mt-1.5">{label}</p>
     </div>
   );
 }
@@ -663,13 +669,13 @@ function MenuItem({ href, icon, label }: { href: string; icon: React.ReactNode; 
   return (
     <Link
       href={href}
-      className="flex items-center justify-between min-h-[52px] px-4 py-3.5 rounded-4xl bg-white/[0.04] backdrop-blur-xl border border-white/[0.06] hover:bg-white/[0.07] hover:border-brand-500/25 transition-colors"
+      className="flex items-center justify-between min-h-[52px] px-4 py-3.5 rounded-4xl bg-ink-900 border border-hairline transition-opacity duration-[90ms] active:opacity-60"
     >
       <span className="flex items-center gap-3 text-sm font-medium text-primary">
-        <span className="text-brand-400/80">{icon}</span>
+        <span className="text-secondary">{icon}</span>
         {label}
       </span>
-      <ChevronRight className="w-4 h-4 text-decorative" />
+      <ChevronRight className="w-4 h-4 text-tertiary" />
     </Link>
   );
 }
@@ -678,13 +684,13 @@ function PolicyLink({ href, icon, label }: { href: string; icon: React.ReactNode
   return (
     <Link
       href={href}
-      className="flex items-center justify-between min-h-[48px] px-4 py-3 hover:bg-white/5 transition-colors"
+      className="flex items-center justify-between min-h-[48px] px-4 py-3 transition-opacity duration-[90ms] active:opacity-60"
     >
       <span className="flex items-center gap-3 text-sm text-tertiary">
-        <span className="text-decorative">{icon}</span>
+        <span className="text-tertiary">{icon}</span>
         {label}
       </span>
-      <ChevronRight className="w-4 h-4 text-white/20" />
+      <ChevronRight className="w-4 h-4 text-tertiary" />
     </Link>
   );
 }
