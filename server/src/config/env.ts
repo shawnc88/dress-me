@@ -92,7 +92,7 @@ const envSchema = z.object({
   // Listed names cannot be registered; create the account before adding it.
   APPLE_SANDBOX_USERNAMES: z
     .string()
-    .default('appreviewer')
+    .default('ava_live,appreviewer')
     .transform((raw) => raw.split(',').map((name) => name.trim()).filter(Boolean)),
 
   // ─── Be With Me Plus ───────────────────────────────────────────────
