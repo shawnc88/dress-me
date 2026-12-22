@@ -5,18 +5,21 @@ import dynamic from 'next/dynamic';
 import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion';
 import { FloatingActions } from '@/components/ui/FloatingActions';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
-import { GiftPanel } from '@/components/video/GiftPanel';
-import { ReportSheet } from '@/components/ui/ReportSheet';
-import { ShareSheet } from '@/components/ui/ShareSheet';
 import { LiveRail } from '@/components/feed/LiveRail';
 import { ChatTicker } from '@/components/feed/ChatTicker';
 import { haptic } from '@/utils/native';
-import { StudioHub } from '@/components/studio/StudioHub';
-import { MessagesInboxPanel } from '@/components/messages/MessagesInboxPanel';
 import { Search, Volume2, VolumeX, MessageCircle } from 'lucide-react';
 import { fetchWithTimeout } from '@/utils/api';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
+// Nothing below is on screen at first paint: three sheets that open on a tap
+// and the two side pages. They download after the feed is up instead of
+// before it.
+const GiftPanel = dynamic(() => import('@/components/video/GiftPanel').then((m) => m.GiftPanel), { ssr: false });
+const ReportSheet = dynamic(() => import('@/components/ui/ReportSheet').then((m) => m.ReportSheet), { ssr: false });
+const ShareSheet = dynamic(() => import('@/components/ui/ShareSheet').then((m) => m.ShareSheet), { ssr: false });
+const StudioHub = dynamic(() => import('@/components/studio/StudioHub').then((m) => m.StudioHub), { ssr: false });
+const MessagesInboxPanel = dynamic(() => import('@/components/messages/MessagesInboxPanel').then((m) => m.MessagesInboxPanel), { ssr: false });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -60,6 +63,38 @@ interface SuggestedCreator {
 // Session-scoped feed cache: returning to Home paints the last feed instantly
 // (no full-screen splash on every tab switch) while a fresh load runs behind it.
 let feedCache: { tab: FeedTab; items: FeedItem[] } | null = null;
+
+// The app opens on Live and falls through to For You when nobody is live,
+// which is most of the time. Asking for the For You feed at the same moment as
+// the live check (instead of after it comes back empty) takes a full round
+// trip out of every cold open. This is the same request the For You tab makes,
+// held in memory for a few seconds and used once: nothing is saved to the
+// device, so the server's blocked/hidden filtering is never bypassed.
+const FOR_YOU_PREFETCH_MS = 15_000;
+let forYouPrefetch: {
+  token: string | null;
+  at: number;
+  personalized: Promise<Response>;
+  reels: Promise<Response>;
+} | null = null;
+
+function startForYouRequests(token: string | null, headers: Record<string, string>) {
+  const personalized = fetchWithTimeout(`${API_URL}/api/feed/personalized`, { headers });
+  const reels = fetchWithTimeout(`${API_URL}/api/reels?limit=40`, { headers });
+  // Whoever awaits these handles the failure; this only stops an unused one
+  // from surfacing as an unhandled rejection.
+  personalized.catch(() => {});
+  reels.catch(() => {});
+  return { token, at: Date.now(), personalized, reels };
+}
+
+/** The in-flight For You requests, if they were started for this same account just now. */
+function takeForYouPrefetch(token: string | null) {
+  const p = forYouPrefetch;
+  forYouPrefetch = null;
+  if (!p || p.token !== token || Date.now() - p.at > FOR_YOU_PREFETCH_MS) return null;
+  return p;
+}
 
 // Horizontal pages: 0 = Messages, 1 = Feed, 2 = Studio (IG structure).
 const PAGE_MESSAGES = 0;
@@ -506,6 +541,11 @@ export default function Home() {
       // and tonight's scheduled shows. No reels, no archive.
       if (tab === 'live') {
         try {
+          // Not a tab the person picked = the cold-open default: get For You
+          // moving now, in case nobody is live.
+          if (!pickedTabRef.current && !forYouPrefetch) {
+            forYouPrefetch = startForYouRequests(token, headers);
+          }
           const [liveRes, scheduledRes] = await Promise.all([
             fetchWithTimeout(`${API_URL}/api/streams?status=LIVE&limit=20`),
             fetchWithTimeout(`${API_URL}/api/streams?status=SCHEDULED&limit=10`),
@@ -563,9 +603,13 @@ export default function Home() {
         return;
       }
 
+      // Personalized feed and the public reels top-up go out together (or are
+      // already on their way from the cold-open live check).
+      const forYou = takeForYouPrefetch(token) ?? startForYouRequests(token, headers);
+
       // Try personalized feed first
       try {
-        const res = await fetchWithTimeout(`${API_URL}/api/feed/personalized`, { headers });
+        const res = await forYou.personalized;
         if (res.ok) {
           const data = await res.json();
           for (const s of (data.liveNow || [])) {
@@ -616,7 +660,7 @@ export default function Home() {
       // to swipe to, and so Following can show a followed creator's older videos.
       if (combined.filter(i => i.type === 'reel').length < 15) {
         try {
-          const res = await fetchWithTimeout(`${API_URL}/api/reels?limit=40`, { headers });
+          const res = await forYou.reels;
           const data = res.ok ? await res.json() : { reels: [] };
           for (const r of (data.reels || [])) {
             combined.push({

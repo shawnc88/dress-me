@@ -4,6 +4,7 @@ import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
+import { getActiveFanSubGrant } from '../services/fanGrants';
 import { getBlockedCreatorIds } from '../utils/moderation';
 import { threadsToCents } from '../utils/revenue';
 
@@ -79,7 +80,7 @@ async function loadReplays(
   const since = new Date(Date.now() - REPLAY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const streams = await prisma.stream.findMany({
     where: {
-      ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since } }),
+      ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since }, streamType: 'PUBLIC' as const }),
       status: 'ENDED',
       replayUrl: { not: null },
       // Hidden and deleted accounts stay out of every shelf.
@@ -171,6 +172,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
         thumbnailUrl: true,
         status: true,
         replayUrl: true,
+        streamType: true,
         startedAt: true,
         endedAt: true,
         peakViewers: true,
@@ -205,6 +207,21 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
       !!stream.endedAt &&
       stream.endedAt.getTime() >= Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
     const staff = req.user?.role === 'ADMIN';
+
+    // A members-only show stays members-only once it is a recording. Neither
+    // the free window nor Plus opens it; the same membership that opened the
+    // live room does (see GET /api/streams/:id).
+    if (stream.streamType !== 'PUBLIC' && !ownReplay && !staff) {
+      const member =
+        !!userId &&
+        ((await prisma.fanSubscription.findUnique({
+          where: { userId_creatorId: { userId, creatorId: stream.creatorId } },
+          select: { status: true },
+        }))?.status === 'ACTIVE' ||
+          !!(await getActiveFanSubGrant(userId, stream.creatorId)));
+      if (!member) throw new AppError(403, 'This recording is for members.').withCode('MEMBERS_ONLY');
+    }
+
     if (!ownReplay && !free && !staff && !(userId && (await isPlus(userId)))) {
       throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED');
     }
