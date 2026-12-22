@@ -128,10 +128,10 @@ export function NotificationBanner() {
   function open(n: Notif) {
     dismiss();
     const d = n.data || {};
-    if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
+    if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
+    else if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
     else if ((n.type === 'new_message' || n.type === 'missed_call') && d.conversationId) router.push(`/messages/${d.conversationId}`);
     else if (n.type === 'new_follower') router.push('/profile');
-    else router.push('/notifications');
   }
 
   return (

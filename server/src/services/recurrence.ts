@@ -1,5 +1,6 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
+import { alertOwners } from './ownerAlerts';
 import { createMuxLiveStream, isMuxConfigured } from './streaming/mux';
 
 // ─── Recurring shows ─────────────────────────────────────────────
@@ -87,11 +88,22 @@ export async function bumpMissedRecurringShows(): Promise<void> {
   const staleBefore = new Date(Date.now() - 2 * 60 * 60 * 1000);
   const missed = await prisma.stream.findMany({
     where: { status: 'SCHEDULED', recurrenceRule: 'weekly', scheduledFor: { lt: staleBefore } },
-    select: { id: true, title: true, scheduledFor: true },
+    select: {
+      id: true, title: true, scheduledFor: true,
+      creator: { select: { userId: true, user: { select: { displayName: true, username: true } } } },
+    },
   });
   for (const s of missed) {
     const nextSlot = nextWeeklySlot(s.scheduledFor!);
     await prisma.stream.update({ where: { id: s.id }, data: { scheduledFor: nextSlot } });
     logger.info(`recurrence: missed "${s.title}" bumped to ${nextSlot.toISOString()}`);
+    void alertOwners({
+      type: 'owner_show_missed',
+      title: `${s.creator.user.displayName} missed their show`,
+      body: `"${s.title}" never went live. It moved to the same time next week.`,
+      path: `/profile/${s.creator.user.username}`,
+      action: 'See their profile',
+      aboutUserId: s.creator.userId,
+    });
   }
 }

@@ -68,6 +68,31 @@ export async function sendModerationAlert(subject: string, lines: string[]): Pro
   }
 }
 
+/** One alert to one owner, with a button straight to the person or the room. */
+export async function sendOwnerEmail(
+  to: string,
+  subject: string,
+  lines: string[],
+  button: { href: string; label: string },
+): Promise<void> {
+  if (!resend) {
+    logger.warn(`[owner-alert] email off (no RESEND_API_KEY): ${subject}`);
+    return;
+  }
+  const { error } = await resend.emails.send({
+    from: env.EMAIL_FROM,
+    to,
+    subject: subject.replace(/\s+/g, ' '),
+    html: `<div style="font-family:-apple-system,sans-serif;font-size:15px;color:#111;line-height:1.6;">
+      <h2 style="font-size:18px;margin:0 0 8px;">${escapeHtml(subject)}</h2>
+      <p style="margin:0 0 20px;">${lines.map(escapeHtml).join('<br>')}</p>
+      <a href="${escapeHtml(button.href)}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#111;color:#fff;text-decoration:none;font-weight:700;">${escapeHtml(button.label)}</a>
+    </div>`,
+  });
+  if (error) throw new Error(`${error.name}: ${error.message}`);
+  logger.info(`[owner-alert] email sent: ${subject}`);
+}
+
 export async function sendPasswordResetEmail(
   to: string,
   resetLink: string,

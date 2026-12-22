@@ -157,6 +157,9 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
         hiddenFromPublic: true,
         threadBalance: true,
         createdAt: true,
+        creatorProfile: {
+          select: { streams: { where: { status: 'LIVE' }, select: { id: true }, orderBy: { startedAt: 'desc' }, take: 1 } },
+        },
         _count: { select: { posts: true, sentGifts: true, chatMessages: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -168,7 +171,7 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
     const items = hasMore ? users.slice(0, limit) : users;
 
     res.json({
-      users: items,
+      users: items.map(({ creatorProfile, ...u }) => ({ ...u, liveStreamId: creatorProfile?.streams[0]?.id ?? null })),
       nextCursor: hasMore ? items[items.length - 1].id : null,
     });
   } catch (err) {
