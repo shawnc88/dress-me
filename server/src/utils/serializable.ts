@@ -10,13 +10,16 @@ function isSerializationConflict(err: any): boolean {
 }
 
 /**
- * A Serializable transaction that retries when it loses a race. `fn` may run
- * several times, so it must keep its side effects inside `tx`.
+ * A transaction that retries when it loses a race. `fn` may run several
+ * times, so it must keep its side effects inside `tx`.
  */
-export async function serializable<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+export async function retrying<T>(
+  fn: (tx: Tx) => Promise<T>,
+  isolationLevel: 'Serializable' | 'ReadCommitted',
+): Promise<T> {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await prisma.$transaction(fn, { isolationLevel: 'Serializable' });
+      return await prisma.$transaction(fn, { isolationLevel });
     } catch (err) {
       if (!isSerializationConflict(err)) throw err;
       if (attempt >= MAX_ATTEMPTS) {
@@ -26,3 +29,5 @@ export async function serializable<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     }
   }
 }
+
+export const serializable = <T>(fn: (tx: Tx) => Promise<T>): Promise<T> => retrying(fn, 'Serializable');

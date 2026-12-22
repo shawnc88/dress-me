@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Coins, Sparkles, Check, Loader2, Flame, Crown, Zap, Gift, Clock } from 'lucide-react';
+import { X, Coins, Sparkles, Check, Loader2, Flame, Crown, Gift } from 'lucide-react';
 import { isIAPAvailable, purchaseThreads, syncThreadPurchaseToBackend } from '@/services/iap';
 import { useIAPStore } from '@/store/iapStore';
 import { haptic } from '@/utils/native';
@@ -10,7 +10,9 @@ import PlusBadge from '@/components/plus/PlusBadge';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
-// 4 tiers — spec pricing with conversion-optimized layout
+// 4 tiers — spec pricing with conversion-optimized layout.
+// Amounts mirror server THREAD_PACKAGES until /api/threads/packages answers:
+// threads + bonusThreads must be exactly what a purchase credits.
 const PACKAGES = [
   {
     id: 'pack_500',
@@ -46,35 +48,35 @@ const PACKAGES = [
   {
     id: 'pack_5500',
     appleProductId: 'bwm_threads_3500',
-    threads: 3000,
-    bonusThreads: 500,
+    threads: 2500,
+    bonusThreads: 625,
     price: '$24.99',
     priceCents: 2499,
-    perThread: '$0.007',
+    perThread: '$0.008',
     icon: Crown,
     color: 'text-amber-400',
     borderColor: 'border-amber-500/30',
     bgColor: 'bg-amber-500/5',
     tag: 'BEST VALUE',
     tagColor: 'bg-amber-500',
-    savings: '20% extra coins',
+    savings: '25% extra',
     socialProof: 'Best coin value',
   },
   {
     id: 'pack_11500',
     appleProductId: 'bwm_threads_8000',
-    threads: 7000,
-    bonusThreads: 1000,
+    threads: 5000,
+    bonusThreads: 1250,
     price: '$49.99',
     priceCents: 4999,
-    perThread: '$0.006',
+    perThread: '$0.008',
     icon: Sparkles,
     color: 'text-violet-400',
     borderColor: 'border-violet-500/30',
     bgColor: 'bg-gradient-to-br from-violet-500/10 to-amber-500/5',
     tag: 'VIP PACK',
     tagColor: 'bg-gradient-to-r from-violet-500 to-amber-500',
-    savings: '30% extra coins',
+    savings: '25% extra',
     socialProof: 'For top supporters',
   },
 ];
@@ -90,6 +92,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
   const [selected, setSelected] = useState<number>(1); // Default to "Most Popular"
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState('');
+  const [packages, setPackages] = useState(PACKAGES);
 
   const useAppleIAP = isIAPAvailable();
   const iapStore = useIAPStore();
@@ -109,9 +112,27 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
     }
   }, [open]);
 
+  // The server decides what a pack credits, so show its number.
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    fetch(`${API_URL}/api/threads/packages`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (!alive || !Array.isArray(d?.packages)) return;
+        setPackages(PACKAGES.map(p => {
+          const live = d.packages.find((s: any) => s.id === p.id);
+          if (!live || !(live.coins > 0) || live.coins === p.threads + p.bonusThreads) return p;
+          return { ...p, threads: live.coins, bonusThreads: 0, savings: undefined } as typeof p;
+        }));
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [open]);
+
   async function handlePurchase() {
     if (purchasing) return;
-    const pkg = PACKAGES[selected];
+    const pkg = packages[selected];
     haptic('medium');
     setPurchasing(true);
     setError('');
@@ -175,7 +196,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
 
   if (!open) return null;
 
-  const pkg = PACKAGES[selected];
+  const pkg = packages[selected];
   const totalThreads = pkg.threads + pkg.bonusThreads;
   const iapProduct = useAppleIAP
     ? iapStore.products.find(p => p.id === pkg.appleProductId)
@@ -225,12 +246,6 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
             </div>
           </div>
 
-          {/* Urgency banner */}
-          <div className="mx-5 mb-3 flex items-center gap-2 px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/15">
-            <Clock className="w-3.5 h-3.5 text-amber-400 flex-shrink-0" />
-            <p className="text-amber-300/80 text-[11px] font-medium">Limited bonus threads on all packs this week</p>
-          </div>
-
           {/* What coins are for */}
           <div className="mx-5 mb-3 flex items-center gap-3 text-[11px] text-decorative">
             <span className="flex items-center gap-1"><Gift className="w-3 h-3 text-amber-400" /> Send gifts</span>
@@ -275,7 +290,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased }: Bu
 
           {/* Package list — vertical cards, larger tap targets */}
           <div className="px-5 space-y-2.5 pb-3">
-            {PACKAGES.map((p, i) => {
+            {packages.map((p, i) => {
               const isSelected = selected === i;
               const Icon = p.icon;
               const iapProd = useAppleIAP

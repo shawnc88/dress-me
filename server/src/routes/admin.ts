@@ -1,12 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
-import Stripe from 'stripe';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
-import { env } from '../config/env';
-import { logger } from '../utils/logger';
 import { invalidateHiddenCreators } from '../utils/moderation';
+import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { openPayoutReview } from '../services/paymentLedger';
 
 export const adminRouter = Router();
@@ -250,35 +248,12 @@ async function hasMoneyHistory(userId: string): Promise<boolean> {
     prisma.giftPoolContribution.count({ where: { userId } }),
     prisma.fanSubscription.count({ where: { OR: [{ userId }, { creatorId }] } }),
     prisma.subscription.count({ where: { userId, providerSubscriptionId: { not: null } } }),
+    prisma.plusGrant.count({ where: { OR: [{ granterId: userId }, { recipientUserId: userId }] } }),
+    prisma.fanSubGrant.count({ where: { OR: [{ granterId: userId }, { recipientUserId: userId }, { creatorId }] } }),
+    prisma.threadDrop.count({ where: { userId } }),
+    prisma.creatorEarning.count({ where: { OR: [{ userId }, { creatorId }] } }),
   ]);
   return counts.some((c) => c > 0);
-}
-
-/** Stop card billing for an account that is going away. */
-async function cancelStripeBilling(userId: string, creatorId: string): Promise<void> {
-  if (!env.STRIPE_SECRET_KEY) return;
-  const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-03-31.basil' as any });
-  const [fanSubs, plus] = await Promise.all([
-    prisma.fanSubscription.findMany({
-      where: {
-        OR: [{ userId }, { creatorId }],
-        provider: 'STRIPE',
-        status: { in: ['ACTIVE', 'PAST_DUE'] },
-      },
-      select: { providerSubscriptionId: true },
-    }),
-    prisma.subscription.findUnique({ where: { userId }, select: { provider: true, providerSubscriptionId: true } }),
-  ]);
-  const ids = fanSubs.map((s) => s.providerSubscriptionId);
-  if (plus?.provider === 'STRIPE') ids.push(plus.providerSubscriptionId);
-  for (const id of ids) {
-    if (!id) continue;
-    try {
-      await stripe.subscriptions.cancel(id);
-    } catch (err: any) {
-      if (err?.code !== 'resource_missing') logger.error(`Stripe cancel failed for ${id}: ${err.message}`);
-    }
-  }
 }
 
 // DELETE /api/admin/users/:id — Delete a user (admin only). An account money
@@ -300,18 +275,14 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
     if (!target) return res.status(404).json({ error: 'User not found' });
     const keepLedger = await hasMoneyHistory(userId);
     const creatorId = target.creatorProfile?.id ?? '';
-    if (keepLedger) await cancelStripeBilling(userId, creatorId);
+    if (keepLedger) {
+      await cancelStripeBilling(userId, creatorId);
+      await endEntitlements(prisma, userId, creatorId);
+    }
 
     const marker = `deleted_${userId.slice(-10)}_${Date.now().toString(36)}`;
     const removeAccount = keepLedger
       ? [
-          prisma.fanSubscription.updateMany({
-            where: {
-              OR: [{ userId }, { creatorId }],
-              status: { in: ['ACTIVE', 'PAST_DUE', 'INCOMPLETE'] },
-            },
-            data: { status: 'CANCELED', endsAt: new Date() },
-          }),
           prisma.reel.deleteMany({ where: { creatorId } }),
           prisma.stream.updateMany({
             where: { creator: { userId }, status: { in: ['LIVE', 'SCHEDULED'] } },
@@ -330,12 +301,14 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
               bio: null,
               avatarUrl: null,
               passwordHash: 'DELETED', // not a valid bcrypt hash — login will always fail
+              deletedAt: new Date(),
               role: 'VIEWER',
               threadBalance: 0,
             },
           }),
         ]
       : [
+          prisma.appleAccountToken.deleteMany({ where: { userId } }),
           prisma.creatorProfile.deleteMany({ where: { userId } }),
           prisma.user.delete({ where: { id: userId } }),
         ];
@@ -521,6 +494,26 @@ async function giftSources(creatorIds: string[]): Promise<Map<string, GiftSource
   return new Map(rows.map((r) => [r.creatorId, r]));
 }
 
+/**
+ * How many of these flags' Threads sit behind a hold that was still running at
+ * `asOf`. A payout request made then could not include them.
+ */
+async function heldBehindFlags(
+  client: { gift: { groupBy: Function } },
+  creatorId: string,
+  buyerIds: Array<string | null>,
+  asOf: Date,
+): Promise<Map<string, number>> {
+  const senders = [...new Set(buyerIds.filter((id): id is string => !!id))];
+  if (senders.length === 0) return new Map();
+  const rows: Array<{ senderId: string; _sum: { threads: number | null } }> = await client.gift.groupBy({
+    by: ['senderId'],
+    where: { creatorId, senderId: { in: senders }, holdUntil: { gt: asOf } },
+    _sum: { threads: true },
+  });
+  return new Map(rows.map((r) => [r.senderId, r._sum.threads ?? 0]));
+}
+
 // GET /api/admin/payouts?status=PENDING — queue + recent history
 adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -542,15 +535,26 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
       prisma.payoutReviewFlag.findMany({
         where: { creatorId: { in: pendingCreators }, status: 'OPEN' },
         orderBy: { createdAt: 'asc' },
-        select: { creatorId: true, paymentKey: true, reason: true, amountCents: true, threads: true, createdAt: true },
+        select: { creatorId: true, paymentKey: true, buyerId: true, reason: true, amountCents: true, threads: true, createdAt: true },
       }),
     ]);
+    // One PENDING request per creator, so this runs once for each.
+    const held = new Map<string, Map<string, number>>();
+    for (const r of requests) {
+      const buyers = r.status === 'PENDING' ? flags.filter(f => f.creatorId === r.creatorId).map(f => f.buyerId) : [];
+      if (buyers.length) held.set(r.id, await heldBehindFlags(prisma, r.creatorId, buyers, r.createdAt));
+    }
     res.json({
       requests: requests.map(r => {
         const creator = creatorMap.get(r.creatorId) || null;
         if (r.status !== 'PENDING') return { ...r, creator };
         // Read from the flags themselves: a refund can land after the request.
-        const reviewFlags = flags.filter(f => f.creatorId === r.creatorId);
+        const reviewFlags = flags
+          .filter(f => f.creatorId === r.creatorId)
+          .map(({ buyerId, ...f }) => ({
+            ...f,
+            heldThreads: Math.min(f.threads, held.get(r.id)?.get(buyerId ?? '') ?? 0),
+          }));
         return {
           ...r,
           creator,
@@ -595,11 +599,18 @@ adminRouter.post('/payouts/:id/paid', async (req: Request, res: Response, next: 
       if (count === 0) throw new AppError(409, 'This payout was already settled.').withCode('ALREADY_SETTLED');
       if (review.needsReview) {
         if (acknowledgedCents !== review.reviewAmountCents) {
-          throw new AppError(409, 'Some of these gifts came from refunded or disputed payments. Review before paying.')
+          throw new AppError(409, 'Some of these earnings came from refunded, disputed or test payments. Review before paying.')
             .withCode('REVIEW_REQUIRED', { reviewAmountCents: review.reviewAmountCents, reviewReason: review.reviewReason });
         }
-        await tx.payoutReviewFlag.updateMany({
+        // Gifts still on hold when this was requested are not in it. Their
+        // flags stay open for the request that does include them.
+        const open = await tx.payoutReviewFlag.findMany({
           where: { creatorId: reqRow.creatorId, status: 'OPEN' },
+          select: { id: true, buyerId: true },
+        });
+        const held = await heldBehindFlags(tx, reqRow.creatorId, open.map((f) => f.buyerId), reqRow.createdAt);
+        await tx.payoutReviewFlag.updateMany({
+          where: { id: { in: open.filter((f) => !held.get(f.buyerId ?? '')).map((f) => f.id) } },
           data: { status: 'RESOLVED', resolvedBy: req.user!.userId, resolvedAt: now, note: `Paid with request ${reqRow.id}` },
         });
       }

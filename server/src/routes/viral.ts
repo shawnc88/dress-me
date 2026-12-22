@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
-import { lockKey } from '../services/paymentLedger';
+import { lockKey, type Tx } from '../services/paymentLedger';
 import crypto from 'crypto';
 
 export const viralRouter = Router();
@@ -21,6 +21,16 @@ const JOINED_PREFIX = 'joined_';
 function generateCode(): string {
   return crypto.randomBytes(4).toString('hex');
 }
+
+/** Invites this person was paid for within the cap window. */
+const recentRewards = (client: Tx, referrerId: string) =>
+  client.threadReward.count({
+    where: {
+      userId: referrerId,
+      rewardKey: { startsWith: 'referral:referrer:' },
+      createdAt: { gte: new Date(Date.now() - CAP_WINDOW_MS) },
+    },
+  });
 
 // POST /api/viral/referral — Get a referral link
 viralRouter.post('/referral', authenticate, async (req: Request, res: Response, next: NextFunction) => {
@@ -46,6 +56,8 @@ viralRouter.post('/referral', authenticate, async (req: Request, res: Response, 
 
     res.json({
       code: referral.code,
+      // False once this month's rewards are used up: the invite still works.
+      canEarn: (await recentRewards(prisma, referrerId)) < MAX_REWARDED_REFERRALS,
       link: `${process.env.CLIENT_URL || 'https://bewithme.live'}/invite/${referral.code}`,
     });
   } catch (err) {
@@ -114,14 +126,7 @@ viralRouter.post('/referral/:code/claim', authenticate, async (req: Request, res
       if (!(await tx.user.findUnique({ where: { id: referrerId }, select: { id: true } }))) return 'not_found';
       if (await tx.referral.findFirst({ where: { referredId: userId }, select: { id: true } })) return 'already';
 
-      const recent = await tx.threadReward.count({
-        where: {
-          userId: referrerId,
-          rewardKey: { startsWith: 'referral:referrer:' },
-          createdAt: { gte: new Date(Date.now() - CAP_WINDOW_MS) },
-        },
-      });
-      const rewarded = recent < MAX_REWARDED_REFERRALS;
+      const rewarded = (await recentRewards(tx, referrerId)) < MAX_REWARDED_REFERRALS;
 
       // The unique key is what makes this once per person, whichever invites
       // they open. Past the cap the join is still recorded, without coins.

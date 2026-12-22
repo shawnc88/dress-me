@@ -1,5 +1,4 @@
 import { prisma } from '../utils/prisma';
-import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { AppError } from '../middleware/error';
 import {
@@ -9,7 +8,15 @@ import {
 } from './appleIap';
 import { reverseCoinPurchase } from './coinPurchases';
 import { activateMembership, settleEntitlements } from './entitlements';
-import { applePaymentKey, claimAppleTransaction, lockKey, type Tx } from './paymentLedger';
+import {
+  accountIsGone,
+  applePaymentKey,
+  claimAppleTransaction,
+  isTestMoney,
+  lockKey,
+  reversedFraction,
+  type Tx,
+} from './paymentLedger';
 import {
   activateApplePlus,
   grantApplePlusDrop,
@@ -84,6 +91,22 @@ const APPLE_PRODUCT_TIER_MAP: Record<string, string> = {
   'inner_circle_yearly': 'SUPPORTER',
 };
 
+/** US App Store prices in cents, monthly and yearly. */
+const APPLE_LIST_PRICE: Record<string, [number, number]> = {
+  SUPPORTER: [499, 4999],
+  VIP: [1999, 19999],
+  INNER_CIRCLE: [3999, 39999],
+};
+
+/**
+ * What Apple sold this membership for. Never the creator's own tier price:
+ * Apple's products have fixed prices. Other currencies count as the US price.
+ */
+function appleGrossCents(txn: VerifiedAppleTransaction, tierName: string): number {
+  if (txn.currency === 'USD' && txn.price !== undefined) return Math.round(txn.price / 10);
+  return APPLE_LIST_PRICE[tierName][txn.productId.endsWith('_yearly') ? 1 : 0];
+}
+
 /** 'ignored' = genuine, but nothing here can ever act on it. */
 export type EventOutcome = 'processed' | 'ignored';
 
@@ -105,6 +128,30 @@ interface AppleOwner {
   byToken: boolean;
 }
 
+async function findIssuedToken(token: string, plus: boolean): Promise<{ userId: string; creatorId?: string } | null> {
+  const issued = await prisma.appleAccountToken.findUnique({ where: { token: token.toLowerCase() } });
+  if (issued) return plus === !issued.creatorId ? { userId: issued.userId, creatorId: issued.creatorId ?? undefined } : null;
+  // Only on the row: written by the server version before the token table.
+  const where = { appleAccountToken: token };
+  return plus
+    ? prisma.subscription.findUnique({ where, select: { userId: true } })
+    : prisma.fanSubscription.findUnique({ where, select: { userId: true, creatorId: true } });
+}
+
+/**
+ * Remember what an Apple purchase is about to be for. Each attempt gets its
+ * own row, so starting a second one cannot orphan a first that is still
+ * waiting for approval.
+ */
+export async function issueAppleToken(token: string, userId: string, creatorId: string | null): Promise<void> {
+  const row = { token: token.toLowerCase(), userId, creatorId };
+  await prisma.appleAccountToken.createMany({ data: [row], skipDuplicates: true });
+  const saved = await prisma.appleAccountToken.findUnique({ where: { token: row.token } });
+  if (saved?.userId !== userId || saved.creatorId !== creatorId) {
+    throw new AppError(409, 'Please start this purchase again.').withCode('TOKEN_IN_USE');
+  }
+}
+
 /**
  * Who a transaction belongs to: the /prepare-iap token Apple signed into it,
  * then the membership it already backs, then the recorded claim (all that is
@@ -113,11 +160,10 @@ interface AppleOwner {
 async function findOwner(txn: VerifiedAppleTransaction): Promise<AppleOwner | null> {
   const plus = isApplePlusProduct(txn.productId);
   if (txn.appAccountToken) {
-    const where = { appleAccountToken: txn.appAccountToken };
-    const row = plus
-      ? await prisma.subscription.findUnique({ where, select: { userId: true } })
-      : await prisma.fanSubscription.findUnique({ where, select: { userId: true, creatorId: true } });
-    if (row) return { ...row, byToken: true };
+    const issued = await findIssuedToken(txn.appAccountToken, plus);
+    // Renewals keep the token they were bought with, so after an account is
+    // deleted the claim says who has the subscription now.
+    if (issued && !(await accountIsGone(prisma, issued.userId))) return { ...issued, byToken: true };
   }
   const claim = await prisma.appleTransactionBinding.findUnique({
     where: { originalTransactionId: txn.originalTransactionId },
@@ -166,8 +212,25 @@ async function activateApple(txn: VerifiedAppleTransaction, owner: AppleOwner): 
   const { originalTransactionId, productId, environment } = txn;
   const { userId } = owner;
   const claim = async (tx: Tx, creatorId?: string) => {
-    if (owner.byToken) await releaseLapsedClaim(tx, originalTransactionId, userId);
+    if (owner.byToken) {
+      await releaseLapsedClaim(tx, originalTransactionId, userId);
+      await tx.appleAccountToken.updateMany({
+        where: { token: txn.appAccountToken!.toLowerCase() },
+        data: { originalTransactionId },
+      });
+    }
     await claimAppleTransaction(tx, { originalTransactionId, userId, creatorId, productId, environment });
+    // Whoever had it before (a deleted account) no longer does.
+    const lost = {
+      where: {
+        providerSubscriptionId: originalTransactionId,
+        userId: { not: userId },
+        status: { in: ['ACTIVE' as const, 'PAST_DUE' as const] },
+      },
+      data: { status: 'CANCELED' as const },
+    };
+    await tx.fanSubscription.updateMany({ ...lost, data: { ...lost.data, endsAt: new Date() } });
+    await tx.subscription.updateMany(lost);
   };
 
   if (isApplePlusProduct(productId)) {
@@ -200,13 +263,11 @@ async function activateApple(txn: VerifiedAppleTransaction, owner: AppleOwner): 
       provider: 'APPLE_IAP',
       providerSubscriptionId: originalTransactionId,
       periodEnd: new Date(txn.expiresDate!),
+      purchasedAt: txn.purchaseDate ? new Date(txn.purchaseDate) : undefined,
       paymentKey,
       environment,
       // Test purchases move no money, so in production they earn nobody any.
-      earning:
-        env.NODE_ENV === 'production' && environment !== 'Production'
-          ? null
-          : { sourceKey: paymentKey, grossCents: tier.priceCents },
+      earning: isTestMoney(environment) ? null : { sourceKey: paymentKey, grossCents: appleGrossCents(txn, tierName) },
     });
     if (result.creatorId !== creatorId) {
       // An older transaction: the lineage has since moved to another creator.
@@ -256,7 +317,9 @@ async function reverseApple(n: VerifiedAppleNotification): Promise<EventOutcome>
       data: { lastPaymentKey: paymentKey },
     };
     if (APPLE_PRODUCT_TIER_MAP[txn.productId]) await tx.fanSubscription.updateMany(legacy);
-    if (isApplePlusProduct(txn.productId)) await tx.subscription.updateMany(legacy);
+    if (isApplePlusProduct(txn.productId)) {
+      await tx.subscription.updateMany({ ...legacy, where: { ...legacy.where, reversedPaymentKey: null } });
+    }
     return settleEntitlements(tx, paymentKey, 0);
   });
   plusUserIds.forEach(invalidatePlus);
@@ -285,6 +348,10 @@ export async function handleAppleNotification(n: VerifiedAppleNotification): Pro
     }
     const owner = await findOwner(txn);
     if (!owner) {
+      await assertAllowedFor(txn);
+      // Money with nobody to give it to. The buyer may still be syncing or
+      // restoring it, so have Apple send it again rather than lose it.
+      if (isPayment(n)) throw new Error(`no account for ${notificationType}, txId ${txn.originalTransactionId}`);
       logger.error(`Apple webhook: no account for ${notificationType}, txId ${txn.originalTransactionId}`);
       return 'ignored';
     }
@@ -322,9 +389,12 @@ async function handleMembershipStatus(
 ): Promise<void> {
   const lineage = { providerSubscriptionId: txn.originalTransactionId, provider: 'APPLE_IAP' as const };
   // A late event about an older period must not touch a renewed one.
-  const notRenewed = txn.expiresDate
-    ? { OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { lte: new Date(txn.expiresDate) } }] }
-    : {};
+  const notRenewed = {
+    AND: [
+      txn.expiresDate ? { OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { lte: new Date(txn.expiresDate) } }] } : {},
+      txn.purchaseDate ? { OR: [{ lastPurchaseAt: null }, { lastPurchaseAt: { lte: new Date(txn.purchaseDate) } }] } : {},
+    ],
+  };
   switch (notificationType) {
     case 'DID_CHANGE_RENEWAL_STATUS':
       if (subtype === 'AUTO_RENEW_DISABLED' || subtype === 'AUTO_RENEW_ENABLED') {
@@ -344,6 +414,14 @@ async function handleMembershipStatus(
       await prisma.fanSubscription.updateMany({
         where: { ...lineage, ...notRenewed, status: 'ACTIVE' },
         data: { status: 'PAST_DUE' },
+      });
+      break;
+    // Extra time given by Apple or by us through App Store Connect; nothing was charged.
+    case 'RENEWAL_EXTENDED':
+      if (!txn.expiresDate) break;
+      await prisma.fanSubscription.updateMany({
+        where: { ...lineage, ...notRenewed, status: { in: ['ACTIVE', 'PAST_DUE'] } },
+        data: { currentPeriodEnd: new Date(txn.expiresDate) },
       });
       break;
   }
@@ -368,12 +446,16 @@ export async function restoreAppleTransaction(txn: VerifiedAppleTransaction, use
   let owner = await findOwner(txn);
   if (owner && owner.userId !== userId) {
     // Only a claim left behind by a deleted account can pass to a new one.
-    const holder = await prisma.user.findUnique({ where: { id: owner.userId }, select: { id: true } });
-    if (holder) {
+    if (!(await accountIsGone(prisma, owner.userId))) {
       throw new AppError(409, 'This purchase is already linked to another account.')
         .withCode('APPLE_PURCHASE_IN_USE');
     }
     owner = { ...owner, userId };
   }
-  return activateApple(txn, owner ?? { userId, byToken: false });
+  const supports = await activateApple(txn, owner ?? { userId, byToken: false });
+  // A receipt signed before the refund looks fine on its own; our record knows better.
+  if ((await reversedFraction(prisma, applePaymentKey(txn.transactionId), 0)) >= 1) {
+    throw new AppError(403, 'This purchase was refunded.').withCode('APPLE_REVOKED');
+  }
+  return supports;
 }

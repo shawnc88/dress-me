@@ -242,26 +242,19 @@ describe('GET /api/replays', () => {
     h.db.streams = Array.from({ length: 10 }, (_, i) => replayStream(i + 1));
   });
 
-  it('403s PLUS_REQUIRED with a 6-cover preview so the shelf can stay visible', async () => {
+  it('is free without Plus, and never carries the recording itself', async () => {
     h.isPlus.mockResolvedValue(false);
     const res = await get('/api/replays?following=1');
 
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe('PLUS_REQUIRED');
-    expect(Array.isArray(res.body.preview)).toBe(true);
-    expect(res.body.preview).toHaveLength(6);
-    expect(res.body.preview[0]).toMatchObject({
+    expect(res.status).toBe(200);
+    expect(res.body.replays[0]).toMatchObject({
       streamId: 'stream_1',
       title: 'Show 1',
       thumbnailUrl: 'thumb_1.jpg',
+      creator: { creatorId: 'creator_1', displayName: 'Amira' },
     });
-    expect(res.body.preview[0].creator).toMatchObject({
-      creatorId: 'creator_1',
-      displayName: 'Amira',
-    });
-    expect(typeof res.body.preview[0].endedAt).toBe('string');
-    // A locked shelf must never leak the thing it is locking.
-    expect(JSON.stringify(res.body.preview)).not.toContain('replay_1.m3u8');
+    // The player route decides who may watch.
+    expect(JSON.stringify(res.body)).not.toContain('replay_1.m3u8');
   });
 
   it('returns the shelf for a member, marking what they have already opened', async () => {

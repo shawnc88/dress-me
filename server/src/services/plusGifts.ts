@@ -7,7 +7,7 @@ import { createNotification } from './notifications';
 import { creatorNetCents } from '../utils/revenue';
 import { AppError } from '../middleware/error';
 import { plusLock, settleEntitlements } from './entitlements';
-import { creditCreatorEarning, lockKey, type Tx } from './paymentLedger';
+import { accountIsGone, creditCreatorEarning, lockKey, type Tx } from './paymentLedger';
 import { sessionIsPaid, sessionPaymentKey } from './stripeShapes';
 import {
   PLUS_DROP_THREADS,
@@ -225,6 +225,8 @@ export interface CreatePlusGrantInput {
   /** What a refund is matched on. Defaults to paymentRef, which is already the key for Apple. */
   paymentKey?: string | null;
   amountCents?: number;
+  /** Apple: 'Production' | 'Sandbox'. */
+  environment?: string;
 }
 
 /** A payment buys one gift for one buyer; anyone else presenting it gets nothing. */
@@ -277,6 +279,7 @@ export async function createPlusGrant(input: CreatePlusGrantInput) {
           stripeSessionId: input.paymentRef || null,
           paymentKey,
           amountCents: input.amountCents,
+          environment: input.environment,
           expiresAt,
         },
       });
@@ -349,9 +352,9 @@ export class GrantError extends Error {
 }
 
 /** The payment argument for a gift's drops; gifts from before payment keys have none. */
-function grantPayment(grant: { paymentKey?: string | null; amountCents?: number | null }) {
+function grantPayment(grant: { paymentKey?: string | null; amountCents?: number | null; environment?: string | null }) {
   return grant.paymentKey
-    ? ([{ key: grant.paymentKey, totalCents: grant.amountCents ?? 0 }] as const)
+    ? ([{ key: grant.paymentKey, totalCents: grant.amountCents ?? 0, environment: grant.environment }] as const)
     : ([] as const);
 }
 
@@ -703,9 +706,12 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
       logger.error(`plus_gift session ${session.id} has bad metadata — dropping`);
       return true;
     }
+    // With nobody left to receive it, it stays unclaimed and the sweep refunds it.
+    const recipientGone = !!meta.recipientUserId && (await accountIsGone(prisma, meta.recipientUserId));
+    if (recipientGone) logger.error(`plus_gift session ${session.id}: recipient no longer exists`);
     await createPlusGrant({
       granterId,
-      recipientUserId: meta.recipientUserId || null,
+      recipientUserId: recipientGone ? null : meta.recipientUserId || null,
       months,
       message: meta.message || null,
       hideGranter: meta.hideGranter === 'true',
@@ -723,6 +729,11 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
   if (!granterId || !recipientUserId || !creatorId || !tierName || !SEAT_MONTH_FACTORS[months]) {
     logger.error(`seat_gift session ${session.id} has bad metadata — dropping`);
     return true;
+  }
+  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } });
+  if (!creator || (await accountIsGone(prisma, creator.userId)) || (await accountIsGone(prisma, recipientUserId))) {
+    // Nothing to retry for: the webhook logs this and acknowledges the event.
+    throw new AppError(410, `seat_gift session ${session.id} is paid but its creator or recipient is gone: refund it in Stripe`);
   }
   await createFanSubGrant({
     granterId,
@@ -821,7 +832,7 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
         provider: { in: ['STRIPE', 'APPLE_IAP'] },
         OR: [{ lastDropAt: null }, { lastDropAt: { lte: cutoff } }],
       },
-      select: { userId: true, provider: true, currentPeriodEnd: true, lastPaymentKey: true },
+      select: { userId: true, provider: true, currentPeriodEnd: true, lastPaymentKey: true, environment: true },
       take: 500,
     });
     for (const sub of yearly) {
@@ -833,7 +844,7 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
         sub.userId,
         key,
         'plus_yearly_monthly',
-        sub.lastPaymentKey ? { key: sub.lastPaymentKey } : undefined,
+        sub.lastPaymentKey ? { key: sub.lastPaymentKey, environment: sub.environment } : undefined,
       ).catch((err) => {
         logger.error(`Yearly drop failed (${sub.userId}): ${err?.message || err}`);
         return null;

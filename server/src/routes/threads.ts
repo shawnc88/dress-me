@@ -8,7 +8,14 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { assertAppleTransactionAllowed, verifyAppleTransaction } from '../services/appleIap';
 import { creditCoinPurchase } from '../services/coinPurchases';
-import { applePaymentKey, openPayoutReview } from '../services/paymentLedger';
+import {
+  applePaymentKey,
+  buyerLock,
+  flagGiftedShortfall,
+  lockKey,
+  openPayoutReview,
+  withUnpaidThreads,
+} from '../services/paymentLedger';
 import { handleStripeWebhook } from '../services/stripeEvents';
 import { serializable } from '../utils/serializable';
 import { getSubscriptionBadge } from '../services/streaming/chat';
@@ -269,6 +276,7 @@ threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response
         months: 1,
         provider: 'APPLE_IAP',
         paymentRef: paymentKey,
+        environment: verifiedTx.environment,
       });
       // An existing grant comes back as-is, claim code included: only its
       // buyer may see it.
@@ -311,11 +319,11 @@ threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response
       environment: verifiedTx.environment,
     });
     if (result.duplicate) {
-      return res.json({ balance: result.balance, duplicate: true });
+      return res.json({ balance: result.balance, threads: result.threads, duplicate: true });
     }
 
     logger.info(`Apple IAP thread purchase: user=${userId}, product=${productId}, threads=${total}, txId=${transactionId}`);
-    res.json({ balance: result.balance, threads: total });
+    res.json({ balance: result.balance, threads: result.threads });
   } catch (err) {
     next(err);
   }
@@ -349,7 +357,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
     const senderId = req.user!.userId;
 
     // Server-authoritative price lookup. Rejects unknown gift types.
-    const unitCost = GIFT_PRICE_BY_TYPE[data.giftType];
+    const unitCost = Object.hasOwn(GIFT_PRICE_BY_TYPE, data.giftType) ? GIFT_PRICE_BY_TYPE[data.giftType] : 0;
     if (!unitCost) {
       throw new AppError(400, `Unknown gift type: ${data.giftType}`);
     }
@@ -433,9 +441,14 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
     const holdDays = isOffLive ? OFFLIVE_HOLD_DAYS : env.LIVE_HOLD_DAYS;
     const holdUntil = new Date(Date.now() + holdDays * 24 * 60 * 60 * 1000);
 
+    // App Store test coins work like any others, but a payout of them has to be
+    // looked at first. Only the accounts allowed to buy that way have any.
+    const testCoins = (await withUnpaidThreads(prisma, [senderId], 'test')).length > 0;
+
     // Atomic balance check + deduction inside Serializable transaction
     // Prevents race condition where concurrent gifts overdraft balance
     const { sender, gift } = await serializable(async (tx) => {
+      if (testCoins) await lockKey(tx, buyerLock(senderId));
       const user = await tx.user.findUnique({
         where: { id: senderId },
         select: { threadBalance: true, displayName: true, username: true, avatarUrl: true },
@@ -474,6 +487,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
         select: { id: true, giftType: true, threads: true, quantity: true, surface: true, scoreMultiplier: true, holdUntil: true },
       });
 
+      if (testCoins) await flagGiftedShortfall(tx, senderId);
       return { sender: user, gift: created };
     });
 
@@ -763,7 +777,7 @@ threadRouter.post('/request-payout', authenticate, async (req: Request, res: Res
       `Amount: $${result.payoutUsd}`,
       `Method: ${method} → ${handle}`,
       `Request: ${result.request.id}`,
-      ...(result.request.needsReview ? ['Needs review first: some gifts came from refunded or disputed payments.'] : []),
+      ...(result.request.needsReview ? ['Needs review first: some earnings came from refunded, disputed or test payments.'] : []),
       'Mark it paid in /admin/payouts once the transfer is sent.',
     ]).catch(() => {});
 
@@ -786,16 +800,22 @@ threadRouter.get('/payouts', authenticate, async (req: Request, res: Response, n
       select: { id: true, payoutMethod: true, payoutHandle: true, threadBalance: true },
     });
     if (!creator) throw new AppError(403, 'Creator profile required');
-    const [requests, held] = await Promise.all([
+    const [requests, held, paid] = await Promise.all([
       prisma.payoutRequest.findMany({
         where: { creatorId: creator.id },
         orderBy: { createdAt: 'desc' },
         take: 24,
       }),
       heldThreadsFor(creator.id),
+      prisma.payoutRequest.aggregate({
+        where: { creatorId: creator.id, status: 'PAID' },
+        _sum: { amountCents: true },
+      }),
     ]);
     res.json({
       requests,
+      // All of it, not only the requests listed above.
+      paidOutCents: paid._sum.amountCents ?? 0,
       savedMethod: creator.payoutMethod,
       savedHandle: creator.payoutHandle,
       balance: creator.threadBalance,

@@ -27,6 +27,9 @@ model User {
   hiddenFromPublic Boolean @default(false)
   // Person-to-person calls: off means nobody can ring this account.
   allowCalls    Boolean  @default(true)
+  // Set when the account was deleted. The row stays, stripped of personal data,
+  // because money records point at it.
+  deletedAt     DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -126,6 +129,10 @@ model Subscription {
   lastPaymentKey         String?
   environment            String? // Apple: 'Production' | 'Sandbox'
   revokedAt              DateTime? // ended by a refund, dispute or revocation
+  lastPurchaseAt         DateTime? // Apple purchaseDate: the later purchase wins, even if it ends sooner
+  // Paid time taken out from under a stacked gift, so a won dispute can return it.
+  reversedPaymentKey     String?
+  reversedSeconds        Int?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -134,6 +141,7 @@ model Subscription {
   @@index([providerSubscriptionId])
   @@index([tier, status])
   @@index([lastPaymentKey])
+  @@index([reversedPaymentKey])
 }
 
 enum SubscriptionTier {
@@ -176,6 +184,7 @@ model ThreadDrop {
   periodKey String
   // Set when the payment behind this drop was refunded.
   paymentKey       String?
+  environment      String? // Apple: 'Production' | 'Sandbox'
   reversedAt       DateTime?
   shortfallThreads Int       @default(0)
   createdAt DateTime @default(now())
@@ -335,6 +344,7 @@ model ThreadPurchase {
   createdAt       DateTime @default(now())
 
   @@index([userId])
+  @@index([stripePaymentId])
 }
 
 // Every refund, dispute or revocation a provider reports, for any product.
@@ -368,6 +378,20 @@ model AppleTransactionBinding {
   @@index([userId])
 }
 
+// Every appAccountToken handed out before an Apple purchase, and what it was
+// for. Kept for good: Apple can approve a purchase days later, and renewals
+// carry the token they were bought with.
+model AppleAccountToken {
+  token                 String   @id
+  userId                String
+  creatorId             String? // CreatorProfile.id; null = Plus
+  originalTransactionId String? // set once a purchase has used it
+  createdAt             DateTime @default(now())
+
+  @@index([userId])
+  @@index([originalTransactionId])
+}
+
 // One row per subscription payment credited to a creator. sourceKey is the
 // guard that makes a webhook safe to run again.
 model CreatorEarning {
@@ -392,6 +416,7 @@ model PayoutReviewFlag {
   id          String    @id @default(cuid())
   creatorId   String // CreatorProfile.id
   paymentKey  String
+  buyerId     String? // who sent the gifts; null = not about gifts
   reason      String
   threads     Int       @default(0)
   amountCents Int
@@ -1139,6 +1164,7 @@ model FanSubscription {
   lastPaymentKey         String?
   environment            String? // Apple: 'Production' | 'Sandbox'
   revokedAt              DateTime? // ended by a refund, dispute or revocation
+  lastPurchaseAt         DateTime? // Apple purchaseDate: the later purchase wins, even if it ends sooner
   startedAt              DateTime            @default(now())
   currentPeriodEnd       DateTime?
   cancelAtPeriodEnd      Boolean             @default(false)
@@ -1412,6 +1438,7 @@ model PlusGrant {
   stripeSessionId String?         @unique
   paymentKey      String? // payment intent / `apple_<transactionId>`; finds the gift on a refund
   amountCents     Int?
+  environment     String? // Apple: 'Production' | 'Sandbox'
   refundedAt      DateTime?
   claimedAt       DateTime?
   nextDropAt      DateTime?

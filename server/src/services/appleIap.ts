@@ -230,6 +230,9 @@ export interface VerifiedAppleTransaction {
   /** Set once Apple refunded or revoked the purchase (ms). */
   revocationDate?: number;
   revocationReason?: number;
+  /** What was charged, in thousandths of `currency`. Absent on older payloads. */
+  price?: number;
+  currency?: string;
   /** When Apple signed this copy (ms) — orders events for the same purchase. */
   signedDate?: number;
   quantity: number;
@@ -262,6 +265,8 @@ function toTransaction(tx: any): VerifiedAppleTransaction {
     environment: tx.environment,
     revocationDate: tx.revocationDate,
     revocationReason: tx.revocationReason,
+    price: Number.isFinite(tx.price) && tx.price >= 0 ? tx.price : undefined,
+    currency: tx.currency,
     signedDate: tx.signedDate,
     quantity: Number.isInteger(tx.quantity) && tx.quantity > 0 ? tx.quantity : 1,
   };

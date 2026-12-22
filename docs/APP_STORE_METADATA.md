@@ -126,10 +126,10 @@ reviewer@bewithme.live
 
 **Password:**
 ```
-[CREATE A REVIEWER ACCOUNT — see action item below]
+[In App Store Connect only — see action item below]
 ```
 
-**Action item:** Sign up a real account at https://bewithme.live/auth/signup using `reviewer@bewithme.live` (or similar) with a memorable password, then drop the credentials in here. The account should be on the Inner Circle tier with some threads in the wallet so the reviewer can see paid features.
+**Action item:** Sign up a real account at https://bewithme.live/auth/signup using `reviewer@bewithme.live` (or similar) with a strong password, and enter the credentials in App Store Connect only (this repo is public). Its username has to be in `APPLE_SANDBOX_USERNAMES` for test purchases to work. The account should be on the Inner Circle tier with some threads in the wallet so the reviewer can see paid features.
 
 ### Contact Information
 - First name / Last name: (yours)

@@ -7,7 +7,7 @@ import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { AppleIapError, verifyAppleNotification, verifyAppleTransaction } from '../services/appleIap';
-import { handleAppleNotification, restoreAppleTransaction, type EventOutcome } from '../services/appleEvents';
+import { handleAppleNotification, issueAppleToken, restoreAppleTransaction, type EventOutcome } from '../services/appleEvents';
 import { handleStripeWebhook } from '../services/stripeEvents';
 import { getActiveFanSubGrant } from '../services/fanGrants';
 
@@ -204,7 +204,8 @@ fanSubscriptionRouter.post(
           priceId = price.id;
           // Use updateMany with where to only set if still null (CAS-like)
           await prisma.creatorTier.updateMany({
-            where: { id: tier.id, stripePriceId: null },
+            // Not if the creator changed the price meanwhile: it would be the old one.
+            where: { id: tier.id, stripePriceId: null, priceCents: tier.priceCents },
             data: { stripePriceId: priceId },
           });
 
@@ -315,8 +316,8 @@ fanSubscriptionRouter.post(
             recurring: { interval: 'month' },
           });
           priceId = price.id;
-          await prisma.creatorTier.update({
-            where: { id: newTier.id },
+          await prisma.creatorTier.updateMany({
+            where: { id: newTier.id, stripePriceId: null, priceCents: newTier.priceCents },
             data: { stripePriceId: priceId },
           });
         }
@@ -394,9 +395,9 @@ fanSubscriptionRouter.post(
 // Apple StoreKit 2 requires `appAccountToken` to be a UUID, which means we
 // can't pack `userId:creatorId` into it and parse back out on the webhook.
 // Instead, the client generates a random UUID, calls this endpoint so we
-// persist the (token → user, creator) mapping on a pending FanSubscription,
-// and then passes the same UUID to StoreKit.purchase. When the Apple webhook
-// arrives, we look up the sub by appleAccountToken and promote it to ACTIVE.
+// persist the (token → user, creator) mapping (AppleAccountToken) beside a
+// pending FanSubscription, and then passes the same UUID to StoreKit.purchase.
+// When the Apple webhook arrives, we look the token up and promote the sub.
 
 fanSubscriptionRouter.post(
   '/prepare-iap',
@@ -414,6 +415,7 @@ fanSubscriptionRouter.post(
       if (!tier || !tier.active || tier.creatorId !== creatorId) {
         throw new AppError(404, 'Tier not found or inactive');
       }
+      await issueAppleToken(appAccountToken, req.user!.userId, creatorId);
 
       // Upsert an INCOMPLETE FanSubscription carrying the appleAccountToken.
       // If user already has a sub to this creator, just set the token so the
@@ -526,6 +528,11 @@ fanSubscriptionRouter.post(
         // Restores read the creator from here, so it has to follow the move.
         await tx.appleTransactionBinding.updateMany({
           where: { originalTransactionId: activeSub.providerSubscriptionId ?? '', userId },
+          data: { creatorId },
+        });
+        // Renewals still carry the token this was bought with.
+        await tx.appleAccountToken.updateMany({
+          where: { originalTransactionId: activeSub.providerSubscriptionId ?? '', userId, creatorId: { not: null } },
           data: { creatorId },
         });
       });

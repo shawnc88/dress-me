@@ -119,7 +119,7 @@ isIAPAvailable():        false
 #### 5c. Remaining work after IAP is fixed
 - [ ] Re-verify Buy Threads + Subscribe work end-to-end in sandbox (Apple's native sheet appears, not Stripe)
 - [ ] Capture 5 screenshots from TestFlight build (6.5" iPhone, 1242×2688 or 1284×2778). Shots: home feed live stream, gift panel open, creator profile w/ tier prices, go-live camera screen, reel feed
-- [ ] Verify reviewer account still works: `reviewer@bewithme.live` / `appreviewer` / `BeWithMe2026!`. Paste into App Store Connect → App Review Information → Sign-In
+- [ ] Verify reviewer account still works: `reviewer@bewithme.live`, username `appreviewer` (must be listed in `APPLE_SANDBOX_USERNAMES`). The password is kept in the password manager, never in this repo. Paste into App Store Connect → App Review Information → Sign-In
 - [ ] App Store Connect → Distribution tab → attach build 3 to Version 1.0
 - [ ] Fill App Store Connect metadata using `docs/APP_STORE_METADATA.md` (all copy is pre-written there)
 - [ ] Complete App Privacy questionnaire (cheat-sheet at bottom of metadata doc)

@@ -1,4 +1,5 @@
 import { prisma } from '../utils/prisma';
+import { env } from '../config/env';
 import { AppError } from '../middleware/error';
 import { threadsToCents } from '../utils/revenue';
 
@@ -23,6 +24,19 @@ export const applePaymentKey = (transactionId: string) => `apple_${transactionId
 export async function lockKey(tx: Tx, key: string): Promise<void> {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
 }
+
+/** Held while a buyer's Threads, shortfall or gift flags are worked out. Taken after payment and Plus locks. */
+export const buyerLock = (userId: string) => `buyer:${userId}`;
+
+/** Deleted accounts keep their row, so a missing row is not the only sign. */
+export async function accountIsGone(tx: Tx, userId: string): Promise<boolean> {
+  const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+  return !user || !!user.deletedAt;
+}
+
+/** App Store test purchases cost nothing, so in production nothing they buy is money. */
+export const isTestMoney = (environment?: string | null) =>
+  env.NODE_ENV === 'production' && !!environment && environment !== 'Production';
 
 export interface PaymentReversalInput {
   /** Stable per provider object: `refund_<chargeId>`, the dispute id, or `apple_<transactionId>`. */
@@ -110,8 +124,7 @@ export async function claimAppleTransaction(tx: Tx, input: AppleClaimInput): Pro
   await lockKey(tx, `apple-claim:${originalTransactionId}`);
   const held = await tx.appleTransactionBinding.findUnique({ where: { originalTransactionId } });
   if (held && held.userId !== userId) {
-    const holder = await tx.user.findUnique({ where: { id: held.userId }, select: { id: true } });
-    if (holder) {
+    if (!(await accountIsGone(tx, held.userId))) {
       throw new AppError(409, 'This purchase is already linked to another account.')
         .withCode('APPLE_PURCHASE_IN_USE');
     }
@@ -193,9 +206,9 @@ export async function openPayoutReview(
  */
 export async function flagCreatorForReview(
   tx: Tx,
-  input: { creatorId: string; paymentKey: string; reason: string; amountCents: number; threads?: number },
+  input: { creatorId: string; paymentKey: string; reason: string; amountCents: number; threads?: number; buyerId?: string },
 ): Promise<void> {
-  const { creatorId, paymentKey, reason, amountCents, threads = 0 } = input;
+  const { creatorId, paymentKey, reason, amountCents, threads = 0, buyerId } = input;
   await lockKey(tx, `payout:${creatorId}`);
   const where = { creatorId_paymentKey: { creatorId, paymentKey } };
   const row = await tx.payoutReviewFlag.findUnique({ where });
@@ -203,7 +216,7 @@ export async function flagCreatorForReview(
     if (row?.status !== 'OPEN') return;
     await tx.payoutReviewFlag.update({ where, data: { status: 'CLEARED', resolvedAt: new Date() } });
   } else if (!row) {
-    await tx.payoutReviewFlag.create({ data: { creatorId, paymentKey, reason, amountCents, threads } });
+    await tx.payoutReviewFlag.create({ data: { creatorId, paymentKey, buyerId, reason, amountCents, threads } });
   } else {
     if (row.status === 'RESOLVED' && amountCents <= row.amountCents) return;
     await tx.payoutReviewFlag.update({
@@ -214,44 +227,154 @@ export async function flagCreatorForReview(
   await syncPayoutReview(tx, creatorId);
 }
 
-/**
- * Threads this buyer had already spent from a reversed purchase went to
- * creators as gifts. Flag the newest gifts since the purchase until the
- * shortfall is covered, and clear creators who no longer owe a share.
- */
-export async function flagGiftedShortfall(
-  tx: Tx,
-  input: { buyerId: string; paymentKey: string; since: Date; shortfallThreads: number; reason: string },
-): Promise<string[]> {
-  const owed = new Map<string, number>();
-  let left = input.shortfallThreads;
-  if (left > 0) {
-    const gifts = await tx.gift.findMany({
-      where: { senderId: input.buyerId, createdAt: { gte: input.since } },
-      orderBy: { createdAt: 'desc' },
-      select: { creatorId: true, threads: true },
+interface BuyerPayment {
+  paymentKey: string;
+  createdAt: Date;
+  /** Threads from this payment that were spent but not (or no longer) paid for. */
+  owed: number;
+  reason: string;
+}
+
+/** This person's payments whose Threads are not covered by money, fully or in part. */
+async function unpaidPayments(tx: Tx, buyerId: string): Promise<BuyerPayment[]> {
+  const out: BuyerPayment[] = [];
+  const testReason = 'Gifts paid for with App Store test purchases';
+
+  for (const p of await tx.threadPurchase.findMany({ where: { userId: buyerId, paymentKey: { not: null } } })) {
+    const test = isTestMoney(p.environment);
+    if (!test && p.reversedThreads === 0) continue;
+    out.push({
+      paymentKey: p.paymentKey!,
+      createdAt: p.createdAt,
+      // Test coins are owed in full, less what a reversal really took back.
+      owed: test ? p.threads - p.reversedThreads + p.shortfallThreads : p.shortfallThreads,
+      reason: test ? testReason : 'Gifts paid for with a purchase that was later refunded or disputed',
     });
-    for (const gift of gifts) {
-      if (left <= 0) break;
-      const share = Math.min(left, gift.threads);
-      owed.set(gift.creatorId, (owed.get(gift.creatorId) ?? 0) + share);
-      left -= share;
-    }
   }
-  const before = await tx.payoutReviewFlag.findMany({
-    where: { paymentKey: input.paymentKey },
-    select: { creatorId: true },
+
+  const drops = await tx.threadDrop.findMany({
+    where: { userId: buyerId, paymentKey: { not: null } },
+    orderBy: { createdAt: 'asc' },
   });
-  // Sorted, so two refunds touching the same creators cannot deadlock.
-  for (const creatorId of [...new Set([...owed.keys(), ...before.map((f) => f.creatorId)])].sort()) {
-    const threads = owed.get(creatorId) ?? 0;
-    await flagCreatorForReview(tx, {
-      creatorId,
-      paymentKey: input.paymentKey,
-      reason: input.reason,
-      threads,
-      amountCents: threadsToCents(threads),
+  for (const paymentKey of new Set(drops.map((d) => d.paymentKey!))) {
+    const rows = drops.filter((d) => d.paymentKey === paymentKey);
+    const minted = rows.filter((d) => d.threads > 0);
+    // One row per payment holds what was reversed, as a negative number.
+    const reversal = rows.find((d) => d.periodKey === `reversal:${paymentKey}`);
+    const reversed = -(reversal?.threads ?? 0);
+    const shortfall = reversal?.shortfallThreads ?? 0;
+    const test = minted.some((d) => isTestMoney(d.environment));
+    if (minted.length === 0 || (!test && reversed === 0)) continue;
+    out.push({
+      paymentKey,
+      createdAt: minted[0].createdAt,
+      owed: test ? minted.reduce((sum, d) => sum + d.threads, 0) - reversed + shortfall : shortfall,
+      reason: test ? testReason : 'Gifts paid for with a Plus drop that was later refunded or disputed',
     });
   }
-  return [...owed.keys()];
+  return out.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+}
+
+/**
+ * Of these people, who may have gifted Threads nobody paid for? Cheap check
+ * before flagGiftedShortfall, which every gift would otherwise have to run.
+ */
+export async function withUnpaidThreads(tx: Tx, userIds: string[], what: 'any' | 'test' = 'any'): Promise<string[]> {
+  const kinds = [
+    ...(what === 'any' ? [{ shortfallThreads: { gt: 0 } }] : []),
+    ...(env.NODE_ENV === 'production' ? [{ environment: { not: 'Production' } }] : []),
+  ];
+  if (kinds.length === 0) return [];
+  const where = { userId: { in: userIds }, OR: kinds };
+  const select = { userId: true };
+  const rows = [
+    ...(await tx.threadPurchase.findMany({ where, select, distinct: ['userId'] })),
+    ...(await tx.threadDrop.findMany({ where, select, distinct: ['userId'] })),
+  ];
+  return [...new Set(rows.map((r) => r.userId))];
+}
+
+/**
+ * Threads this buyer spent but never (or no longer) paid for went to creators
+ * as gifts. Work out who got them, across all of the buyer's payments at once:
+ * Threads are interchangeable, so one refund can be met from another
+ * purchase's coins, and no gift may be counted twice.
+ *
+ * A creator already flagged for a payment stays the one flagged for it; the
+ * rest goes to the newest gifts not yet spoken for, never to gifts older than
+ * the first such payment. Returns the flagged creators per payment.
+ */
+export async function flagGiftedShortfall(tx: Tx, buyerId: string): Promise<Map<string, string[]>> {
+  await lockKey(tx, buyerLock(buyerId));
+  const payments = await unpaidPayments(tx, buyerId);
+  const flags = await tx.payoutReviewFlag.findMany({ where: { buyerId } });
+  const owing = payments.filter((p) => p.owed > 0);
+  if (owing.length === 0 && flags.length === 0) return new Map();
+
+  const gifts = owing.length
+    ? await tx.gift.findMany({
+        where: { senderId: buyerId, createdAt: { gte: payments[0].createdAt } },
+        orderBy: { createdAt: 'desc' },
+        select: { creatorId: true, threads: true },
+      })
+    : [];
+  const free = new Map<string, number>();
+  for (const g of gifts) free.set(g.creatorId, (free.get(g.creatorId) ?? 0) + g.threads);
+
+  const plan = owing.map((p) => ({ ...p, left: p.owed, share: new Map<string, number>() }));
+  const assign = (p: (typeof plan)[number], limit: (creatorId: string) => number) => {
+    for (const { creatorId, threads } of gifts) {
+      const n = Math.min(p.left, threads, free.get(creatorId)!, limit(creatorId));
+      if (n <= 0) continue;
+      p.share.set(creatorId, (p.share.get(creatorId) ?? 0) + n);
+      free.set(creatorId, free.get(creatorId)! - n);
+      p.left -= n;
+    }
+  };
+  for (const p of plan) {
+    const held = new Map(
+      flags.filter((f) => f.paymentKey === p.paymentKey && f.status !== 'CLEARED').map((f) => [f.creatorId, f.threads]),
+    );
+    assign(p, (creatorId) => (held.get(creatorId) ?? 0) - (p.share.get(creatorId) ?? 0));
+  }
+  for (const p of plan) assign(p, () => Infinity);
+
+  const changes = [
+    ...plan.flatMap((p) => [...p.share].map(([creatorId, threads]) => ({ creatorId, threads, ...p }))),
+    ...flags
+      .filter((f) => !plan.some((p) => p.paymentKey === f.paymentKey && p.share.has(f.creatorId)))
+      .map((f) => ({ creatorId: f.creatorId, threads: 0, paymentKey: f.paymentKey, reason: f.reason })),
+  ];
+  // Sorted, so two refunds touching the same creators cannot deadlock.
+  changes.sort((a, b) => (a.creatorId < b.creatorId ? -1 : a.creatorId > b.creatorId ? 1 : 0));
+  for (const { creatorId, paymentKey, reason, threads } of changes) {
+    await flagCreatorForReview(tx, {
+      creatorId, paymentKey, buyerId, reason, threads, amountCents: threadsToCents(threads),
+    });
+  }
+  return new Map(plan.map((p) => [p.paymentKey, [...p.share.keys()]]));
+}
+
+/**
+ * Hand Threads back to someone (a pool that fell short, a dispute they won).
+ * What they still owe on refunded payments is settled first; the rest lands
+ * on the balance. Returns the change to the balance. Follow it with
+ * flagGiftedShortfall, since a smaller debt can clear a creator.
+ */
+export async function returnThreads(tx: Tx, userId: string, threads: number): Promise<number> {
+  await lockKey(tx, buyerLock(userId));
+  let left = threads;
+  const query = { where: { userId, shortfallThreads: { gt: 0 } }, orderBy: { createdAt: 'asc' as const } };
+  for (const row of await tx.threadPurchase.findMany(query)) {
+    const n = Math.min(left, row.shortfallThreads);
+    if (n > 0) await tx.threadPurchase.update({ where: { id: row.id }, data: { shortfallThreads: { decrement: n } } });
+    left -= n;
+  }
+  for (const row of await tx.threadDrop.findMany(query)) {
+    const n = Math.min(left, row.shortfallThreads);
+    if (n > 0) await tx.threadDrop.update({ where: { id: row.id }, data: { shortfallThreads: { decrement: n } } });
+    left -= n;
+  }
+  if (left > 0) await tx.user.updateMany({ where: { id: userId }, data: { threadBalance: { increment: left } } });
+  return left;
 }

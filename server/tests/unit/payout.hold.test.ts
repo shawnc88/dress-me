@@ -47,6 +47,7 @@ vi.mock('../../src/utils/prisma', () => {
       findFirst: vi.fn(async () => h.pending),
       create: h.payoutCreate,
       findMany: vi.fn(async () => []),
+      aggregate: vi.fn(async () => ({ _sum: { amountCents: null } })),
     },
     payoutReviewFlag: { findMany: vi.fn(async () => []) },
     $executeRaw: vi.fn(async () => 0),

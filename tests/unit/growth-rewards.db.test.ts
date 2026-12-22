@@ -190,4 +190,26 @@ describe.skipIf(!isLocal)('rewards, expiry and Plus checkout (database)', async 
     subs[0].status = 'canceled';
     await expect(open()).resolves.toBeTruthy();
   });
+
+  it('stops promising invite coins once the monthly cap is reached', async () => {
+    const referrer = await newUser(new Date(Date.now() - 30 * DAY));
+    const link = () => call(referrer.id, 'POST', '/viral/referral', {});
+    expect((await link()).body.canEarn).toBe(true);
+    await prisma.threadReward.createMany({
+      data: Array.from({ length: 20 }, (_, i) => ({ userId: referrer.id, rewardKey: `referral:referrer:x${i}`, threads: 50 })),
+    });
+    expect((await link()).body.canEarn).toBe(false);
+  });
+
+  it('ends a past-due membership that has no end date', async () => {
+    const fan = await newUser();
+    const creator = await prisma.creatorProfile.create({ data: { userId: (await newUser()).id } });
+    const tier = await prisma.creatorTier.create({ data: { creatorId: creator.id, name: 'SUPPORTER', priceCents: 499, benefits: [] } });
+    const { id } = await prisma.fanSubscription.create({ data: { userId: fan.id, creatorId: creator.id, tierId: tier.id, status: 'PAST_DUE', provider: 'STRIPE' } });
+    const status = async () => (await prisma.fanSubscription.findUniqueOrThrow({ where: { id } })).status;
+    await expireSubscriptions();
+    expect(await status()).toBe('PAST_DUE');
+    await expireSubscriptions(new Date(Date.now() + 8 * DAY));
+    expect(await status()).toBe('CANCELED');
+  });
 });

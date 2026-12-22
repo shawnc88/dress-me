@@ -1,9 +1,11 @@
 import { logger } from '../utils/logger';
 import {
+  buyerLock,
   creditCreatorEarning,
   flagCreatorForReview,
   flagGiftedShortfall,
   lockKey,
+  returnThreads,
   reversedFraction,
   type PaymentProvider,
   type Tx,
@@ -29,12 +31,24 @@ export interface PaidMembership {
   provider: PaymentProvider;
   providerSubscriptionId: string;
   periodEnd: Date;
+  /** Apple only: when it was bought. Orders plan changes, which can shorten the period. */
+  purchasedAt?: Date;
   /** Null only when the provider gave us none; refunds then cannot find it. */
   paymentKey: string | null;
   stripeCustomerId?: string;
   environment?: string;
   /** Null = access only (sandbox money earns nobody anything). */
   earning: { sourceKey: string; grossCents: number } | null;
+}
+
+/**
+ * Has a later payment on the same subscription already been applied? The
+ * purchase date decides where both have one: moving from a yearly plan to a
+ * higher monthly one ends sooner but is the newer purchase.
+ */
+function overtaken(row: { lastPurchaseAt: Date | null }, purchasedAt: Date | undefined, endsLater: boolean): boolean {
+  if (!row.lastPurchaseAt || !purchasedAt || row.lastPurchaseAt.getTime() === purchasedAt.getTime()) return endsLater;
+  return row.lastPurchaseAt > purchasedAt;
 }
 
 /**
@@ -55,7 +69,9 @@ export async function activateMembership(tx: Tx, m: PaidMembership): Promise<{ c
   });
   const own = rows.find((r) => r.creatorId === m.creatorId);
   const endsLater = (r: (typeof rows)[number]) => !!r.currentPeriodEnd && r.currentPeriodEnd > m.periodEnd;
-  const newer = rows.find((r) => r.providerSubscriptionId === m.providerSubscriptionId && endsLater(r));
+  const newer = rows.find(
+    (r) => r.providerSubscriptionId === m.providerSubscriptionId && overtaken(r, m.purchasedAt, endsLater(r)),
+  );
   const sameSub = own?.providerSubscriptionId === m.providerSubscriptionId;
   // Another subscription to this creator already runs longer.
   const outlasted = !!own && !sameSub && own.status === 'ACTIVE' && endsLater(own);
@@ -77,6 +93,7 @@ export async function activateMembership(tx: Tx, m: PaidMembership): Promise<{ c
       stripeCustomerId: m.stripeCustomerId,
       lastPaymentKey: m.paymentKey,
       environment: m.environment,
+      lastPurchaseAt: m.purchasedAt ?? null,
       currentPeriodEnd: m.periodEnd,
       endsAt: null,
       revokedAt: null,
@@ -169,29 +186,14 @@ export async function settleEntitlements(
   }
 
   const plus = await tx.subscription.findFirst({
-    where: { lastPaymentKey: paymentKey, tier: 'PLUS' },
+    where: { OR: [{ lastPaymentKey: paymentKey }, { reversedPaymentKey: paymentKey }], tier: 'PLUS' },
     select: { userId: true },
   });
   if (plus) {
     found = true;
     plusUserIds.add(plus.userId);
     await lockKey(tx, plusLock(plus.userId));
-    const where = { userId: plus.userId, lastPaymentKey: paymentKey };
-    if (gone) {
-      // A gift stacked on the refunded period was paid for by someone else.
-      const gifted = await giftedUntil(tx, plus.userId);
-      await tx.subscription.updateMany({
-        where: { ...where, revokedAt: null },
-        data: gifted
-          ? { currentPeriodEnd: gifted, source: 'GIFT', lastPaymentKey: null }
-          : { status: 'CANCELED', revokedAt: now },
-      });
-    } else {
-      await tx.subscription.updateMany({
-        where: { ...where, revokedAt: { not: null }, currentPeriodEnd: { gt: now } },
-        data: { status: 'ACTIVE', revokedAt: null },
-      });
-    }
+    await settlePlus(tx, plus.userId, paymentKey, gone);
   }
 
   const grants = await tx.plusGrant.findMany({ where: { paymentKey } });
@@ -249,6 +251,48 @@ export async function settleEntitlements(
   return { found, plusUserIds: [...plusUserIds] };
 }
 
+/** End, or bring back, the Plus period one payment bought. Caller holds the Plus lock. */
+async function settlePlus(tx: Tx, userId: string, paymentKey: string, gone: boolean): Promise<void> {
+  const row = await tx.subscription.findUnique({ where: { userId } });
+  if (!row) return;
+  const now = new Date();
+  const heldBack = row.reversedPaymentKey === paymentKey;
+  if (gone) {
+    if (heldBack || row.lastPaymentKey !== paymentKey || row.revokedAt) return;
+    // A gift stacked on the refunded period was paid for by someone else: keep
+    // it, and remember how much paid time came out from under it.
+    const gifted = await giftedUntil(tx, userId);
+    const removed = gifted && row.currentPeriodEnd ? row.currentPeriodEnd.getTime() - gifted.getTime() : 0;
+    await tx.subscription.update({
+      where: { userId },
+      data: gifted
+        ? {
+            currentPeriodEnd: gifted,
+            source: 'GIFT',
+            lastPaymentKey: null,
+            reversedPaymentKey: paymentKey,
+            reversedSeconds: Math.max(0, Math.round(removed / 1000)),
+          }
+        : { status: 'CANCELED', revokedAt: now },
+    });
+  } else if (heldBack) {
+    const end = new Date((row.currentPeriodEnd ?? now).getTime() + (row.reversedSeconds ?? 0) * 1000);
+    await tx.subscription.update({
+      where: { userId },
+      data: {
+        currentPeriodEnd: end,
+        lastPaymentKey: row.lastPaymentKey ?? paymentKey,
+        reversedPaymentKey: null,
+        reversedSeconds: null,
+        // The gift may have run out while the dispute was open.
+        ...(end > now ? { status: 'ACTIVE' as const } : {}),
+      },
+    });
+  } else if (row.revokedAt && row.lastPaymentKey === paymentKey && row.currentPeriodEnd && row.currentPeriodEnd > now) {
+    await tx.subscription.update({ where: { userId }, data: { status: 'ACTIVE', revokedAt: null } });
+  }
+}
+
 /** Take back, or give back, the months one gift added to a Plus period. */
 async function shiftGiftedPlus(tx: Tx, userId: string, months: number): Promise<void> {
   await lockKey(tx, plusLock(userId));
@@ -278,6 +322,7 @@ async function settleDrops(tx: Tx, paymentKey: string, fraction: number): Promis
   });
   if (drops.length === 0) return false;
   const { userId } = drops[0];
+  await lockKey(tx, buyerLock(userId));
   const where = { userId_periodKey: { userId, periodKey: `reversal:${paymentKey}` } };
   const row = await tx.threadDrop.findUnique({ where });
   const target = Math.round(drops.reduce((sum, d) => sum + d.threads, 0) * fraction);
@@ -285,7 +330,8 @@ async function settleDrops(tx: Tx, paymentKey: string, fraction: number): Promis
   if (delta === 0) return true;
 
   let shortfall = row?.shortfallThreads ?? 0;
-  let balanceChange: number;
+  let balanceChange = 0;
+  let giveBack = 0;
   if (delta > 0) {
     // Locked so a gift sent at the same moment cannot spend what we take.
     const [user] = await tx.$queryRaw<{ threadBalance: number }[]>`
@@ -293,13 +339,11 @@ async function settleDrops(tx: Tx, paymentKey: string, fraction: number): Promis
     const taken = Math.min(delta, Math.max(0, user?.threadBalance ?? 0));
     shortfall += delta - taken;
     balanceChange = -taken;
+    if (taken > 0) await tx.user.update({ where: { id: userId }, data: { threadBalance: { decrement: taken } } });
   } else {
     const forgiven = Math.min(shortfall, -delta);
     shortfall -= forgiven;
-    balanceChange = -delta - forgiven;
-  }
-  if (balanceChange !== 0) {
-    await tx.user.updateMany({ where: { id: userId }, data: { threadBalance: { increment: balanceChange } } });
+    giveBack = -delta - forgiven;
   }
   const data = { threads: -target, shortfallThreads: shortfall };
   await tx.threadDrop.upsert({
@@ -311,13 +355,8 @@ async function settleDrops(tx: Tx, paymentKey: string, fraction: number): Promis
     where: { paymentKey, threads: { gt: 0 } },
     data: { reversedAt: fraction > 0 ? new Date() : null },
   });
-  await flagGiftedShortfall(tx, {
-    buyerId: userId,
-    paymentKey,
-    since: drops[0].createdAt,
-    shortfallThreads: shortfall,
-    reason: 'Gifts paid for with a Plus drop that was later refunded or disputed',
-  });
+  if (giveBack > 0) balanceChange = await returnThreads(tx, userId, giveBack);
+  await flagGiftedShortfall(tx, userId);
   logger.info(`Plus drop reversal ${paymentKey}: user=${userId}, change=${balanceChange}, shortfall=${shortfall}`);
   return true;
 }

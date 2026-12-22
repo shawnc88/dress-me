@@ -23,6 +23,9 @@ describe.skipIf(!isLocal)('entitlements (database)', async () => {
   const apple = await import('../../server/src/services/appleEvents');
   const { claimPlusGrant, createPlusGrant, createFanSubGrant } = await import('../../server/src/services/plusGifts');
   const { fanSubscriptionRouter } = await import('../../server/src/routes/fanSubscriptions');
+  const { plusRouter } = await import('../../server/src/routes/plus');
+  const { userRouter } = await import('../../server/src/routes/users');
+  const { authRouter } = await import('../../server/src/routes/auth');
   const { errorHandler } = await import('../../server/src/middleware/error');
   const express = (await import('../../server/node_modules/express')).default;
   const Stripe = (await import('../../server/node_modules/stripe')).default;
@@ -298,7 +301,7 @@ describe.skipIf(!isLocal)('entitlements (database)', async () => {
     await expect(apple.restoreAppleTransaction(txn({ expiresDate: Date.now() - 1 }), fan)).rejects.toMatchObject({ code: 'APPLE_EXPIRED' });
     await expect(apple.restoreAppleTransaction(txn({ expiresDate: undefined }), fan)).rejects.toMatchObject({ code: 'APPLE_EXPIRED' });
     await expect(apple.restoreAppleTransaction(txn(), fan)).rejects.toMatchObject({ code: 'CREATOR_UNRESOLVED' });
-    expect(await note('SUBSCRIBED', txn({ appAccountToken: `${fan}:${creator.id}` }))).toBe('ignored');
+    await expect(note('SUBSCRIBED', txn({ appAccountToken: `${fan}:${creator.id}` }))).rejects.toThrow(); // Apple sends it again
     expect(await member()).toBeNull();
   });
 
@@ -308,7 +311,7 @@ describe.skipIf(!isLocal)('entitlements (database)', async () => {
     await note('REFUND', t);
     await note('REFUND', t);
     expect((await member())!.status).toBe('CANCELED');
-    await apple.restoreAppleTransaction(t, fan);
+    await expect(apple.restoreAppleTransaction(t, fan)).rejects.toMatchObject({ code: 'APPLE_REVOKED' });
     expect((await member())!.status).toBe('CANCELED');
     expect(await prisma.payoutReviewFlag.count({ where: { creatorId: creator.id, status: 'OPEN' } })).toBe(1);
     await note('REFUND_REVERSED', t, { signedDate: Date.now() + 1000 });
@@ -383,5 +386,198 @@ describe.skipIf(!isLocal)('entitlements (database)', async () => {
     } finally {
       server.close();
     }
+  });
+
+  /** Real routes over HTTP, signed in as whoever `as` names. */
+  const withRoutes = async (run: (req: (as: string | null, method: string, path: string, body?: any) => Promise<{ status: number; body: any }>) => Promise<void>) => {
+    const app = express();
+    app.use(express.json());
+    app.use('/fan', fanSubscriptionRouter);
+    app.use('/plus', plusRouter);
+    app.use('/users', userRouter);
+    app.use('/auth', authRouter);
+    app.use(errorHandler);
+    const server = app.listen(0);
+    try {
+      await run(async (as, method, path, body) => {
+        const { port } = server.address() as AddressInfo;
+        const auth = as ? { authorization: `Bearer ${jwt.sign({ userId: as, role: 'VIEWER' }, env.JWT_SECRET)}` } : {};
+        const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+          method, headers: { 'content-type': 'application/json', ...auth } as any, body: JSON.stringify(body ?? {}),
+        });
+        return { status: res.status, body: (await res.json()) as any };
+      });
+    } finally {
+      server.close();
+    }
+  };
+  const upgrade = (t: any) => note('DID_CHANGE_RENEWAL_PREF', t, { subtype: 'UPGRADE' });
+
+  it('Apple: a later purchase wins even when it ends sooner', async () => {
+    const yearly = txn({ productId: 'bwm2_supporter_yearly', appAccountToken: await prepare(), purchaseDate: Date.now() - DAY, expiresDate: Date.now() + 365 * DAY });
+    await note('SUBSCRIBED', yearly);
+    const monthly = txn({ orig: yearly.originalTransactionId, productId: 'bwm2_vip_monthly' });
+    await upgrade(monthly);
+    expect(await member()).toMatchObject({ status: 'ACTIVE', tierId: creator.vip.id });
+    expect((await member())!.currentPeriodEnd!.getTime()).toBe(monthly.expiresDate);
+    await apple.restoreAppleTransaction(yearly, fan); // an old receipt changes nothing
+    await note('EXPIRED', yearly);
+    expect(await member()).toMatchObject({ status: 'ACTIVE', tierId: creator.vip.id });
+
+    // The same, to another creator.
+    const other = await newCreator();
+    const moved = txn({ orig: yearly.originalTransactionId, productId: 'bwm2_vip_monthly', appAccountToken: await prepare(fan, other), purchaseDate: Date.now() + 1, expiresDate: Date.now() + 20 * DAY });
+    await upgrade(moved);
+    expect(await member(other.id)).toMatchObject({ status: 'ACTIVE', tierId: other.vip.id });
+    expect((await member())!.status).toBe('CANCELED');
+    await note('REFUND', moved);
+    expect((await member(other.id))!.status).toBe('CANCELED');
+  });
+
+  it('Apple Plus: yearly to monthly follows the later purchase', async () => {
+    const yearly = txn({ productId: 'bwm_plus_yearly', purchaseDate: Date.now() - DAY, expiresDate: Date.now() + 365 * DAY });
+    await apple.restoreAppleTransaction(yearly, fan);
+    const monthly = txn({ orig: yearly.originalTransactionId, productId: 'bwm_plus_monthly' });
+    await note('DID_RENEW', monthly);
+    await apple.restoreAppleTransaction(yearly, fan);
+    expect(await plusRow()).toMatchObject({ status: 'ACTIVE', billingInterval: 'month' });
+    expect((await plusRow())!.currentPeriodEnd!.getTime()).toBe(monthly.expiresDate);
+  });
+
+  it('Apple: someone who deletes their account can restore on a new one, and renewals follow', async () => {
+    const t = txn({ appAccountToken: await prepare() });
+    const plus = txn({ productId: 'bwm_plus_monthly' });
+    await note('SUBSCRIBED', t);
+    await apple.restoreAppleTransaction(plus, fan);
+    const again = (await newUser()).id;
+    await expect(apple.restoreAppleTransaction(t, again)).rejects.toMatchObject({ code: 'APPLE_PURCHASE_IN_USE' });
+    await withRoutes(async (req) => {
+      expect((await req(fan, 'DELETE', '/users/me', { confirm: 'DELETE' })).status).toBe(200);
+    });
+    expect((await plusRow())!.status).toBe('CANCELED');
+    expect(await apple.restoreAppleTransaction(t, again)).toBe(creator.id);
+    expect(await apple.restoreAppleTransaction(plus, again)).toBe('plus');
+    const next = { purchaseDate: Date.now() + 1, expiresDate: Date.now() + 60 * DAY };
+    await note('DID_RENEW', txn({ ...next, orig: t.originalTransactionId, appAccountToken: t.appAccountToken }));
+    await note('DID_RENEW', txn({ ...next, orig: plus.originalTransactionId, productId: 'bwm_plus_monthly' }));
+    expect((await member(creator.id, again))!.currentPeriodEnd!.getTime()).toBe(next.expiresDate);
+    expect((await member())!.status).toBe('CANCELED');
+    expect(await balance(again)).toBe(500);
+  });
+
+  it('Apple: every purchase token stays valid, and an unmatched payment is retried', async () => {
+    await withRoutes(async (req) => {
+      const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+      const body = { creatorId: creator.id, tierId: creator.supporter.id };
+      for (const appAccountToken of [first, second]) {
+        expect((await req(fan, 'POST', '/fan/prepare-iap', { ...body, appAccountToken })).status).toBe(201);
+      }
+      expect(await note('SUBSCRIBED', txn({ appAccountToken: first }))).toBe('processed');
+      expect((await member())!.status).toBe('ACTIVE');
+      const thief = (await newUser()).id;
+      expect((await req(thief, 'POST', '/fan/prepare-iap', { ...body, appAccountToken: first })).status).toBe(409);
+
+      const plus = (await req(fan, 'POST', '/plus/prepare-iap', { productId: 'bwm_plus_monthly' })).body.appAccountToken;
+      await req(fan, 'POST', '/plus/prepare-iap', { productId: 'bwm_plus_monthly' });
+      expect(await note('SUBSCRIBED', txn({ productId: 'bwm_plus_monthly', appAccountToken: plus }))).toBe('processed');
+      expect(await balance(fan)).toBe(500);
+    });
+    const orphan = txn({ productId: 'bwm_plus_monthly' });
+    const other = (await newUser()).id;
+    await expect(note('SUBSCRIBED', orphan)).rejects.toThrow();
+    await apple.restoreAppleTransaction(orphan, other);
+    expect(await note('SUBSCRIBED', orphan)).toBe('processed');
+    expect(await balance(other)).toBe(500);
+  });
+
+  it('Apple: creators earn from the store price, not from the tier price', async () => {
+    await prisma.creatorTier.update({ where: { id: creator.supporter.id }, data: { priceCents: 99999 } });
+    const t = txn({ appAccountToken: await prepare(), price: 4990, currency: 'USD' });
+    await note('SUBSCRIBED', t);
+    const net = creatorNetCents(499, 'APPLE_IAP');
+    expect(await earnings(creator.id)).toBe(net);
+    // Other currencies and older payloads fall back to the US list price.
+    await note('DID_RENEW', txn({ orig: t.originalTransactionId, purchaseDate: Date.now() + 1, expiresDate: Date.now() + 60 * DAY, price: 5990, currency: 'EUR' }));
+    expect(await earnings(creator.id)).toBe(net * 2);
+  });
+
+  it('Apple: an extended renewal date is saved', async () => {
+    const t = txn({ appAccountToken: await prepare() });
+    const plus = txn({ productId: 'bwm_plus_monthly' });
+    await note('SUBSCRIBED', t);
+    await apple.restoreAppleTransaction(plus, fan);
+    const expiresDate = Date.now() + 60 * DAY;
+    await note('RENEWAL_EXTENDED', { ...t, expiresDate });
+    await note('RENEWAL_EXTENDED', { ...plus, expiresDate });
+    expect((await member())!.currentPeriodEnd!.getTime()).toBe(expiresDate);
+    expect((await plusRow())!.currentPeriodEnd!.getTime()).toBe(expiresDate);
+    expect(await earnings(creator.id)).toBe(creatorNetCents(499, 'APPLE_IAP'));
+  });
+
+  it('usernames that may use test purchases cannot be registered', async () => {
+    const [name] = env.APPLE_SANDBOX_USERNAMES;
+    await withRoutes(async (req) => {
+      for (const username of [name, name.toUpperCase()]) {
+        const res = await req(null, 'POST', '/auth/register', { email: `${uid('r')}@test.local`, username, password: 'long-enough', displayName: 'x' });
+        expect(res.status).toBe(409);
+      }
+    });
+  });
+
+  it('Stripe: a seat gift that can no longer be delivered is logged, not retried', async () => {
+    const session = {
+      id: uid('cs'), mode: 'payment', payment_status: 'paid', payment_intent: uid('pi'), amount_total: 499,
+      metadata: { kind: 'seat_gift', granterId: fan, recipientUserId: (await newUser()).id, creatorId: 'gone', tierName: 'SUPPORTER', months: '1' },
+    };
+    expect(await send('checkout.session.completed', session)).toBe('ignored');
+    expect(await prisma.fanSubGrant.count({ where: { granterId: fan } })).toBe(0);
+    // A Plus gift to a deleted account still exists, so the buyer gets it back.
+    const plusGift = { ...session, id: uid('cs'), payment_intent: uid('pi'), metadata: { kind: 'plus_gift', granterId: fan, recipientUserId: 'gone', months: '1' } };
+    expect(await send('checkout.session.completed', plusGift)).toBe('processed');
+    expect(await prisma.plusGrant.findFirst({ where: { granterId: fan } })).toMatchObject({ status: 'PENDING', recipientUserId: null });
+  });
+
+  it('Stripe Plus: joining again on the day of a refund pays the drop again', async () => {
+    const plusMeta = { kind: 'plus', userId: fan, interval: 'month' };
+    const first = invoice({ amount_paid: 799 }, false, plusMeta);
+    await send('invoice.paid', first);
+    await send('charge.refunded', { id: uid('ch'), payment_intent: first.pi, amount: 799, amount_refunded: 799 });
+    await send('customer.subscription.deleted', subscription({ metadata: plusMeta }));
+    expect(await balance(fan)).toBe(0);
+    subId = uid('sub');
+    const second = invoice({ amount_paid: 799 }, false, plusMeta);
+    await send('invoice.paid', second);
+    await send('invoice.paid', second);
+    expect(await balance(fan)).toBe(500);
+  });
+
+  it('Stripe Plus: a won dispute gives back the paid month under a gift', async () => {
+    const inv = invoice({ amount_paid: 799 }, false, { kind: 'plus', userId: fan, interval: 'month' });
+    await send('invoice.paid', inv);
+    const grant = await createPlusGrant({ granterId: (await newUser()).id, months: 1, provider: 'STRIPE', paymentRef: uid('cs'), paymentKey: uid('pi'), amountCents: 799 });
+    await claimPlusGrant(grant.claimCode, fan);
+    const end = (await plusRow())!.currentPeriodEnd!.getTime();
+    const charge = { id: uid('ch'), payment_intent: inv.pi, amount: 799 };
+    const dispute = { id: uid('dp'), payment_intent: inv.pi, charge: charge.id, amount: 799, status: 'needs_response' };
+    const stripe = { charges: { retrieve: async () => charge } };
+    await send('charge.dispute.created', dispute, Date.now(), stripe);
+    await send('charge.dispute.updated', dispute, Date.now() + 1000, stripe);
+    expect((end - (await plusRow())!.currentPeriodEnd!.getTime()) / DAY).toBeCloseTo(30, 1);
+    for (let i = 0; i < 2; i++) await send('charge.dispute.closed', { ...dispute, status: 'won' }, Date.now() + 5000, stripe);
+    expect(Math.abs((await plusRow())!.currentPeriodEnd!.getTime() - end)).toBeLessThan(1000);
+    expect(await plusRow()).toMatchObject({ status: 'ACTIVE' });
+  });
+
+  it('Stripe: an inquiry that becomes a dispute takes the coins when the money moves', async () => {
+    const pi = uid('pi');
+    await send('checkout.session.completed', { id: uid('cs'), mode: 'payment', payment_status: 'paid', payment_intent: pi, amount_total: 499, metadata: { userId: fan, threads: '500' } });
+    const dispute = { id: uid('dp'), payment_intent: pi, amount: 499, status: 'warning_needs_response' };
+    await send('charge.dispute.created', dispute);
+    await send('charge.dispute.updated', dispute);
+    expect(await balance(fan)).toBe(500);
+    await send('charge.dispute.funds_withdrawn', { ...dispute, status: 'needs_response' }, Date.now() + 1000);
+    expect(await balance(fan)).toBe(0);
+    await send('charge.dispute.closed', { ...dispute, status: 'won' }, Date.now() + 5000);
+    expect(await balance(fan)).toBe(500);
   });
 });

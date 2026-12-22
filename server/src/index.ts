@@ -211,6 +211,9 @@ const webhookLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: { message: 'Webhook rate limit exceeded' } },
+  // Stripe sends renewals in bursts from a few addresses, and the signature
+  // check already turns away anyone else. Same as /api/threads/webhook.
+  skip: (req) => req.path.startsWith('/stripe'),
 });
 app.use('/api/fan-subscriptions/checkout', checkoutLimiter);
 app.use('/api/fan-subscriptions/webhook', webhookLimiter);

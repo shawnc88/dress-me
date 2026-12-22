@@ -179,7 +179,10 @@ async function dispatch(event: Stripe.Event, stripe: Stripe | null): Promise<Out
       );
     }
 
+    // An inquiry can turn into a dispute later, which only the middle two report.
     case 'charge.dispute.created':
+    case 'charge.dispute.updated':
+    case 'charge.dispute.funds_withdrawn':
     case 'charge.dispute.closed': {
       const dispute = event.data.object;
       // warning_* is an inquiry: no money has moved.
@@ -195,7 +198,7 @@ async function dispatch(event: Stripe.Event, stripe: Stripe | null): Promise<Out
           paymentKey,
           provider: 'STRIPE',
           kind: 'DISPUTE',
-          status: !closed ? 'OPEN' : dispute.status === 'won' ? 'CLEARED' : 'FINAL',
+          status: dispute.status === 'won' ? 'CLEARED' : closed || dispute.status === 'lost' ? 'FINAL' : 'OPEN',
           amountCents: dispute.amount,
           occurredAt: new Date(event.created * 1000),
         },

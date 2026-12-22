@@ -10,7 +10,6 @@ import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface EarningsSummary {
-  totalEarningsUsd: number;
   totalGifts: number;
   totalStreams: number;
   streams: Array<{
@@ -43,6 +42,8 @@ interface PayoutInfo {
   heldThreads?: number;
   nextClearAt?: string | null;
   holdDays?: number;
+  /** Every payout ever marked paid. Optional for the same reason. */
+  paidOutCents?: number;
   clearingCents?: number;
   clearsAt?: string | null;
 }
@@ -94,7 +95,6 @@ export default function EarningsPage() {
         if (!d?.summary) return;
         // Server nests under `summary` — map to the page's flat shape.
         setData({
-          totalEarningsUsd: Number(d.summary.totalNetUsd) || 0,
           totalGifts: d.summary.totalGiftCount || 0,
           totalStreams: d.summary.totalStreams || 0,
           streams: (d.streams || []).map((s: any) => ({
@@ -129,6 +129,8 @@ export default function EarningsPage() {
   const holdDays = payouts?.holdDays ?? GIFT_HOLD_DAYS;
   const pendingUsd = Math.min(heldThreads, payouts?.balance ?? 0) / rate;
   const balanceUsd = payouts ? Math.max(0, payouts.balance - heldThreads) / rate : 0;
+  const paidOutUsd = (payouts?.paidOutCents
+    ?? (payouts?.requests ?? []).reduce((sum, r) => sum + (r.status === 'PAID' ? r.amountCents : 0), 0)) / 100;
   const hasPending = !!payouts?.requests.some(r => r.status === 'PENDING');
   const canRequest = balanceUsd >= 10 && !hasPending && handle.trim().length >= 3;
   const methodHint = METHODS.find(m => m.id === method)?.hint || '';
@@ -198,7 +200,7 @@ export default function EarningsPage() {
         <div className="grid grid-cols-2 gap-3">
           <StatCard icon={DollarSign} label="Available" value={`$${balanceUsd.toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={0} />
           <StatCard icon={Clock} label="Pending" value={`$${pendingUsd.toFixed(2)}`} color="text-accent-amber" chip="bg-accent-amber/10" border="border-white/[0.08] hover:border-accent-amber/40" hairline="via-accent-amber/40" delay={70} />
-          <StatCard icon={DollarSign} label="Paid Out" value={`$${(data?.totalEarningsUsd || 0).toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={140} />
+          <StatCard icon={DollarSign} label="Paid Out" value={`$${paidOutUsd.toFixed(2)}`} color="text-accent-green" chip="bg-accent-green/10" border="border-accent-green/25 hover:border-accent-green/45 hover:shadow-glow-green" hairline="via-accent-green/50" delay={140} />
           <StatCard icon={Gift} label="Total Gifts" value={String(data?.totalGifts || 0)} color="text-accent-amber" chip="bg-accent-amber/10" border="border-white/[0.08] hover:border-accent-amber/40" hairline="via-accent-amber/40" delay={210} />
           <div className="col-span-2">
             <StatCard icon={TrendingUp} label="Streams" value={String(data?.totalStreams || 0)} color="text-accent-cyan" chip="bg-accent-cyan/10" border="border-white/[0.08] hover:border-accent-cyan/40" hairline="via-accent-cyan/40" delay={280} />

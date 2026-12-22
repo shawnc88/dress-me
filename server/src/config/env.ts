@@ -89,6 +89,7 @@ const envSchema = z.object({
     .transform((raw) => raw?.trim() || 'me.bewithmeapp.app'),
   // App Review and TestFlight buy in Apple's sandbox against production. Only
   // these usernames (comma list, exact case) may use those purchases there.
+  // Listed names cannot be registered; create the account before adding it.
   APPLE_SANDBOX_USERNAMES: z
     .string()
     .default('appreviewer')

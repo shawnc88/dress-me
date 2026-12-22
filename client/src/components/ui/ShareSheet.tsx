@@ -39,7 +39,7 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
       if (!res.ok) throw new Error('No invite link');
       const data = await res.json();
       setReferralLink(data.link);
-      setEarns(true);
+      setEarns(data.canEarn !== false);
     } catch {
       setReferralLink(directLink());
     }

@@ -46,7 +46,10 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
     const existing = await prisma.user.findFirst({
       where: { OR: [{ email: data.email.toLowerCase() }, { username: data.username }] },
     });
-    if (existing) {
+    // Usernames with test-purchase rights are set up by hand, never signed up
+    // for: the account may have been deleted and its name freed.
+    const reserved = env.APPLE_SANDBOX_USERNAMES.some((name) => name.toLowerCase() === data.username.toLowerCase());
+    if (existing || reserved) {
       throw new AppError(409, 'Email or username already taken');
     }
 

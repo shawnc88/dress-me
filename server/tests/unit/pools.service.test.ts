@@ -19,6 +19,10 @@ const h = vi.hoisted(() => {
     gift: [],
     chatMessage: [],
     userBlock: [],
+    // Nobody here has a refunded payment; tests/unit/payouts.db.test.ts covers that.
+    threadPurchase: [],
+    threadDrop: [],
+    payoutReviewFlag: [],
   };
 
   let seq = 0;
@@ -151,6 +155,9 @@ vi.mock('../../src/utils/prisma', () => {
     'gift',
     'chatMessage',
     'userBlock',
+    'threadPurchase',
+    'threadDrop',
+    'payoutReviewFlag',
   ]) {
     client[name] = h.table(name);
   }
@@ -167,6 +174,7 @@ vi.mock('../../src/utils/prisma', () => {
     }
     return row;
   };
+  client.$executeRaw = async () => 0; // advisory locks
   client.$transaction = async (fn: any) => fn(client);
   return { prisma: client };
 });

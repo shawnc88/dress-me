@@ -29,6 +29,8 @@ export async function expireSubscriptions(now = new Date()) {
         OR: [
           ...ended,
           { status: 'PAST_DUE', currentPeriodEnd: { lt: new Date(now.getTime() - PAST_DUE_GRACE_MS) } },
+          // No end date on record: count from when the payment failed.
+          { status: 'PAST_DUE', currentPeriodEnd: null, updatedAt: { lt: new Date(now.getTime() - PAST_DUE_GRACE_MS) } },
         ],
       },
       data: { status: 'CANCELED', endsAt: now },

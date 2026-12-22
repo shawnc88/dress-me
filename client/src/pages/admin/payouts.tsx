@@ -23,7 +23,7 @@ interface PayoutRow {
   needsReview?: boolean;
   reviewAmountCents?: number;
   // Pending requests only.
-  reviewFlags?: Array<{ paymentKey: string; reason: string; amountCents: number; threads: number; createdAt: string }>;
+  reviewFlags?: Array<{ paymentKey: string; reason: string; amountCents: number; threads: number; heldThreads?: number; createdAt: string }>;
   giftSources?: {
     giftedThreads: number;
     unpaidThreads: number;
@@ -63,7 +63,7 @@ export default function AdminPayouts() {
     const { id } = row;
     const flagged = row.needsReview ? row.reviewAmountCents ?? 0 : null;
     if (flagged !== null && !confirm(
-      `$${(flagged / 100).toFixed(2)} of this creator's gifts came from payments that were refunded or disputed. Mark the full $${(row.amountCents / 100).toFixed(2)} as paid anyway?`,
+      `$${(flagged / 100).toFixed(2)} of this creator's earnings came from refunded, disputed or test payments. Mark the full $${(row.amountCents / 100).toFixed(2)} as paid anyway?`,
     )) return;
     setActionId(id);
     setError(null);
@@ -157,11 +157,12 @@ export default function AdminPayouts() {
             {!!r.reviewFlags?.length && (
               <div className="rounded-2xl bg-red-400/[0.08] border border-red-400/30 px-3.5 py-3 space-y-1">
                 <p className="text-red-400 text-sm font-bold">
-                  Review first: ${((r.reviewAmountCents ?? 0) / 100).toFixed(2)} came from refunded or disputed payments
+                  Review first: ${((r.reviewAmountCents ?? 0) / 100).toFixed(2)} came from refunded, disputed or test payments
                 </p>
                 {r.reviewFlags.map(f => (
                   <p key={f.paymentKey} className="text-secondary text-[12px]">
                     ${(f.amountCents / 100).toFixed(2)} · {f.reason} · {new Date(f.createdAt).toLocaleDateString()}
+                    {!!f.heldThreads && ` · ${f.heldThreads.toLocaleString()} of ${f.threads.toLocaleString()} threads were still on hold, so they are not in this request`}
                   </p>
                 ))}
               </div>

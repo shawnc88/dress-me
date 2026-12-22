@@ -24,6 +24,7 @@ import {
   ensurePlusGiftPrices,
   getGrantPreview,
 } from '../services/plusGifts';
+import { issueAppleToken } from '../services/appleEvents';
 import { assertNotPayingOnStripe, createPlusCheckout } from '../services/plusCheckout';
 import { getBlockedUserIds } from '../utils/moderation';
 
@@ -177,6 +178,7 @@ plusRouter.post('/prepare-iap', authenticate, async (req: Request, res: Response
 
     // Buying here while a card is still being charged would bill them twice.
     if (stripe) await assertNotPayingOnStripe(stripe, existing);
+    await issueAppleToken(token, userId, null);
 
     if (existing && plusIsLive(existing)) {
       // Renewal / plan change / gifted month — just attach the new token. The
