@@ -10,34 +10,25 @@ import {
 } from '@/components/live-effects/glb/stageStore';
 import { trackPlusPromptShown } from '@/lib/analytics';
 import PlusBadge from '@/components/plus/PlusBadge';
+import { Face } from '@/components/ui/Face';
+import { firstName } from '@/lib/shows';
 
 const EntranceFlourish = lazy(() =>
   import('./EntranceFlourish').then((m) => ({ default: m.EntranceFlourish }))
 );
 
 /**
- * EntranceLayer — Bigo/Tango-style "VIP just arrived" entrance effects.
+ * EntranceLayer: someone came in.
  *
- * Subscribes to the REAL `viewer:joined` socket event (server:
- * engagement.ts → `io.to('stream:${id}').emit('viewer:joined', { user, tier })`).
- * Only subscribers with a tier get an entrance (keeps a busy room from
- * spamming banners for every guest). Flashier the higher the tier.
+ * Follows the `viewer:joined` event. Two shapes:
+ *   - default: a flat pill over the picture, for the Effects Lab.
+ *   - `line`: one line for the room's strip, and only for people who have
+ *     earned one (Plus, a membership, the fan club, a high level). Everyone
+ *     else arrives as a face on the picture's edge, which is enough.
  *
- * Plus adds a second, separable layer on top of whatever tier relationship the
- * viewer has with THIS room: the gold tile before the name, a gold stage rule
- * that draws under the pill, and six gold motes rising through it. The pill's
- * border and glow stay the creator-tier colour — the two things mean different
- * things and must never merge.
- *
- * The 3D flourish (a small crown for Plus, a star tinted violet for VIP and
- * amber for Inner Circle, swooping along the stage rule) is played by the
- * shared GLB stage: the socket handler hands the join to the stage store via
- * `playEntranceLocally`, exactly like the Effects Lab does, and the store
- * queues it behind any takeover. The Lottie flourish remains the fallback.
- *
- * Decorative: `pointer-events-none`, honors reduced-motion (static rule, no
- * motes, no sheen). The one exception is the Plus chip, which is a real
- * button and only ever appears AFTER an entrance has left the screen.
+ * Plus is a gold tile before the name; membership is a word after it. The two
+ * mean different things and never merge. Nothing here moves under reduced
+ * motion.
  */
 
 interface ViewerJoined {
@@ -53,9 +44,16 @@ interface ViewerJoined {
 
 interface Props {
   streamId?: string;
+  /** Draw the newest arrival as one plain line, in the flow of the page. */
+  line?: boolean;
+  /** `line` only: told when the line has something to say. */
+  onActive?: (active: boolean) => void;
 }
 
-const GOLD = '#F5C044';
+/** What they are here: "Plus, VIP, fan club, level 4". */
+function standing(e: { plus: boolean; tier: { label: string } | null; club: boolean; level: number }): string {
+  return [e.plus && 'Plus', e.tier?.label, e.club && 'fan club', e.level >= 1 && `level ${e.level}`].filter(Boolean).join(', ');
+}
 
 /**
  * Once per session, not once per room. Walking between three rooms should not
@@ -63,7 +61,7 @@ const GOLD = '#F5C044';
  */
 let entranceChipUsed = false;
 
-export function EntranceLayer({ streamId }: Props) {
+export function EntranceLayer({ streamId, line, onActive }: Props) {
   const entrances = useStageStore((s) => s.entrances);
   const capability = useStageStore(selectEffectiveCapability);
   const reduceMotion = useStageStore(selectReduced);
@@ -106,6 +104,7 @@ export function EntranceLayer({ streamId }: Props) {
       // Envy, once. A non-member who just watched a gold walk-in gets one
       // chip — after the pill leaves, never over it (two-speed rule).
       if (
+        !line &&
         isPlus &&
         !viewerIsPlusRef.current &&
         plusOfferedRef.current &&
@@ -124,7 +123,26 @@ export function EntranceLayer({ streamId }: Props) {
     return () => {
       socket.off('viewer:joined', onJoin);
     };
-  }, [streamId]);
+  }, [streamId, line]);
+
+  const special = entrances.filter((e) => e.plus || e.tier || e.club || e.level >= 3);
+  const newest = special[special.length - 1];
+  const active = !!line && !!newest;
+  useEffect(() => { onActive?.(active); }, [active, onActive]);
+
+  if (line) {
+    if (!newest) return null;
+    return (
+      <p role="status" className="flex min-h-[44px] items-center gap-2 text-chat text-secondary">
+        <Face name={newest.name} src={newest.avatarUrl} size={28} />
+        {newest.plus && <PlusBadge size="sm" />}
+        <span className="min-w-0 truncate">
+          <span className="font-[650] text-primary">{firstName(newest.name)}</span> came in
+        </span>
+        <span className="flex-none text-label text-tertiary">{standing(newest)}</span>
+      </p>
+    );
+  }
 
   return (
     <div className="pointer-events-none absolute inset-x-0 top-[22%] z-[45] flex flex-col items-center gap-2 px-4">
@@ -132,10 +150,10 @@ export function EntranceLayer({ streamId }: Props) {
         {entrances.map((e) => (
           <motion.div
             key={e.key}
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, x: -70, scale: 0.92 }}
-            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, x: 0, scale: 1 }}
-            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, x: 80, scale: 0.9 }}
-            transition={{ type: 'spring', stiffness: 300, damping: 26 }}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
+            animate={reduceMotion ? { opacity: 1 } : { opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0 }}
+            transition={{ duration: 0.28, ease: [0.2, 0.8, 0.2, 1] }}
             className="relative flex flex-col items-center justify-center"
           >
             {/* Lottie flourish — fallback only; the GLB stage plays the 3D swoop otherwise */}
@@ -145,104 +163,16 @@ export function EntranceLayer({ streamId }: Props) {
               </Suspense>
             )}
 
-            {/* Plus motes — six gold dots rising through the pill */}
-            {e.plus && !reduceMotion && (
-              <div className="pointer-events-none absolute inset-0 overflow-visible" aria-hidden>
-                {[0, 1, 2, 3, 4, 5].map((i) => (
-                  <motion.span
-                    key={i}
-                    initial={{ opacity: 0, y: 10, scale: 0.6 }}
-                    animate={{ opacity: [0, 1, 0], y: -56, scale: [0.6, 1, 0.7] }}
-                    transition={{ duration: 0.9, delay: 0.2 + i * 0.06, ease: 'easeOut' }}
-                    className="absolute bottom-0 rounded-full"
-                    style={{
-                      left: `${14 + i * 14}%`,
-                      width: 3 + (i % 3),
-                      height: 3 + (i % 3),
-                      background: GOLD,
-                      boxShadow: `0 0 6px ${GOLD}`,
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-
-            <div
-              className={`relative z-[1] flex items-center gap-3 overflow-hidden rounded-full border py-1.5 pl-1.5 pr-5 backdrop-blur-xl ${e.tier?.glow ?? ''}`}
-              style={{
-                borderColor: e.tier ? `${e.tier.color}66` : e.plus ? `${GOLD}66` : 'rgba(255,255,255,0.22)',
-                background: e.tier
-                  ? `linear-gradient(100deg, ${e.tier.color}2e 0%, rgba(10,10,12,0.72) 55%)`
-                  : e.plus
-                    ? `linear-gradient(100deg, ${GOLD}26 0%, rgba(10,10,12,0.72) 55%)`
-                    : 'rgba(10,10,12,0.65)',
-              }}
-            >
-              {/* sheen sweep (skipped under reduced motion) */}
-              {!reduceMotion && (
-                <motion.span
-                  aria-hidden
-                  initial={{ x: '-120%' }}
-                  animate={{ x: '220%' }}
-                  transition={{ duration: 1.1, ease: 'easeOut', delay: 0.15 }}
-                  className="pointer-events-none absolute inset-y-0 w-1/3 -skew-x-12 bg-white/25 blur-md"
-                />
-              )}
-
-              {/* avatar */}
-              <div
-                className="h-11 w-11 flex-shrink-0 overflow-hidden rounded-full ring-2"
-                style={
-                  e.tier
-                    ? { boxShadow: `0 0 12px ${e.tier.color}`, ['--tw-ring-color' as any]: e.tier.color }
-                    : e.plus
-                      ? { boxShadow: `0 0 12px ${GOLD}`, ['--tw-ring-color' as any]: GOLD }
-                      : { ['--tw-ring-color' as any]: 'rgba(255,255,255,0.35)' }
-                }
-              >
-                {e.avatarUrl ? (
-                  <img src={e.avatarUrl} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center bg-white/10 text-base font-bold text-white">
-                    {e.name.charAt(0).toUpperCase()}
-                  </div>
-                )}
-              </div>
-
-              <div className="leading-tight">
-                <p className="flex items-center gap-1.5 text-[15px] font-bold text-white">
-                  {/* Plus tile sits BEFORE the name; tier pills stay after. */}
+            <div className="relative z-[1] flex items-center gap-3 rounded-full bg-ink-900 py-1.5 pl-1.5 pr-5">
+              <Face name={e.name} src={e.avatarUrl} size={44} />
+              <div>
+                <p className="flex items-center gap-1.5 text-body font-[650] text-primary">
                   {e.plus && <PlusBadge size="sm" />}
-                  <span>
-                    {e.name} <span className="font-medium text-primary">joined</span>
-                  </span>
+                  <span>{e.name} came in</span>
                 </p>
-                {(e.tier || e.level >= 1 || e.club || e.plus) && (
-                  <p className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-[0.15em]">
-                    {e.plus && <span style={{ color: GOLD }}>Plus</span>}
-                    {e.tier && <span style={{ color: e.tier.color }}>{e.tier.label}</span>}
-                    {e.level >= 1 && <span className="text-accent-amber">Lv{e.level}</span>}
-                    {e.club && <span className="text-brand-300">⚡Club</span>}
-                  </p>
-                )}
+                {standing(e) && <p className="text-label text-secondary">{standing(e)}</p>}
               </div>
             </div>
-
-            {/* Plus stage rule — 1.5px of gold drawn under the pill from centre */}
-            {e.plus && (
-              <motion.span
-                aria-hidden
-                initial={reduceMotion ? { scaleX: 1, opacity: 1 } : { scaleX: 0, opacity: 0 }}
-                animate={{ scaleX: 1, opacity: 1 }}
-                transition={
-                  reduceMotion
-                    ? { duration: 0 }
-                    : { duration: 0.6, delay: 0.12, ease: [0.2, 0.8, 0.2, 1] }
-                }
-                className="mt-1.5 block h-[1.5px] w-[210px] max-w-full rounded-full"
-                style={{ background: GOLD, boxShadow: `0 0 10px rgba(245,192,68,.7)` }}
-              />
-            )}
           </motion.div>
         ))}
       </AnimatePresence>
@@ -260,10 +190,10 @@ export function EntranceLayer({ streamId }: Props) {
               setShowPlusChip(false);
               openPlusPaywall('entrance');
             }}
-            className="pointer-events-auto inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-gold-400/40 bg-ink-950/75 px-3.5 text-[11px] font-bold text-gold-300 backdrop-blur-xl"
+            className="q-btn q-btn-quiet pointer-events-auto"
           >
             <PlusBadge size="sm" />
-            That gold walk-in is Plus · get yours
+            Come in with a gold mark, with Plus
           </motion.button>
         )}
       </AnimatePresence>

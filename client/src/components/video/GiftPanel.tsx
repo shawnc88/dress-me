@@ -1,6 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { Lock, Plus as PlusIcon } from 'lucide-react';
+import { Check, ChevronLeft, Minus, Plus as PlusIcon, X } from 'lucide-react';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
 import { haptic } from '@/utils/native';
 import { track, trackPlusPromptShown } from '@/lib/analytics';
@@ -8,9 +7,13 @@ import { GIFTS_BY_COST, getGift, type GiftDef } from '@/lib/liveEffects/catalog'
 import { approxFanUsd } from '@/lib/money';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
 import PlusBadge from '@/components/plus/PlusBadge';
-// Gift artwork + reveal preloading. These helpers carry no three.js — the
-// stage itself loads lazily the first time a gift plays.
-import { preloadGiftManifest, preloadGiftModel, thumbUrl, markThumbMissing, onManifestChange } from '@/components/live-effects/glb';
+import { GiftArt } from '@/components/gift/GiftArt';
+import { Row } from '@/components/ui/Row';
+import { ROOM_FOOT } from '@/components/room/GiftMoment';
+import { CURRENCY, currencyAmount } from '@/lib/currency';
+import { firstName } from '@/lib/shows';
+// Knows which gift pictures exist. Carries no three.js.
+import { preloadGiftManifest } from '@/components/live-effects/glb';
 // Club pools (wave 2) — the sheets mount from here so the panel keeps owning
 // the balance and the top-up path; `usePool` hides itself when the server has
 // no pools endpoint.
@@ -90,73 +93,35 @@ export function hasArmedGift(streamId: string): boolean {
   return !!p && p.streamId === streamId && p.armed;
 }
 
-/**
- * Tile artwork — the authored 256² render from public/gifts/thumbs/<id>.png
- * (manifest-aware). A 404 falls back to the emoji for the session, so a tile
- * is never blank.
- */
-function GiftArt({ gift, size = 40 }: { gift: GiftDef; size?: number }) {
-  const [, bump] = useState(0);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => onManifestChange(() => bump((n) => n + 1)), []);
-  const src = failed ? null : thumbUrl(gift.id);
-  if (!src) {
-    return (
-      <span className="block leading-none" style={{ fontSize: size * 0.6 }} aria-hidden>
-        {gift.emoji}
-      </span>
-    );
-  }
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt=""
-      width={size}
-      height={size}
-      decoding="async"
-      draggable={false}
-      className="mx-auto block object-contain"
-      style={{ width: size, height: size, filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.45))' }}
-      onError={() => {
-        markThumbMissing(gift.id);
-        setFailed(true);
-      }}
-    />
-  );
-}
-
 interface GiftPanelProps {
   streamId: string;
   onClose: () => void;
-  /** For the context line — "to Amira · Night Desk". */
+  /** "Gifts for Amira". */
   creatorName?: string;
   streamTitle?: string;
   /** The creator's Double Impact window, when one is running right now. */
   doubleImpact?: { active: boolean; label?: string | null } | null;
+  /** Fill the strip under the picture: its own close button, Send pinned at the foot. Else it sits in a sheet. */
+  inline?: boolean;
 }
 
-export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleImpact }: GiftPanelProps) {
+export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline }: GiftPanelProps) {
   const [selected, setSelected] = useState<string | null>(null);
   const [quantity, setQuantity] = useState<number>(1);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
-  // Combo: the panel STAYS OPEN after a send and the button escalates
-  // ("Send again ×2 ×3…") inside a rolling window — repeat gifting is the
-  // core behavior, the old auto-close+1s debounce actively suppressed it.
+  // The panel stays open after a send. Repeats inside a rolling window are
+  // counted ("Sent ×3").
   const [combo, setCombo] = useState(0);
-  const [comboLeft, setComboLeft] = useState(0);
-  const [bursts, setBursts] = useState<number[]>([]);
+  const [sentAt, setSentAt] = useState(0);
   const comboTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const comboEndRef = useRef(0);
   const lastSendRef = useRef(0);
 
   const [balance, setBalance] = useState<number | null>(null);
   const [showBuy, setShowBuy] = useState(false);
   const [packs, setPacks] = useState<Pack[]>(FALLBACK_PACKS);
 
-  const reduceMotion = useReducedMotion();
   const { plus, data: plusData, plusPurchasable } = usePlus();
   // Nothing unpurchasable is ever shown. `plusPurchasable` folds in both the
   // server kill switch and the iOS StoreKit gate (Guideline 3.1.1: never show
@@ -303,7 +268,7 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
       setError('');
       try {
         const token = localStorage.getItem('token');
-        if (!token) throw new Error('Please log in to send gifts');
+        if (!token) throw new Error('Sign in to send a gift.');
 
         const res = await fetch(`${API_URL}/api/threads/gift`, {
           method: 'POST',
@@ -345,7 +310,7 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
             setToast("You can't gift yourself");
             return false;
           }
-          throw new Error(data?.error?.message || data?.message || 'Failed to send gift');
+          throw new Error(data?.error?.message || data?.message || "The gift didn't send. Try again.");
         }
 
         const ok = await res.json().catch(() => null);
@@ -359,16 +324,16 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
         track('gift_sent', { streamId, giftType: gift.id, threads: gift.cost * qty, quantity: qty });
         haptic(qty > 1 || combo >= 4 ? 'heavy' : combo >= 1 ? 'medium' : 'light');
         setCombo((c) => c + 1);
-        setBursts((b) => [...b.slice(-4), Date.now()]);
+        setSentAt(Date.now());
         if (comboTimerRef.current) clearTimeout(comboTimerRef.current);
-        comboEndRef.current = Date.now() + COMBO_WINDOW_MS;
-        setComboLeft(COMBO_WINDOW_MS);
         comboTimerRef.current = setTimeout(() => setCombo(0), COMBO_WINDOW_MS);
         // Fan-club progress moves with every send
         refreshClub();
         return true;
       } catch (err: any) {
-        setError(err.message || 'Failed to send gift');
+        // The line dropped mid-send: we can't know, so say what to look at.
+        if (err instanceof TypeError) { setError('No connection. Check what you have before you send again.'); refreshBalance(); }
+        else setError(err.message || "The gift didn't send. Try again.");
         return false;
       } finally {
         setSending(false);
@@ -414,21 +379,9 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId]);
 
-  // Combo drain — a real countdown, not urgency theatre.
-  useEffect(() => {
-    if (combo === 0) { setComboLeft(0); return; }
-    const t = setInterval(() => {
-      setComboLeft(Math.max(0, comboEndRef.current - Date.now()));
-    }, 100);
-    return () => clearInterval(t);
-  }, [combo]);
-
   // Changing gifts ends the combo run — changing the MULTIPLIER never does.
   useEffect(() => { setCombo(0); }, [selected]);
-  // Reveal readiness: manifest when the sheet opens, the model the moment a
-  // tile is picked — so the 3D reveal is instant when the send lands.
   useEffect(() => { preloadGiftManifest(); }, []);
-  useEffect(() => { if (selected) preloadGiftModel(selected); }, [selected]);
   useEffect(() => { setPackChoice(0); }, [selected, quantity]);
   useEffect(() => () => { if (comboTimerRef.current) clearTimeout(comboTimerRef.current); }, []);
   useEffect(() => {
@@ -499,8 +452,14 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
     }, LONG_PRESS_MS);
   }
 
-  function endLongPress(gift: GiftDef) {
+  function endLongPress() {
     if (longPressRef.current) clearTimeout(longPressRef.current);
+  }
+
+  // On click, never on finger-up: picking a gift can swap the grid for the
+  // packs, and the click that follows would then choose whatever pack landed
+  // under the finger.
+  function tapGift(gift: GiftDef) {
     if (longPressFiredRef.current) { longPressFiredRef.current = false; return; }
     pickGift(gift);
   }
@@ -513,348 +472,195 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
     setShowBuy(true);
   }
 
-  const sendSuffix =
-    quantity > 1 ? ` ×${quantity}` : combo > 0 ? ` ×${combo + 1}` : '';
   const doubleOn = !!doubleImpact?.active;
 
-  return (
-    <div className="space-y-3 relative">
-      {/* Floating send bursts — feedback without ever blocking the next send */}
-      <AnimatePresence>
-        {selectedGift && !reduceMotion && bursts.map((id) => (
-          <motion.div
-            key={id}
-            initial={{ opacity: 1, y: 0, scale: 1 }}
-            animate={{ opacity: 0, y: -70, scale: 1.5 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 1, ease: 'easeOut' }}
-            className="absolute bottom-16 left-1/2 -translate-x-1/2 text-3xl pointer-events-none z-10"
-          >
-            {selectedGift.emoji}
-          </motion.div>
-        ))}
-      </AnimatePresence>
+  // "Sent" for one second, then the button is itself again.
+  const [justSent, setJustSent] = useState(false);
+  useEffect(() => {
+    if (!sentAt) return;
+    setJustSent(true);
+    const t = setTimeout(() => setJustSent(false), 1000);
+    return () => clearTimeout(t);
+  }, [sentAt]);
 
-      {/* ─── Context + balance ─── */}
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-tertiary text-[11px] font-semibold truncate min-w-0">
-          {creatorName ? `to ${creatorName}` : 'Send it to the room'}
-          {streamTitle ? <span className="text-white/35"> · {streamTitle}</span> : null}
-        </p>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {plus && plusData.dropRemaining > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-gold-400/40 bg-gold-400/10 px-2 py-1 text-[11px] font-bold text-gold-300">
-              <PlusBadge size="sm" /> {plusData.dropRemaining} drop left
-            </span>
-          )}
-          {!plus && plusOffered && (
-            <button
-              onClick={() => openPlusPaywall('balance')}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-full border border-gold-400/30 px-2.5 text-[11px] font-bold text-gold-300"
-            >
-              <PlusBadge size="sm" /> Plus · 500/mo
-            </button>
-          )}
-          <button
-            onClick={() => setShowBuy(true)}
-            aria-label="Buy threads"
-            className="flex min-h-[44px] items-center gap-2 rounded-full bg-white/[0.06] border border-white/10 pl-3 pr-1.5"
-          >
-            <span className="text-gold-300 text-[15px] font-extrabold tabular-nums">
-              {balance !== null ? balance.toLocaleString() : '—'}
-            </span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gold-400/20 text-gold-200">
-              <PlusIcon className="h-4 w-4" />
-            </span>
-          </button>
+  const first = creatorName ? firstName(creatorName) : '';
+  const about = (threads: number) => approxFanUsd(threads).replace('≈', 'about ');
+  const step = QUANTITIES.indexOf(quantity as (typeof QUANTITIES)[number]);
+  const setStep = (d: 1 | -1) => {
+    const next = QUANTITIES[step + d];
+    if (next) { setQuantity(next); haptic('light'); }
+  };
+  const topUp = short > 0 && !!selectedGift && !!fusedPack;
+  const what = selectedGift ? `${selectedGift.label}${quantity > 1 ? ` ×${quantity}` : ''}` : '';
+  const poolShown = poolsAvailable === true && (club?.member || (pool && (club?.eligible || (club?.giftCount ?? 0) > 0)));
+  const toClub = club ? club.threshold - club.giftCount : 0;
+
+  return (
+    <div className={inline ? 'flex min-h-0 flex-1 flex-col' : ''}>
+      {/* ─── Who it is for, what you have ─── */}
+      <div className={`flex flex-none items-center gap-2 ${inline ? 'pt-3' : ''}`}>
+        <div className="min-w-0 flex-1">
+          <h2 className="t-h2 truncate text-primary">{first ? `Gifts for ${first}` : 'Gifts'}</h2>
+          <p className="min-h-[18px] text-label tabular-nums text-secondary" aria-live="polite">
+            {balance !== null && `You have ${currencyAmount(balance)}`}
+          </p>
         </div>
+        <button type="button" onClick={() => setShowBuy(true)} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
+        {inline && (
+          <button type="button" onClick={onClose} aria-label="Close gifts" className="top-action -mr-2.5 flex-none">
+            <X aria-hidden className="h-6 w-6" strokeWidth={1.9} />
+          </button>
+        )}
       </div>
 
-      {/* ─── Short of threads — an offer, never an error ─── */}
-      <AnimatePresence>
-        {short > 0 && selectedGift && fusedPack && (
-          <motion.div
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            className="rounded-2xl border border-brand-500/45 bg-brand-500/[0.09] px-3.5 py-3"
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-brand-400 text-sm font-extrabold">{short.toLocaleString()} short</span>
-              <span className="text-white text-[13px] font-bold truncate">
-                for one more {selectedGift.label}
-              </span>
+      <div className={inline ? 'scrollbar-hide -mx-4 min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-2 pt-1.5' : 'pt-2'}>
+        {topUp ? (
+          /* ─── Short: the packs that cover it, in the same place ─── */
+          <div>
+            <button type="button" onClick={() => setSelected(null)} className="flex min-h-[44px] items-center gap-1 text-body text-secondary active:opacity-60">
+              <ChevronLeft aria-hidden className="-ml-1.5 h-5 w-5" strokeWidth={1.9} /> All gifts
+            </button>
+            <div className="flex items-center gap-3 pb-1">
+              <GiftArt id={selectedGift!.id} size={56} />
+              <p className="t-name min-w-0 flex-1 text-primary">You need {currencyAmount(short)} more for {quantity > 1 ? what : `a ${selectedGift!.label}`}.</p>
             </div>
-            <p className="text-tertiary text-[11px] mt-0.5">
-              You stay in the room — the combo keeps going.
-            </p>
-            <div className="mt-2.5 flex gap-2">
+            <div role="radiogroup" aria-label={`Add ${CURRENCY.many}`}>
               {coveringPacks.map((p, i) => (
                 <button
                   key={p.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={fusedPack!.id === p.id}
                   onClick={() => { setPackChoice(i); haptic('light'); }}
-                  className={`flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full border px-3 text-[13px] font-bold transition-colors ${
-                    packChoice === i
-                      ? 'border-gold-400/70 bg-gold-400/20 text-gold-200'
-                      : 'border-white/10 bg-white/[0.04] text-primary'
-                  }`}
+                  className="flex min-h-[60px] w-full items-center gap-3 border-t border-hairline text-left first:border-t-0 active:opacity-60"
                 >
-                  <span className="tabular-nums">{p.coins.toLocaleString()}</span>
-                  <span className="text-white/35">·</span>
-                  <span className="text-tertiary">{p.priceLabel}</span>
-                  {p.bonusLabel && <span className="text-accent-green text-[11px]">{p.bonusLabel}</span>}
+                  <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${fusedPack!.id === p.id ? 'bg-gold-400 text-[color:var(--on-gold)]' : 'bg-ink-800'}`}>
+                    {fusedPack!.id === p.id && <Check className="h-4 w-4" strokeWidth={3} />}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="t-name block tabular-nums text-primary">{currencyAmount(p.coins)}</span>
+                    {p.bonusLabel && <span className="block text-label text-secondary">{p.bonusLabel.replace('+', '')} extra</span>}
+                  </span>
+                  <span className="t-name flex-none tabular-nums text-primary">{p.priceLabel}</span>
                 </button>
               ))}
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* ─── The ladder — eight gifts, price ascending ─── */}
-      <div className="grid grid-cols-4 gap-2">
-        {gifts.map((gift) => {
-          const locked = !!gift.plusOnly && !plus;
-          const isSelected = selected === gift.id;
-          return (
-            <motion.button
-              key={gift.id}
-              whileTap={reduceMotion ? undefined : { scale: 0.93 }}
-              onPointerDown={() => startLongPress(gift)}
-              onPointerUp={() => endLongPress(gift)}
-              onPointerLeave={() => { if (longPressRef.current) clearTimeout(longPressRef.current); }}
-              onContextMenu={(e) => e.preventDefault()}
-              aria-label={
-                locked
-                  ? `${gift.label}, ${gift.cost} threads — Be With Me Plus members only`
-                  : `${gift.label}, ${gift.cost} threads, about ${approxFanUsd(gift.cost)}`
-              }
-              className={`relative min-h-[82px] rounded-2xl border px-1 pb-2 pt-3 text-center transition-colors no-select ${
-                gift.plusOnly
-                  ? isSelected
-                    ? 'border-gold-400/80 bg-gold-400/[0.14] shadow-gold-sm'
-                    : 'border-gold-400/35 bg-gold-400/[0.06]'
-                  : isSelected
-                    ? 'border-white/25 bg-white/[0.08] shadow-glow-sm'
-                    : 'border-white/[0.06] bg-white/[0.03]'
-              } ${locked ? 'opacity-[0.55]' : ''}`}
-            >
-              {/* Plus tag rides the top edge of the Halo tile */}
-              {gift.plusOnly && (
-                <span className="absolute -top-2 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 whitespace-nowrap rounded-full border border-gold-400/60 bg-charcoal px-2 py-0.5 text-[11px] font-extrabold leading-none text-gold-300">
-                  {locked ? <Lock className="h-2.5 w-2.5" aria-hidden /> : <PlusBadge size="sm" />}
-                  Plus
-                </span>
-              )}
-              {/* ×N on the tile that's running a combo */}
-              {isSelected && combo > 0 && (
-                <span className="absolute -top-2 -right-1.5 rounded-full bg-brand-500 px-1.5 py-0.5 text-[11px] font-extrabold leading-none text-white">
-                  ×{combo}
-                </span>
-              )}
-              {/* idle gold sheen on the chosen tile — the one place the panel glints */}
-              {isSelected && !locked && (
-                <span aria-hidden className="tile-sheen pointer-events-none absolute inset-0 rounded-2xl" />
-              )}
-              <span className="relative block">
-                <GiftArt gift={gift} size={40} />
-              </span>
-              <span className="mt-1.5 block text-[13px] font-bold text-white">{gift.label}</span>
-              <span className="mt-0.5 block text-[13px] font-extrabold tabular-nums text-gold-300">
-                {gift.cost.toLocaleString()}
-              </span>
-              <span className="mt-px block text-[11px] text-tertiary">
-                {locked ? `$${(plusData.priceCents / 100).toFixed(2)}/mo` : approxFanUsd(gift.cost)}
-              </span>
-            </motion.button>
-          );
-        })}
-      </div>
-
-      {/* ─── Multiples ─── */}
-      <div className="flex items-center gap-2">
-        {QUANTITIES.map((q) => (
-          <button
-            key={q}
-            onClick={() => { setQuantity(q); haptic('light'); }}
-            aria-pressed={quantity === q}
-            className={`min-h-[44px] rounded-full border px-4 text-[13px] font-bold transition-colors ${
-              quantity === q
-                ? 'border-gold-400/70 bg-gold-400/15 text-gold-200'
-                : 'border-white/10 bg-white/[0.03] text-tertiary'
-            }`}
-          >
-            ×{q}
-          </button>
-        ))}
-        <p className="text-[11px] text-white/35 flex-1 text-right">or hold any gift to repeat</p>
-      </div>
-
-      {/* Error — inline under the grid, never a toast over the video */}
-      {error && (
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          className="text-live text-xs text-center bg-live/10 rounded-xl py-2"
-        >
-          {error}
-        </motion.p>
-      )}
-      {toast && (
-        <motion.p
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          role="status"
-          className="text-center text-[13px] font-semibold text-primary bg-white/[0.06] rounded-xl py-2"
-        >
-          {toast}
-        </motion.p>
-      )}
-
-      {/* ─── Send ─── */}
-      <motion.button
-        whileTap={reduceMotion ? undefined : { scale: 0.96 }}
-        onClick={() => (short > 0 ? buyAndSend() : sendGift())}
-        disabled={!selectedGift || sending}
-        className={`w-full min-h-[52px] rounded-2xl px-4 text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
-          !selectedGift
-            ? 'bg-white/5 text-gray-600 cursor-not-allowed'
-            : short > 0
-              ? 'btn-couture'
-              : combo > 0
-                ? 'gradient-celebration text-white shadow-glow-lg'
-                : 'btn-couture'
-        }`}
-      >
-        {!selectedGift ? (
-          'Pick a gift'
-        ) : sending ? (
-          <span className="h-5 w-5 rounded-full border-2 border-current border-t-transparent animate-spin" />
-        ) : short > 0 && fusedPack ? (
-          <>
-            <span className="text-lg leading-none" aria-hidden>{selectedGift.emoji}</span>
-            Add {fusedPack.coins.toLocaleString()} &amp; send{sendSuffix}
-            <span className="opacity-60">· {fusedPack.priceLabel}</span>
-          </>
-        ) : combo > 0 ? (
-          <>
-            <span className="text-lg leading-none" aria-hidden>{selectedGift.emoji}</span>
-            Send again ×{combo + 1}
-            {combo >= 4 && <span aria-hidden>🔥</span>}
-          </>
+          </div>
         ) : (
           <>
-            <span className="text-lg leading-none" aria-hidden>{selectedGift.emoji}</span>
-            Send {selectedGift.label}
-            {quantity > 1 ? ` ×${quantity}` : ''} · {lineCost.toLocaleString()}
+            {/* ─── The eight gifts, price ascending ─── */}
+            <div role="group" aria-label="Choose a gift" className="grid grid-cols-4 gap-1">
+              {gifts.map((gift) => {
+                const locked = !!gift.plusOnly && !plus;
+                const isSelected = selected === gift.id;
+                return (
+                  <button
+                    key={gift.id}
+                    type="button"
+                    onPointerDown={() => startLongPress(gift)}
+                    onPointerUp={endLongPress}
+                    onPointerLeave={endLongPress}
+                    onPointerCancel={endLongPress}
+                    onClick={() => tapGift(gift)}
+                    onContextMenu={(e) => e.preventDefault()}
+                    aria-pressed={isSelected}
+                    aria-label={
+                      locked
+                        ? `${gift.label}, for Plus members`
+                        : `${gift.label}, ${currencyAmount(gift.cost)}, ${about(gift.cost)}`
+                    }
+                    className={`flex min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'bg-ink-800' : ''}`}
+                    style={{ boxShadow: isSelected ? 'inset 0 0 0 2px #F5C044' : undefined, touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
+                  >
+                    <GiftArt id={gift.id} size={56} />
+                    <span className="mt-1 block max-w-full truncate text-body font-[650] text-primary">{gift.label}</span>
+                    <span className="block text-label tabular-nums text-secondary">{gift.plusOnly && locked ? 'Plus' : gift.cost.toLocaleString()}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* ─── The rest, below the fold: club, Plus ─── */}
+            <div className="mt-2">
+            {doubleOn && (
+              plus ? (
+                <p className="pt-3 text-body text-secondary">Your gifts count double on the room goal right now.</p>
+              ) : plusOffered ? (
+                <Row title="Plus gifts count double right now" onClick={() => openPlusPaywall('double_impact')} />
+              ) : null
+            )}
+            {poolShown && (pool ? (
+              <Row
+                title={`${getGift(pool.giftType).label} from the club`}
+                detail={`${pool.raised.toLocaleString()} of ${currencyAmount(pool.target)}, ${formatPoolClock(poolClock)} left`}
+                value={club?.member ? 'Chip in' : undefined}
+                onClick={() => { haptic('light'); setPoolSheet(true); }}
+              />
+            ) : club?.member ? (
+              <Row title="Start a club gift" detail="Everyone chips in for one big gift" onClick={() => { haptic('light'); setPoolOpener(true); }} />
+            ) : null)}
+            {club && !club.member && (club.eligible ? (
+              <Row
+                title={joiningClub ? 'Joining' : 'Join the fan club'}
+                detail={club.count > 0 ? `${club.count} ${club.count === 1 ? 'member' : 'members'}` : undefined}
+                onClick={joiningClub ? undefined : joinClub}
+              />
+            ) : club.giftCount > 0 && toClub > 0 ? (
+              <p className="border-t border-hairline py-3 first:border-t-0 text-body text-secondary">{toClub} more {toClub === 1 ? 'gift' : 'gifts'} and you can join the fan club.</p>
+            ) : null)}
+            {!plus && plusOffered && (
+              <Row
+                leading={<PlusBadge size="lg" glow={false} />}
+                title={`Plus, ${currencyAmount(500)} a month`}
+                detail={`$${(plusData.priceCents / 100).toFixed(2)} a month, and you can send a Halo`}
+                onClick={() => openPlusPaywall(!club?.member && (club?.giftCount ?? 0) >= 3 ? 'fanclub' : 'balance')}
+              />
+            )}
+            {plus && plusData.dropRemaining > 0 && (
+              <p className="border-t border-hairline py-3 first:border-t-0 text-body text-secondary">{currencyAmount(plusData.dropRemaining)} left from Plus this month.</p>
+            )}
+            </div>
           </>
         )}
-      </motion.button>
+      </div>
 
-      {/* Double Impact sub-line — only inside the creator's declared hour */}
-      {doubleOn && selectedGift && (
-        plus ? (
-          <p className="text-center text-[11px] font-semibold text-gold-300">
-            Counts ×2 on tonight&apos;s goal{doubleImpact?.label ? ` · ${doubleImpact.label}` : ''}
-          </p>
-        ) : plusOffered ? (
-          <button
-            onClick={() => openPlusPaywall('double_impact')}
-            className="block w-full min-h-[44px] text-center text-[11px] font-semibold text-tertiary"
-          >
-            Plus members&apos; gifts count ×2 tonight
+      {(error || toast) && (
+        <p role={error ? 'alert' : 'status'} className={`flex-none py-1.5 text-body ${error ? 'text-live' : 'text-secondary'}`}>{error || toast}</p>
+      )}
+
+      {/* ─── How many, and Send ─── */}
+      <div
+        className="flex flex-none items-start gap-2 pt-2"
+        style={inline ? { height: ROOM_FOOT } : { paddingBottom: 4 }}
+      >
+        <div role="group" aria-label="How many" className="flex h-[52px] flex-none items-center rounded-full bg-ink-900">
+          <button type="button" onClick={() => setStep(-1)} disabled={step <= 0} aria-label="Fewer" className="flex h-[52px] w-11 items-center justify-center rounded-full disabled:text-tertiary active:opacity-60">
+            <Minus aria-hidden className="h-5 w-5" strokeWidth={2.2} />
           </button>
-        ) : null
-      )}
-
-      {/* Combo drain — the window you're racing, shown honestly */}
-      {combo > 0 && (
-        <div className="-mt-1">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="text-brand-400">Combo ×{combo}</span>
-            <span className="text-tertiary tabular-nums">{(comboLeft / 1000).toFixed(1)}s</span>
-          </div>
-          <div className="mt-1 h-1 rounded-full bg-white/10 overflow-hidden">
-            <div
-              className="h-full rounded-full gradient-celebration"
-              style={{
-                width: `${Math.round((comboLeft / COMBO_WINDOW_MS) * 100)}%`,
-                transition: reduceMotion ? 'none' : 'width 120ms linear',
-              }}
-            />
-          </div>
+          <span aria-live="polite" className="t-name w-6 text-center tabular-nums">{quantity}</span>
+          <button type="button" onClick={() => setStep(1)} disabled={step >= QUANTITIES.length - 1} aria-label="More" className="flex h-[52px] w-11 items-center justify-center rounded-full disabled:text-tertiary active:opacity-60">
+            <PlusIcon aria-hidden className="h-5 w-5" strokeWidth={2.2} />
+          </button>
         </div>
-      )}
-
-      {/* ─── Club pool — the club's one big gift, together ───
-          Members get the chip row; a non-member only sees it while a pool is
-          actually running, and it opens the ring read-only with the join line. */}
-      {poolsAvailable === true && (club?.member || (pool && (club?.eligible || (club?.giftCount ?? 0) > 0))) && (
-        <div className="flex items-center gap-2">
-          {pool ? (
-            <button
-              onClick={() => { haptic('light'); setPoolSheet(true); }}
-              aria-label={`Club pool for a ${getGift(pool.giftType).label}, ${pool.raised} of ${pool.target} threads, ${Math.round(
-                poolClock / 1000,
-              )} seconds left`}
-              className="flex min-h-[44px] flex-1 items-center gap-2 rounded-full border border-gold-400/45 bg-gold-400/[0.08] px-3 text-left"
-            >
-              <span className="text-[12px] font-bold text-gold-200">⚡ Club pool</span>
-              <span className="text-white/30" aria-hidden>·</span>
-              <span className="text-[12px] font-semibold text-secondary">{getGift(pool.giftType).label}</span>
-              <span className="text-[12px] font-extrabold tabular-nums text-gold-300">
-                {pool.raised.toLocaleString()}/{pool.target.toLocaleString()}
-              </span>
-              <span className="ml-auto text-[12px] font-extrabold tabular-nums text-brand-400">
-                {formatPoolClock(poolClock)}
-              </span>
-              <span className="rounded-full bg-gold-400/15 px-2 py-0.5 text-[11px] font-extrabold text-gold-200">
-                {club?.member ? 'Chip in' : 'Watch'}
-              </span>
-            </button>
-          ) : club?.member ? (
-            <button
-              onClick={() => { haptic('light'); setPoolOpener(true); }}
-              className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-full border border-gold-400/35 bg-white/[0.03] text-[12px] font-bold text-gold-300"
-            >
-              ⚡ Start a club pool — raise a Crown together
-            </button>
-          ) : null}
-        </div>
-      )}
-
-      {/* ─── Fan club — coordinated gifting starts here ─── */}
-      {club && !club.member && (club.eligible || club.giftCount > 0) && (
-        <div className="rounded-2xl bg-brand-500/[0.08] border border-brand-400/25 px-3.5 py-3">
-          {club.eligible ? (
-            <button
-              onClick={joinClub}
-              disabled={joiningClub}
-              className="w-full min-h-[44px] rounded-full bg-brand-500/20 border border-brand-400/50 text-brand-200 text-[13px] font-bold flex items-center justify-center gap-1.5 no-select disabled:opacity-50"
-            >
-              ⚡ {joiningClub ? 'Joining…' : `Join the fan club${club.count ? ` · ${club.count} member${club.count === 1 ? '' : 's'}` : ''}`}
-            </button>
+        <button
+          type="button"
+          onClick={() => (short > 0 ? buyAndSend() : sendGift())}
+          disabled={!selectedGift || sending}
+          aria-busy={sending || undefined}
+          className="q-btn q-btn-lg q-btn-gold min-w-0 flex-1 !flex-col !gap-0 !px-3"
+        >
+          {!selectedGift ? 'Pick a gift' : sending ? 'Sending' : justSent && !topUp ? (
+            <span aria-live="polite">Sent{combo > 1 ? ` ×${combo}` : ''}</span>
           ) : (
-            <p className="text-tertiary text-[11px] text-center font-semibold">
-              ⚡ {club.threshold - club.giftCount} more gift{club.threshold - club.giftCount === 1 ? '' : 's'} unlocks the fan club — badge + member list
-            </p>
+            <>
+              <span className="block max-w-full truncate leading-5">{topUp ? `Add ${fusedPack!.coins.toLocaleString()} and send` : `Send ${what}`}</span>
+              <span className="block max-w-full truncate text-label font-medium tabular-nums leading-4">
+                {topUp ? `${fusedPack!.priceLabel} for ${currencyAmount(fusedPack!.coins)}` : `${currencyAmount(lineCost)}, ${about(lineCost)}`}
+              </span>
+            </>
           )}
-          {/* One line, once they're a regular here — never before. */}
-          {!plus && plusOffered && club.giftCount >= 3 && (
-            <button
-              onClick={() => openPlusPaywall('fanclub')}
-              className="mt-2 w-full min-h-[44px] text-[11px] font-semibold text-gold-300"
-            >
-              Plus members walk in gold and send Halos — $
-              {(plusData.priceCents / 100).toFixed(2)}/mo
-            </button>
-          )}
-        </div>
-      )}
-      {club?.member && (
-        <p className="text-brand-300 text-[11px] text-center font-bold">
-          ⚡ Fan club member — your gifts rep the club
-        </p>
-      )}
+        </button>
+      </div>
 
       {/* ─── Club pool sheets ─── A shortfall hands straight back to the same
           top-up modal the gift grid uses, so one purchase path serves both. */}
@@ -886,6 +692,7 @@ export function GiftPanel({ streamId, onClose, creatorName, streamTitle, doubleI
         open={showBuy}
         onClose={() => setShowBuy(false)}
         currentBalance={balance || 0}
+        packId={topUp ? fusedPack!.id : undefined}
         onPurchased={(newBal) => {
           setBalance(newBal);
           resumePending();

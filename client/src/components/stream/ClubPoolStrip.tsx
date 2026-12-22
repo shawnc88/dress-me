@@ -1,29 +1,23 @@
 /**
- * ClubPoolStrip — one slot in the room that carries a pool's whole life.
+ * ClubPoolStrip: a pool's whole life on one line above the chat.
  *
- * While a pool is open it's a tappable strip ("⚡ Club pool · Crown 310/500 ·
- * 0:42 · Chip in"). The moment it fires the same slot becomes the banner that
- * names the fans who did it; if it falls short, the same slot says so and how
- * much went back. One slot, never two things at once, and nothing of the room
- * is covered when there's no pool.
+ * While a pool is open the line says what it is for, how far it is and how
+ * long is left, and opens it. When it fires the same line names the club that
+ * did it; if it falls short, the line says how much went back.
  *
- * The gift itself is NOT played here: the server emits an ordinary
- * `gift-received` when a pool fires, so the existing LiveEffectsEngine /
- * GiftAnimationOverlay plays the Crown exactly as if one fan had sent it.
+ * The gift itself is not played here: when a pool fires the server sends an
+ * ordinary `gift-received`, so the room shows it like any other gift.
  */
 import { useEffect, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Zap } from 'lucide-react';
-import { Portrait } from '@/components/gift/primitives';
+import { Face } from '@/components/ui/Face';
+import { giftWords } from '@/components/room/GiftMoment';
 import { getGift } from '@/lib/liveEffects/catalog';
+import { currencyAmount } from '@/lib/currency';
+import { firstName } from '@/lib/shows';
 import { clearPoolMoment, formatPoolClock, poolTimeLeft, usePool } from '@/lib/pools';
 
 const FIRED_MS = 7000;
 const REFUND_MS = 5000;
-
-function firstName(name?: string | null): string {
-  return (name || '').trim().split(/\s+/)[0] || '';
-}
 
 export function ClubPoolStrip({
   streamId,
@@ -32,10 +26,9 @@ export function ClubPoolStrip({
 }: {
   streamId: string;
   creatorName?: string;
-  /** Opens the gift sheet; the pool sheet follows it on `bwm:club-pool-open`. */
+  /** Opens the gift view; the pool sheet follows it on `bwm:club-pool-open`. */
   onChip?: () => void;
 }) {
-  const reduce = useReducedMotion();
   const { pool, available, fired, refunded } = usePool(streamId);
   const [left, setLeft] = useState(() => poolTimeLeft(pool));
 
@@ -64,93 +57,52 @@ export function ClubPoolStrip({
     return () => clearTimeout(t);
   }, [refunded, streamId]);
 
-  // Pools aren't on this server (404) and nothing has happened — render nothing
-  // at all rather than an empty rail.
+  // No pools on this server and nothing has happened: draw nothing at all.
   if (available === false && !fired && !refunded) return null;
 
-  const clubLabel = (p: { clubName?: string | null } | null) =>
-    p?.clubName || (creatorName ? `${firstName(creatorName)}'s club` : 'The club');
+  const club = (p: { clubName?: string | null }) =>
+    p.clubName || (creatorName ? `${firstName(creatorName)}'s club` : 'The club');
 
+  if (fired) {
+    return (
+      <div role="status" className="flex min-h-[44px] items-center gap-3">
+        <span className="flex -space-x-2" aria-hidden>
+          {fired.contributors.slice(0, 3).map((c) => (
+            <Face key={c.userId} name={c.displayName || c.username || '?'} src={c.avatarUrl} size={28} />
+          ))}
+        </span>
+        <span className="min-w-0 flex-1 truncate text-chat font-[650] text-primary">{club(fired)} sent {giftWords(fired.giftType, 1)}</span>
+      </div>
+    );
+  }
+  if (refunded) {
+    const back = refunded.refundedThreads ?? refunded.raised;
+    return (
+      <p role="status" className="flex min-h-[44px] items-center text-body text-secondary">
+        The club gift fell short. {currencyAmount(back)} went back.
+      </p>
+    );
+  }
+  if (!pool) return null;
+  const label = getGift(pool.giftType).label;
   return (
-    <div
-      className="pointer-events-none absolute left-0 right-0 z-30 flex justify-center px-4"
-      style={{ top: 'calc(env(safe-area-inset-top, 0px) + 116px)' }}
+    <button
+      type="button"
+      onClick={() => {
+        onChip?.();
+        // The gift view owns the pool sheet: once it is up, open straight into the pool.
+        setTimeout(() => window.dispatchEvent(new CustomEvent('bwm:club-pool-open', { detail: { streamId } })), 60);
+      }}
+      aria-label={`Club gift: ${label}, ${pool.raised} of ${currencyAmount(pool.target)}, ${Math.round(left / 1000)} seconds left. Chip in.`}
+      className="flex min-h-[44px] w-full items-center gap-3 text-left active:opacity-60"
     >
-      <AnimatePresence mode="wait">
-        {fired ? (
-          /* ─── It landed ─── */
-          <motion.div
-            key={`fired-${fired.id}`}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0 }}
-            role="status"
-            className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full border border-gold-400/50 bg-ink-950/85 px-3 py-2 backdrop-blur-xl"
-            style={{ boxShadow: '0 0 28px rgba(245,192,68,0.3)' }}
-          >
-            <span className="flex -space-x-2" aria-hidden>
-              {fired.contributors.slice(0, 3).map((c) => (
-                <Portrait key={c.userId} src={c.avatarUrl} size={24} accent="#F5C044" ring />
-              ))}
-            </span>
-            {fired.contributors.length > 3 && (
-              <b className="text-[11px] font-extrabold tabular-nums text-gold-300">
-                +{fired.contributors.length - 3}
-              </b>
-            )}
-            <span className="truncate text-[13px] font-bold text-white">
-              {clubLabel(fired)} sent a {getGift(fired.giftType).label}
-            </span>
-          </motion.div>
-        ) : refunded ? (
-          /* ─── It fell short — no names, no shame ─── */
-          <motion.div
-            key={`refunded-${refunded.id}`}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            role="status"
-            className="pointer-events-auto rounded-full border border-white/12 bg-ink-950/85 px-3.5 py-2 text-[12px] font-semibold text-secondary backdrop-blur-xl"
-          >
-            Pool fell short — {(refunded.refundedThreads ?? refunded.raised).toLocaleString()} refunded to{' '}
-            {refunded.contributorCount ?? refunded.contributors.length}{' '}
-            {(refunded.contributorCount ?? refunded.contributors.length) === 1 ? 'fan' : 'fans'}
-          </motion.div>
-        ) : pool ? (
-          /* ─── It's running ─── */
-          <motion.button
-            key={`open-${pool.id}`}
-            initial={reduce ? { opacity: 0 } : { opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            onClick={() => {
-              onChip?.();
-              // The gift sheet owns the pool sheet; tell it to open straight
-              // into the ring instead of the gift grid.
-              window.dispatchEvent(new CustomEvent('bwm:club-pool-open', { detail: { streamId } }));
-            }}
-            aria-label={`Club pool for a ${getGift(pool.giftType).label}, ${pool.raised} of ${pool.target} threads, ${Math.round(
-              left / 1000,
-            )} seconds left — chip in`}
-            className="pointer-events-auto flex min-h-[44px] max-w-full items-center gap-2 rounded-full border border-gold-400/45 bg-ink-950/80 px-3 backdrop-blur-xl"
-            style={{ boxShadow: '0 0 20px rgba(245,192,68,0.2)' }}
-          >
-            <Zap className="h-3.5 w-3.5 shrink-0 text-gold-300" aria-hidden />
-            <span className="text-[12px] font-bold text-white">Club pool</span>
-            <span className="text-white/30" aria-hidden>·</span>
-            <span className="text-[12px] font-semibold text-secondary">{getGift(pool.giftType).label}</span>
-            <span className="text-[12px] font-extrabold tabular-nums text-gold-300">
-              {pool.raised.toLocaleString()}/{pool.target.toLocaleString()}
-            </span>
-            <span className="text-white/30" aria-hidden>·</span>
-            <span className="text-[12px] font-extrabold tabular-nums text-brand-400">{formatPoolClock(left)}</span>
-            <span className="ml-0.5 rounded-full bg-gold-400/15 px-2 py-0.5 text-[11px] font-extrabold text-gold-200">
-              Chip in
-            </span>
-          </motion.button>
-        ) : null}
-      </AnimatePresence>
-    </div>
+      <span className="min-w-0 flex-1 truncate text-chat text-secondary">
+        <span className="font-[650] text-primary">{label} from the club</span>{' '}
+        <span className="tabular-nums">{pool.raised.toLocaleString()} of {pool.target.toLocaleString()}</span>
+      </span>
+      <span className="flex-none text-body tabular-nums text-secondary">{formatPoolClock(left)}</span>
+      <span className="flex-none text-body font-[650] text-primary">Chip in</span>
+    </button>
   );
 }
 

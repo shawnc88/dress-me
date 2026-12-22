@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { connectSocket, getSocket } from '@/utils/socket';
 import { getGift } from '@/lib/liveEffects/catalog';
+import { currencyAmount } from '@/lib/currency';
 import { GiftHud } from '@/components/3d/GiftHud';
 import {
   useStageStore,
@@ -21,11 +22,11 @@ import { loadManifest } from '@/components/live-effects/glb/manifest';
  * `playGiftLocally`, which is the same call the Effects Lab makes. The store
  * decides the renderer (GLB stage / Lottie fallback / reduced-motion still),
  * the rung, combos, quantity rain, pool boost, haptics and the diamond pin.
- * This file owns the HTML: the room dim, the pinned banner (with the slot the
+ * This file owns the HTML: the pinned banner (with the slot the
  * 3D mini diamond is anchored to), the sender callouts per rung, and GiftHud.
  *
  * Layering (all pointer-events-none, inside the stream frame):
- *   z-40  dim · callouts · pin banner        (this file)
+ *   z-40  callouts · pin banner        (this file)
  *   z-41  Halo inner light                   (HaloTakeoverLayer)
  *   z-42  Lottie fallback                    (LottieEffectsLayer)
  *   z-43  GLB stage canvas                   (GlbGiftStage)
@@ -113,7 +114,6 @@ export function GiftAnimationOverlay({ streamId }: Props) {
     };
   }, [pin, setPinAnchor]);
 
-  const takeoverOn = callouts.some((c) => isTakeover(c.rung));
   // The stage draws the diamond in the slot; otherwise the emoji keeps the banner honest.
   const slotShowsEmoji = capability !== 'glb' || reduced;
 
@@ -136,22 +136,8 @@ export function GiftAnimationOverlay({ streamId }: Props) {
       {/* ─── Sender + combo HUD (top-left, outside the canvas) ─── */}
       <GiftHud sender={latestSender} combo={latestCombo} />
 
-      {/* ─── 2D layer: dim, pin, callouts ─── */}
+      {/* ─── 2D layer: pin, callouts ─── */}
       <div ref={rootRef} className="absolute inset-0 pointer-events-none z-40 overflow-hidden">
-        {/* Room dim — a takeover OWNS the room for a beat. Peaks need valleys. */}
-        <AnimatePresence>
-          {takeoverOn && !reduced && (
-            <motion.div
-              key="gift-dim"
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 0.6 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.35 }}
-              className="absolute inset-0 bg-black"
-            />
-          )}
-        </AnimatePresence>
-
         {/* Diamond pin — 10 s of top-of-room status, the mini diamond turning in its slot */}
         <AnimatePresence>
           {pin && (
@@ -163,12 +149,12 @@ export function GiftAnimationOverlay({ streamId }: Props) {
               transition={{ type: 'spring', stiffness: 260, damping: 26 }}
               className="absolute top-24 left-1/2 -translate-x-1/2"
             >
-              <div className="flex items-center gap-2.5 rounded-full bg-ink-950/80 backdrop-blur-xl border border-accent-cyan/50 shadow-glow-cyan pl-2 pr-4 py-1.5">
+              <div className="flex items-center gap-2.5 whitespace-nowrap rounded-full bg-ink-900 py-1.5 pl-2 pr-4">
                 <span ref={slotRef} className="inline-flex h-8 w-8 items-center justify-center" aria-hidden>
                   {slotShowsEmoji ? <span className="text-lg leading-none">{getGift(pin.giftId).emoji}</span> : null}
                 </span>
-                <span className="text-white text-[13px] font-bold">{pin.senderName}</span>
-                <span className="text-accent-cyan text-[11px] font-bold uppercase tracking-[0.14em]">{pin.label}</span>
+                <span className="text-body font-[650] text-primary">{pin.senderName}</span>
+                <span className="text-label text-secondary">{pin.label}</span>
               </div>
             </motion.div>
           )}
@@ -177,7 +163,7 @@ export function GiftAnimationOverlay({ streamId }: Props) {
         <AnimatePresence>
           {callouts.map((c) => {
             const qty = c.quantity > 1 ? ` ×${c.quantity}` : '';
-            const poolLine = c.pool ? `${c.pool.clubName || 'The club'} · ${c.pool.fans} fans` : null;
+            const poolLine = c.pool ? `${c.pool.clubName || 'The club'}, ${c.pool.fans} people` : null;
 
             if (isTakeover(c.rung)) {
               // The model owns the centre; the card sits in the lower third.
@@ -190,13 +176,13 @@ export function GiftAnimationOverlay({ streamId }: Props) {
                   transition={{ delay: 0.55, type: 'spring', stiffness: 220, damping: 24 }}
                   className="absolute inset-x-0 bottom-[22%] flex justify-center"
                 >
-                  <div className="text-center rounded-2xl bg-ink-950/60 backdrop-blur-md border border-gold-400/25 px-6 py-3">
-                    <p className="font-display font-extrabold tracking-tight text-[22px] leading-none text-gold-300">{c.senderName}</p>
-                    <p className="mt-1 text-white/85 text-[12px] font-semibold">
+                  <div className="rounded-2xl bg-ink-900 px-6 py-3 text-center">
+                    <p className="t-h2 text-primary">{c.senderName}</p>
+                    <p className="text-body text-secondary">
                       sent {c.gift.label}
-                      {qty} · {c.threads.toLocaleString()} threads
+                      {qty}, {currencyAmount(c.threads)}
                     </p>
-                    {poolLine && <p className="mt-0.5 text-gold-200/80 text-[11px] font-bold uppercase tracking-[0.14em]">{poolLine}</p>}
+                    {poolLine && <p className="text-label text-tertiary">{poolLine}</p>}
                   </div>
                 </motion.div>
               );
@@ -212,11 +198,11 @@ export function GiftAnimationOverlay({ streamId }: Props) {
                   transition={{ duration: 1.6, ease: [0.22, 1, 0.36, 1] }}
                   className="absolute top-[56%] left-0 right-0 flex justify-center"
                 >
-                  <div className="flex items-center gap-3 rounded-full bg-ink-950/70 backdrop-blur-xl border border-white/20 shadow-glow px-5 py-2.5">
+                  <div className="flex items-center gap-3 rounded-full bg-ink-900 px-5 py-2.5">
                     <span className="text-2xl" aria-hidden>{c.gift.emoji}</span>
                     <div>
-                      <p className="text-white font-extrabold tracking-tight text-[15px] leading-tight">{c.senderName}</p>
-                      <p className="text-primary text-[12px] font-semibold">
+                      <p className="text-body font-[650] text-primary">{c.senderName}</p>
+                      <p className="text-label text-secondary">
                         sent {c.gift.label}
                         {qty}
                       </p>
@@ -235,11 +221,11 @@ export function GiftAnimationOverlay({ streamId }: Props) {
                 transition={{ duration: 2.6, ease: 'easeOut' }}
                 className="absolute left-4"
               >
-                <div className="bg-black/40 backdrop-blur-sm rounded-full pl-2 pr-4 py-1.5 flex items-center gap-2">
+                <div className="flex items-center gap-2 rounded-full bg-ink-900 py-1.5 pl-2 pr-4">
                   <span className="text-2xl">{c.gift.emoji}</span>
                   <div>
-                    <p className="text-white text-xs font-bold">{c.senderName}</p>
-                    <p className="text-secondary text-[11px]">
+                    <p className="text-body font-[650] text-primary">{c.senderName}</p>
+                    <p className="text-label text-secondary">
                       sent {c.gift.label}
                       {qty}
                     </p>

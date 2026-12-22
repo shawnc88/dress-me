@@ -11,6 +11,15 @@
 import React from 'react';
 import { Crown, Diamond, Flame, Flower2, Heart, PartyPopper, Sparkles, Star, Gift as GiftIcon } from 'lucide-react';
 
+/**
+ * Where a sheet that opens from inside another sheet (or the Stage) should be
+ * drawn: outside every transformed parent, but inside the app's own wrapper,
+ * which carries the fonts. `document.body` itself does not.
+ */
+export function pageRoot(): HTMLElement {
+  return document.querySelector<HTMLElement>('#__next > div') ?? document.body;
+}
+
 /** The Threads token — a thread spool seen end-on. Gold by default. */
 export function ThreadGlyph({ size = 11, className = '' }: { size?: number; className?: string }) {
   return (
