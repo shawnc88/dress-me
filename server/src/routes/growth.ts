@@ -1,6 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
+import { lockKey } from '../services/paymentLedger';
+import { plusIsLive } from '../services/plus';
 
 export const growthRouter = Router();
 
@@ -20,61 +22,64 @@ growthRouter.post('/streak-checkin', authenticate, async (req: Request, res: Res
     const userId = req.user!.userId;
     const today = new Date().toISOString().slice(0, 10);
 
-    let streak = await prisma.userStreak.findUnique({ where: { userId } });
+    const result = await prisma.$transaction(async (tx) => {
+      // One check-in per person at a time, so two taps cannot both pay.
+      await lockKey(tx, `streak:${userId}`);
+      const current = await tx.userStreak.findUnique({ where: { userId } });
 
-    if (!streak) {
-      // First ever check-in
-      streak = await prisma.userStreak.create({
-        data: { userId, currentStreak: 1, longestStreak: 1, lastActiveDate: today, totalCoinsEarned: 5 },
+      // Already checked in today
+      if (current?.lastActiveDate === today) {
+        return { streak: current, reward: 0, badge: null, alreadyCheckedIn: true };
+      }
+
+      // Check if yesterday — continue streak
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const isConsecutive = current?.lastActiveDate === yesterday;
+      const newStreak = current && isConsecutive ? current.currentStreak + 1 : 1;
+      const newLongest = Math.max(newStreak, current?.longestStreak ?? 0);
+
+      // Base daily reward, or the bonus at milestones. The unique key pays each
+      // day once even if the streak row is ever lost.
+      const amount = STREAK_REWARDS[newStreak] ?? 5;
+      const { count } = await tx.threadReward.createMany({
+        data: [{ userId, rewardKey: `streak:${today}`, threads: amount }],
+        skipDuplicates: true,
       });
-      await prisma.user.update({ where: { id: userId }, data: { threadBalance: { increment: 5 } } });
-      return res.json({ streak, reward: 5, badge: null, isNewStreak: true });
-    }
+      const reward = count ? amount : 0;
 
-    // Already checked in today
-    if (streak.lastActiveDate === today) {
-      return res.json({ streak, reward: 0, badge: null, alreadyCheckedIn: true });
-    }
+      const streak = await tx.userStreak.upsert({
+        where: { userId },
+        create: { userId, currentStreak: newStreak, longestStreak: newLongest, lastActiveDate: today, totalCoinsEarned: reward },
+        update: {
+          currentStreak: newStreak,
+          longestStreak: newLongest,
+          lastActiveDate: today,
+          totalCoinsEarned: { increment: reward },
+        },
+      });
 
-    // Check if yesterday — continue streak
-    const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
-    const isConsecutive = streak.lastActiveDate === yesterday;
-    const newStreak = isConsecutive ? streak.currentStreak + 1 : 1;
-    const newLongest = Math.max(newStreak, streak.longestStreak);
+      // Award coins
+      if (reward) {
+        await tx.user.update({ where: { id: userId }, data: { threadBalance: { increment: reward } } });
+      }
 
-    // Calculate reward
-    let reward = 5; // base daily reward
-    if (STREAK_REWARDS[newStreak]) {
-      reward = STREAK_REWARDS[newStreak]; // bonus at milestones
-    }
+      // Award badge at milestones
+      let badge: string | null = null;
+      if (newStreak === 7) badge = 'streak_7';
+      if (newStreak === 30) badge = 'streak_30';
 
-    streak = await prisma.userStreak.update({
-      where: { userId },
-      data: {
-        currentStreak: newStreak,
-        longestStreak: newLongest,
-        lastActiveDate: today,
-        totalCoinsEarned: { increment: reward },
-      },
+      if (badge) {
+        await tx.userBadge.upsert({
+          where: { userId_badge: { userId, badge } },
+          create: { userId, badge },
+          update: {},
+        });
+      }
+
+      return { streak, reward, badge, isNewStreak: !isConsecutive };
     });
 
-    // Award coins
-    await prisma.user.update({ where: { id: userId }, data: { threadBalance: { increment: reward } } });
-
-    // Award badge at milestones
-    let badge: string | null = null;
-    if (newStreak === 7) badge = 'streak_7';
-    if (newStreak === 30) badge = 'streak_30';
-
-    if (badge) {
-      await prisma.userBadge.upsert({
-        where: { userId_badge: { userId, badge } },
-        create: { userId, badge },
-        update: {},
-      });
-    }
-
-    res.json({ streak, reward, badge, isNewStreak: !isConsecutive });
+    res.json(result);
   } catch (err) {
     next(err);
   }
@@ -280,7 +285,7 @@ growthRouter.get('/vip-status/:creatorId', authenticate, async (req: Request, re
     // Check subscription
     const subscription = await prisma.subscription.findUnique({
       where: { userId },
-      select: { tier: true, status: true },
+      select: { tier: true, status: true, currentPeriodEnd: true },
     });
 
     // Get badges
@@ -304,7 +309,7 @@ growthRouter.get('/vip-status/:creatorId', authenticate, async (req: Request, re
       totalThreads,
       giftCount,
       rank: rank > 0 ? rank : null,
-      subscription: subscription?.status === 'ACTIVE' ? subscription.tier : null,
+      subscription: subscription && plusIsLive(subscription) ? subscription.tier : null,
       badges: badges.map((b) => b.badge),
     });
   } catch (err) {

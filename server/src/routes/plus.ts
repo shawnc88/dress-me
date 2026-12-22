@@ -14,6 +14,7 @@ import {
   getPlusMe,
   getPlusSubscription,
   invalidatePlus,
+  plusIsLive,
 } from '../services/plus';
 // Wave 2: gifting Plus (grant rows + claim codes) and the recipient picker.
 import {
@@ -23,6 +24,7 @@ import {
   ensurePlusGiftPrices,
   getGrantPreview,
 } from '../services/plusGifts';
+import { assertNotPayingOnStripe, createPlusCheckout } from '../services/plusCheckout';
 import { getBlockedUserIds } from '../utils/moderation';
 
 export const plusRouter = Router();
@@ -69,16 +71,6 @@ plusRouter.post('/checkout', authenticate, async (req: Request, res: Response, n
     const chosen = interval || 'month';
     const client = requireStripe();
 
-    const existing = await getPlusSubscription(req.user!.userId);
-    if (existing && existing.status === 'ACTIVE' && !existing.cancelAtPeriodEnd) {
-      throw new AppError(400, 'You already have Plus.').withCode('ALREADY_PLUS');
-    }
-
-    const user = await prisma.user.findUnique({
-      where: { id: req.user!.userId },
-      select: { email: true },
-    });
-
     // Prices do not exist in the dashboard — they're created on first use and
     // found by lookup_key after that.
     const prices = await ensurePlusPrices(client);
@@ -92,11 +84,10 @@ plusRouter.post('/checkout', authenticate, async (req: Request, res: Response, n
       ...(source ? { source } : {}),
     };
 
-    const session = await client.checkout.sessions.create({
+    const session = await createPlusCheckout(client, req.user!.userId, {
       mode: 'subscription',
       payment_method_types: ['card'],
       line_items: [{ price: priceId, quantity: 1 }],
-      ...(user?.email ? { customer_email: user.email } : {}),
       metadata,
       // The subscription carries the same metadata so every later
       // subscription.* / invoice.* event can be routed back to Plus.
@@ -184,11 +175,15 @@ plusRouter.post('/prepare-iap', authenticate, async (req: Request, res: Response
 
     const existing = await prisma.subscription.findUnique({ where: { userId } });
 
-    if (existing && existing.tier === 'PLUS' && existing.status === 'ACTIVE') {
-      // Renewal / plan change — just attach the new token.
+    // Buying here while a card is still being charged would bill them twice.
+    if (stripe) await assertNotPayingOnStripe(stripe, existing);
+
+    if (existing && plusIsLive(existing)) {
+      // Renewal / plan change / gifted month — just attach the new token. The
+      // rest of the row changes when Apple confirms the purchase.
       await prisma.subscription.update({
         where: { userId },
-        data: { appleAccountToken: token, billingInterval: interval, provider: 'APPLE_IAP' },
+        data: { appleAccountToken: token },
       });
     } else {
       await prisma.subscription.upsert({

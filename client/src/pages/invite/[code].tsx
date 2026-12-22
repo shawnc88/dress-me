@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Sparkles, Gift, ArrowRight } from 'lucide-react';
 import { fetchWithTimeout } from '@/utils/api';
+import { claimPendingInvite, rememberInvite } from '@/lib/inviteClaim';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -17,26 +18,19 @@ export default function InvitePage() {
   const [claimed, setClaimed] = useState(false);
 
   useEffect(() => {
-    if (!code) return;
+    if (typeof code !== 'string') return;
+    rememberInvite(code);
 
     // Track the referral click
-    fetchWithTimeout(`${API_URL}/api/viral/referral/${code}`)
+    fetchWithTimeout(`${API_URL}/api/viral/referral/${encodeURIComponent(code)}`)
       .then(r => r.ok ? r.json() : null)
       .then(data => {
         if (data?.streamId) setStreamId(data.streamId);
-
-        // If logged in, try to claim the referral
-        const token = localStorage.getItem('token');
-        if (token) {
-          return fetchWithTimeout(`${API_URL}/api/viral/referral/${code}/claim`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-          }).then(r => r.ok ? r.json() : null);
-        }
-        return null;
+        // Signed in already: claim now. Otherwise it is claimed after signup.
+        return claimPendingInvite();
       })
-      .then(claimData => {
-        if (claimData?.rewarded) setClaimed(true);
+      .then(rewarded => {
+        if (rewarded) setClaimed(true);
       })
       .catch(() => {})
       .finally(() => setLoading(false));

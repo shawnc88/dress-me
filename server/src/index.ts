@@ -163,6 +163,16 @@ app.use('/api/raffle', raffleRouter);
 app.use('/api/posts', postRouter);
 app.use('/api/feed', feedRouter);
 app.use('/api/moderation', moderationRouter);
+// Invites: creating and claiming can pay coins; opening a link stays free.
+const inviteLimiter = rateLimit({
+  windowMs: 10 * 60_000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { message: 'Too many invite requests. Please try again in a few minutes.' } },
+  skip: (req) => req.method !== 'POST',
+});
+app.use('/api/viral/referral', inviteLimiter);
 app.use('/api/viral', viralRouter);
 app.use('/api/notifications', notificationRouter);
 app.use('/api/admin', adminRouter);
