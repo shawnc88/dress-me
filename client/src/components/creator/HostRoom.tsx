@@ -18,6 +18,8 @@ import { LiveStreamMetrics } from '@/components/ui/LiveStreamMetrics';
 import { LiveTag } from '@/components/ui/LiveTag';
 import { Row } from '@/components/ui/Row';
 import type { Publisher } from '@/components/video/BrowserPublisher';
+import { LandedGifts } from '@/components/touch';
+import { useLandedGifts } from '@/hooks/useLandedGifts';
 import { useRoomPeople, type RoomPeople } from '@/hooks/useRoomPeople';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import { firstName, shareShow, type Show } from '@/lib/shows';
@@ -100,6 +102,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
   const { share, note } = useShare(() => shareShow(show));
   const [sheet, setSheet] = useState<'more' | 'end' | 'camera' | null>(null);
   const [bigGift, setBigGift] = useState(false);
+  const landed = useLandedGifts(id, live);
   const [since, setSince] = useState(0);
   useEffect(() => { if (live) setSince((s) => s || Date.now()); }, [live]);
 
@@ -194,6 +197,10 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
               <p role="status" className="inline-flex min-h-[34px] items-center rounded-full bg-[rgb(7_6_14/.58)] px-4 text-body font-semibold text-[#fff]">{status}</p>
             )}
           </div>
+        )}
+        // Look, don't touch: a stray finger must not distract someone who is live.
+        onFloor={live && landed.length > 0 && (
+          <LandedGifts items={landed} displayOnly floorInset={faces && !typing ? 45 : 0} paused={bigGift || typing || !!alert || !!status} />
         )}
         edge={live && faces && !typing && <PeopleEdge people={room.people} total={room.total} onInvite={room.total < 10 ? share : undefined} />}
         apron={

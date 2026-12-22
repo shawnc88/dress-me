@@ -7,6 +7,8 @@ import { MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react';
 import { muxStill } from '@/components/home/ClipApron';
 import { Stage, type StageMode } from '@/components/stage/Stage';
 import { ShowPoster } from '@/components/stage/ShowPoster';
+import { LandedGifts } from '@/components/touch';
+import { useLandedGifts } from '@/hooks/useLandedGifts';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
 import { RoomSentence } from '@/components/room/RoomSentence';
 import { RoomMoreSheet } from '@/components/room/RoomMoreSheet';
@@ -427,6 +429,8 @@ export default function StreamPage() {
   // One slim line above the chat at a time: arrival, poll, pool, goal.
   const [arrival, setArrival] = useState(false);
   const [bigGift, setBigGift] = useState(false);
+  const landed = useLandedGifts(id, watching);
+  const picture = useRef<HTMLDivElement>(null);
   const pools = usePool(watching ? id : undefined);
   const poll = stream?.polls?.[0];
   const poolOn = !!(pools.pool || pools.fired || pools.refunded);
@@ -629,6 +633,11 @@ export default function StreamPage() {
         still={stream?.thumbnailUrl}
         top={top}
         onPicture={!edge && soundButton ? <div className="flex justify-end">{soundButton}</div> : undefined}
+        pictureRef={picture}
+        // Only touchable in the plain room: the gift tray needs the picture's edge for throwing.
+        onFloor={watching && landed.length > 0 && (
+          <LandedGifts items={landed} displayOnly={own || mode !== 'room'} floorInset={edge ? 45 : 0} paused={bigGift || mode === 'keyboard'} />
+        )}
         edge={edge && (
           <div className="relative">
             <PeopleEdge people={room.people} total={room.total} />
@@ -637,7 +646,7 @@ export default function StreamPage() {
           </div>
         )}
         apron={gifts && id ? (
-          <GiftPanel inline streamId={id} onClose={() => setGifts(false)} creatorName={name} streamTitle={stream?.title} doubleImpact={doubleImpact} />
+          <GiftPanel inline stageRef={picture} canThrow={watching && !own} streamId={id} onClose={() => setGifts(false)} creatorName={name} streamTitle={stream?.title} doubleImpact={doubleImpact} />
         ) : chatBox && <Slot node={chatBox} />}
       />
       {chat}

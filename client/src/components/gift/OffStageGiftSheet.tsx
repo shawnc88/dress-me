@@ -21,6 +21,9 @@ import { GIFTS, giftWords, type GiftDef } from '@/lib/liveEffects/catalog';
 import { approxFanUsd } from '@/lib/money';
 import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { track } from '@/lib/analytics';
+import { GiftTurntable } from '@/components/touch';
+import { postGift } from '@/lib/giftSend';
+import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
 import { haptic } from '@/utils/native';
 import { useAuthStore } from '@/store/authStore';
 import { GiftArt } from './GiftArt';
@@ -77,7 +80,8 @@ export default function OffStageGiftSheet({
 
   const [selected, setSelected] = useState<string>('');
   const [balance, setBalance] = useState<number>(storeUser?.threadBalance ?? 0);
-  const [sending, setSending] = useState(false);
+  const { guard, view } = useSendGuard(creatorId);
+  const sending = !!view.pending;
   const [sent, setSent] = useState<{ giftType: string; threads: number } | null>(null);
   const [error, setError] = useState('');
   const [short, setShort] = useState<number | null>(null);
@@ -86,7 +90,6 @@ export default function OffStageGiftSheet({
   const [noteState, setNoteState] = useState<'idle' | 'sending' | 'sent'>('idle');
 
   const resumeRef = useRef<string | null>(null);
-  const lastSendRef = useRef(0);
 
   const first = firstNameOf(creatorName);
   const gift = GIFTS.find((g) => g.id === selected);
@@ -112,73 +115,65 @@ export default function OffStageGiftSheet({
 
   const close = onClose;
 
-  const send = useCallback(async (giftId: string) => {
+  /** Only the guard calls this. `failed` means the server refused; anything unclear is `unknown`. */
+  const performSend = useCallback<OnSend>(async ({ attemptId, giftId }) => {
+    const g = GIFTS.find((x) => x.id === giftId);
+    const token = localStorage.getItem('token');
+    if (!g || !token) return 'failed';
+    setError('');
+    setShort(null);
+
+    const { result, status, data } = await postGift({
+      giftType: g.id,
+      creatorId,
+      surface,
+      attemptId,
+      ...(postId ? { postId } : {}),
+      ...(conversationId ? { conversationId } : {}),
+    }, token);
+
+    if (result === 'unknown') {
+      useAuthStore.getState().fetchMe().catch(() => {});
+      return result;
+    }
+    if (result === 'sent') {
+      const newBalance = typeof data?.balance === 'number' ? data.balance : Math.max(0, balance - g.cost);
+      setBalance(newBalance);
+      setSent({ giftType: g.id, threads: g.cost });
+      if (!data?.duplicate) track('gift_sent', { surface, giftType: g.id, threads: g.cost });
+      haptic(g.cost >= 500 ? 'heavy' : 'medium');
+      onSent?.({ giftType: g.id, threads: g.cost, balance: newBalance });
+      useAuthStore.getState().fetchMe().catch(() => {});
+      return result;
+    }
+
+    const code: string = data?.code || data?.error?.code || '';
+    const message: string = data?.error?.message || data?.message || '';
+    const bal = Number(data?.balance ?? data?.error?.balance);
+    const needed = Number(data?.needed ?? data?.error?.needed);
+
+    // 402 is the contract; a 400 "Insufficient Threads balance" is today's
+    // server. Both land on the same top-up row.
+    if (status === 402 || code === 'INSUFFICIENT_THREADS' || /insufficient/i.test(message)) {
+      const have = Number.isFinite(bal) ? bal : balance;
+      const want = Number.isFinite(needed) ? needed : g.cost;
+      setBalance(have);
+      setShort(Math.max(1, want - have));
+      resumeRef.current = g.id;
+    } else if (status === 403 && code === 'PLUS_REQUIRED') openPlusPaywall('halo');
+    else if (code === 'SELF_GIFT') setError("You can't send a gift to yourself.");
+    else if (code === 'CREATOR_NOT_READY') setError("This creator isn't set up for gifts yet.");
+    else setError(message || "That didn't send. Nothing was charged.");
+    return result;
+  }, [balance, conversationId, creatorId, postId, surface, onSent]);
+
+  const send = useCallback((giftId: string) => {
     const g = GIFTS.find((x) => x.id === giftId);
     if (!g) return;
     if (isPlusOnly(g) && !plus) { openPlusPaywall('halo'); return; }
-
-    const now = Date.now();
-    if (now - lastSendRef.current < 250) return;
-    lastSendRef.current = now;
-
-    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!token) { goSignIn(); return; }
-
-    setSending(true);
-    setError('');
-    setShort(null);
-    try {
-      const res = await fetch(`${API_URL}/api/threads/gift`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          giftType: g.id,
-          creatorId,
-          surface,
-          ...(postId ? { postId } : {}),
-          ...(conversationId ? { conversationId } : {}),
-        }),
-      });
-
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        const newBalance = typeof data?.balance === 'number' ? data.balance : Math.max(0, balance - g.cost);
-        setBalance(newBalance);
-        setSent({ giftType: g.id, threads: g.cost });
-        track('gift_sent', { surface, giftType: g.id, threads: g.cost });
-        haptic(g.cost >= 500 ? 'heavy' : 'medium');
-        onSent?.({ giftType: g.id, threads: g.cost, balance: newBalance });
-        useAuthStore.getState().fetchMe().catch(() => {});
-        return;
-      }
-
-      const body = await res.json().catch(() => null);
-      const code: string = body?.code || body?.error?.code || '';
-      const message: string = body?.error?.message || body?.message || '';
-      const bal = Number(body?.balance ?? body?.error?.balance);
-      const needed = Number(body?.needed ?? body?.error?.needed);
-
-      // 402 is the contract; a 400 "Insufficient Threads balance" is today's
-      // server. Both land on the same top-up row.
-      if (res.status === 402 || code === 'INSUFFICIENT_THREADS' || /insufficient/i.test(message)) {
-        const have = Number.isFinite(bal) ? bal : balance;
-        const want = Number.isFinite(needed) ? needed : g.cost;
-        setBalance(have);
-        setShort(Math.max(1, want - have));
-        resumeRef.current = g.id;
-        return;
-      }
-      if (res.status === 403 && code === 'PLUS_REQUIRED') { openPlusPaywall('halo'); return; }
-      if (code === 'SELF_GIFT') { setError("You can't send a gift to yourself."); return; }
-      if (code === 'CREATOR_NOT_READY') { setError("This creator isn't set up for gifts yet."); return; }
-      setError(message || "That didn't send. Nothing was charged.");
-    } catch {
-      setError('No connection. Nothing was sent.');
-    } finally {
-      setSending(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [balance, conversationId, creatorId, plus, postId, router, surface, onSent]);
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    guard.run({ giftId: g.id, label: g.label, quantity: 1, total: g.cost }, performSend);
+  }, [guard, performSend, plus]);
 
   // Top-up resumes the exact send that ran out of Threads.
   const onPurchased = useCallback((newBalance: number) => {
@@ -187,7 +182,7 @@ export default function OffStageGiftSheet({
     setShort(null);
     const resume = resumeRef.current;
     resumeRef.current = null;
-    if (resume) setTimeout(() => { void send(resume); }, 120);
+    if (resume) setTimeout(() => { send(resume); }, 120);
   }, [send]);
 
   async function sendNote() {
@@ -300,6 +295,18 @@ export default function OffStageGiftSheet({
                   })}
                 </div>
 
+                {gift && (
+                  <div className="flex justify-center pt-2" style={{ minHeight: 128 }}>
+                    <GiftTurntable giftId={gift.id} label={gift.label} size={120} />
+                  </div>
+                )}
+
+                {view.warning && !sending && (
+                  <div role="alert" className="flex items-center gap-2 pt-2 text-body text-live">
+                    <p className="min-w-0 flex-1">We couldn&apos;t confirm your {view.warning.label}. Check what you have before you send it again.</p>
+                    <button type="button" onClick={() => guard.dismiss()} aria-label="OK, hide this message" className="q-btn q-btn-sm q-btn-quiet flex-none">OK</button>
+                  </div>
+                )}
                 {error && <p role="alert" className="pt-2 text-body text-live">{error}</p>}
 
                 {short != null && gift ? (

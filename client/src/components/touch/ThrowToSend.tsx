@@ -26,6 +26,11 @@ export interface ThrowToSendProps {
   /** Must always settle. Resolve 'failed' only when the server clearly refused. Pass `attemptId` to the server. */
   onSend: OnSend;
   onNeedMore?: () => void;
+  /**
+   * One row and no button, for a panel that already has its own Send and its own words for the result.
+   * That Send must run through the same guard: `guardFor(recipientId)`.
+   */
+  bare?: boolean;
   /** Called after an unknown result so the balance can be fetched again. */
   onRefreshBalance?: () => void;
 }
@@ -187,14 +192,23 @@ export default function ThrowToSend(p: ThrowToSendProps) {
     result?.kind === 'failed' ? "Didn't send. You weren't charged." :
     phase === 'missed' ? 'Not sent. Hold past the line until it turns gold.' : '';
   const { lineY, stage } = geo.current;
+  const steps = phase === 'lifted' || phase === 'armed' || phase === 'missed' ? status : '';
 
   return (
-    <div className="flex flex-col items-center gap-2">
+    <div className={p.bare ? 'flex items-center gap-3' : 'flex flex-col items-center gap-2'}>
       <div ref={spot} style={{ width: size, height: size }}>
         <div ref={drag.ref} style={{ touchAction: 'pan-y', opacity: flying ? 0 : 1, transition: flying ? 'opacity 140ms linear' : undefined, WebkitTouchCallout: 'none' }}>
           <GiftTurntable ref={table} giftId={gift.id} label={gift.label} size={size} interactive={false} />
         </div>
       </div>
+      {p.bare ? (
+        <div className="min-w-0 flex-1">
+          <p aria-hidden className="text-body text-secondary">
+            {steps || (canThrow ? 'Turn it, or drag it up onto the picture to send.' : reduced ? '' : 'Turn it with your finger.')}
+          </p>
+          <p className="sr-only" aria-live="polite">{steps}</p>
+        </div>
+      ) : (<>
       {/* Always this tall, so no message can move the button that spends coins. */}
       <div className="flex w-full items-center justify-center gap-2" style={{ height: 44 }}>
         <p aria-hidden className="text-center text-[14px] leading-5 text-white/75">
@@ -217,6 +231,7 @@ export default function ThrowToSend(p: ThrowToSendProps) {
       >
         {pending ? (slow ? 'Still checking' : 'Sending') : locked && result?.kind === 'sent' ? 'Sent' : short ? `Get more ${currency}` : `Send ${name}, ${cost}`}
       </button>
+      </>)}
       {(held || flying) && createPortal(
         <div className="pointer-events-none" aria-hidden>
           {held && <div data-testid="send-line" className="fixed" style={{ left: stage.left, width: stage.width, top: lineY - 2, height: 2, zIndex: 89, background: phase === 'armed' ? '#F5C044' : '#fff' }} />}

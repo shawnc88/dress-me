@@ -1,17 +1,20 @@
 # Touch pieces
 
-Gifts, prizes and panels you can move with a finger. Nothing here is wired into a screen yet. See it at `/dev/touch` in `npm run dev` (404 in production).
+Gifts, prizes and panels you can move with a finger. Wired so far: gift sending, the throw, the turntables and landed gifts. The rest of the table is not. See it at `/dev/touch` in `npm run dev` (404 in production).
 
 Import from `@/components/touch`. Everything heavy is lazy. Never import `TouchCanvas` directly: it pulls in three.
 
-## Before the throw touches real money
-**Server first.** `POST /api/threads/gift` does not accept an attempt id yet. It must take `attemptId`, keep it unique per sender, and answer a repeat with the first result without charging again. Do not wire `ThrowToSend` until that is live, and until the panel's existing send passes `attemptId` through.
+## Sending a gift
+Every gift goes through `guardFor(recipientId).run(...)` and `lib/giftSend.ts` `postGift`, which passes `attemptId` and gives up after 12 s. The server keeps the id unique per sender and answers a repeat with the first result and `duplicate: true`. Do not call `/api/threads/gift` any other way.
+- Only a 4xx answer is `'failed'`. No answer, a timeout, 408 and 5xx are `'unknown'`.
+- In a room the id is also kept in the parked send (`bwm:pending-gift`), so it survives a reload. A purchase that resumes is disarmed before its request leaves, so it sends once.
+- `ThrowToSend bare` is the row in `GiftPanel`: the panel keeps its own Send button and words.
 
 What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, outside React):
 - One `onSend` per throw or tap. The lock covers throw and button, stays until the reply, then 1 s more, so a double tap is one send.
 - Closing and reopening the tray finds the same lock and shows "Sending".
 - After `'unknown'`, the next send of the same gift, quantity and total reuses the same `attemptId`. Only `'sent'` or `'failed'` ends an attempt. "OK" hides the warning but keeps the id. So if the first one did go through, a later deliberate repeat is answered as that first gift, once.
-- This memory is lost when the page reloads. A reload in the middle of a send gets a new id.
+- Outside a room this memory is lost when the page reloads, so a reload in the middle of an off-stage send gets a new id.
 
 `onSend` must call the panel's existing send and must always settle: give the request a time limit, because the lock waits for it. Return `'failed'` only when the server clearly refused. Lost connection or timeout is `'unknown'`. Nothing retries by itself.
 
@@ -28,7 +31,7 @@ Files marked * are planned in the redesign and are not on this branch.
 |---|---|---|
 | `GiftTurntable`, `ThrowToSend` | `pages/stream/[id].tsx`, gifts view | selected gift in `components/video/GiftPanel.tsx`; `stageRef` is the picture in `components/stage/Stage.tsx`* |
 | `GiftTurntable` only | profile, replay | `components/gift/OffStageGiftSheet.tsx` (no stage to throw to) |
-| `LandedGifts` | `pages/stream/[id].tsx` | sibling of the video in `Stage`*, beside `components/room/GiftMoment.tsx`*. Feed it `gift-received` events only. `floorInset={45}` when `PeopleEdge`* shows faces, `paused` while a big gift plays, `displayOnly` for the host. Shows one row (6 at 320 px, 8 at 390); the "8 gifts" button lists who sent them |
+| `LandedGifts` | `pages/stream/[id].tsx` | `onFloor` of `Stage`, also in `HostRoom`. `hooks/useLandedGifts.ts` feeds it. Feed it `gift-received` events only. `floorInset={45}` when `PeopleEdge`* shows faces, `paused` while a big gift plays, `displayOnly` for the host. Shows one row (6 at 320 px, 8 at 390); the "8 gifts" button lists who sent them |
 | `PrizeInspector` gift | `pages/profile/[username].tsx`, `pages/replay/[id].tsx` | `components/gift/GiftWall.tsx`; opens on top, the locked profile layout does not move |
 | `PrizeInspector` streak | app frame | `components/ui/StreakBanner.tsx`; it hides after 4 s, so keep it while open |
 | `PrizeInspector` badge | `pages/profile/index.tsx`, `pages/settings/plus.tsx` | `VipBadge`, `PlusCard`. Streak badges need a home first |

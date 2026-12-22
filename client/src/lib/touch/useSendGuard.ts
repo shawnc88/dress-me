@@ -43,10 +43,18 @@ export class SendGuard {
     this.subs.forEach((f) => f());
   }
 
+  /** The id the next send of this quote will use: the unconfirmed one if there is one, else a new one. */
+  idFor(quote: Quote): string { return this.open.get(keyOf(quote))?.attemptId ?? newId(); }
+  /** Take up an attempt remembered from before a page reload. An id already held here wins. */
+  adopt(quote: Quote, attemptId: string) {
+    const key = keyOf(quote);
+    if (!this.open.has(key)) this.open.set(key, { quote, attemptId, dismissed: true });
+  }
+
   /** False when locked; nothing is called in that case. onResult may run twice: 'unknown' at the timeout, then the late reply. */
-  run(quote: Quote, onSend: OnSend, onResult: (r: SendResult) => void = () => {}): boolean {
+  run(quote: Quote, onSend: OnSend, onResult: (r: SendResult) => void = () => {}, cooldown = this.cooldown): boolean {
     if (this.view.locked) return false;
-    const key = keyOf(quote), attemptId = this.open.get(key)?.attemptId ?? newId();
+    const key = keyOf(quote), attemptId = this.idFor(quote);
     this.set({ pending: quote, locked: true, result: null });
     const doubt = () => { this.open.delete(key); this.open.set(key, { quote, attemptId, dismissed: false }); };
     const timer = setTimeout(() => { doubt(); this.set({ slow: true }); onResult('unknown'); }, this.timeout);
@@ -55,7 +63,7 @@ export class SendGuard {
       const kind = r === 'sent' || r === 'failed' ? r : null;
       if (kind) this.open.delete(key); else doubt();
       this.set({ pending: null, slow: false, result: kind && { kind, quote } });
-      setTimeout(() => this.set({ locked: false, ...(kind === 'sent' ? { result: null } : {}) }), this.cooldown);
+      setTimeout(() => this.set({ locked: false, ...(kind === 'sent' ? { result: null } : {}) }), cooldown);
       onResult(kind ?? 'unknown');
     };
     let p: Promise<SendResult>;

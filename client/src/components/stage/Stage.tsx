@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, Ref, useEffect, useState } from 'react';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 
 export type StageMode = 'watch' | 'preview' | 'room' | 'gifts' | 'camera' | 'poster' | 'keyboard';
@@ -23,6 +23,10 @@ interface StageProps {
   onPicture?: ReactNode;
   /** Darken the bottom of the picture. Only when `onPicture` holds text. */
   bottomScrim?: boolean;
+  /** Loose things resting on the picture, under the faces and controls. The box is exactly the visible picture. */
+  onFloor?: ReactNode;
+  /** The visible picture's box, for measuring. */
+  pictureRef?: Ref<HTMLDivElement>;
   /** <PeopleEdge>: faces cut by the picture's edge, names in the apron. */
   edge?: ReactNode;
   /** Everything under the picture. A flex column that fills the space left. */
@@ -57,7 +61,7 @@ function heightOf(mode: StageMode, H: string, visible: string, tabBar: boolean):
  * holds everything else. Fills the screen; use it as the page's only child.
  */
 export function Stage({
-  mode, largest, media, contain, focusY = 0.35, top, onPicture, bottomScrim, edge, apron, tabBar = false,
+  mode, largest, media, contain, focusY = 0.35, top, onPicture, bottomScrim, onFloor, pictureRef, edge, apron, tabBar = false,
   state = 'playing', still,
 }: StageProps) {
   const v = useVisibleHeight();
@@ -125,6 +129,8 @@ export function Stage({
         </div>
         {top && <div className="scrim-top" />}
       </div>
+
+      <div ref={pictureRef} className="pointer-events-none absolute inset-x-0 top-0 z-0" style={{ height: 'var(--stage-h)' }}>{onFloor}</div>
 
       {/* These ride the picture's bottom edge. */}
       <div

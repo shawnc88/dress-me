@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VelocityTracker } from '../../client/src/lib/touch/velocity';
 import { decay, pickCorner, rouse, rubber, stepBalls, stepSpring, clampDt, type Ball } from '../../client/src/lib/touch/physics';
 import { RESTING, reduce, throwAllowed, type SendResult, type ThrowEvent, type ThrowState } from '../../client/src/lib/touch/sendMachine';
+import { postGift } from '../../client/src/lib/giftSend';
 import { SendGuard, guardFor, type SendAttempt } from '../../client/src/lib/touch/useSendGuard';
 import { acquire, release } from '../../client/src/lib/touch/gestureLock';
 
@@ -127,6 +128,39 @@ describe('send guard', () => {
     expect(res).toHaveBeenLastCalledWith('sent');
     expect(g.get()).toMatchObject({ slow: false, warning: null, result: { kind: 'sent' } });
     await tick(1000); expect(g.get().locked).toBe(false); expect(onSend).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('gift request', () => {
+  const quote = { giftId: 'rose', label: 'Rose', quantity: 1, total: 10 };
+  const body = { giftType: 'rose', attemptId: 'attempt-1' };
+  const answer = (status: number, data: unknown = {}) => vi.fn(async () => new Response(JSON.stringify(data), { status }));
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it.each([[200, 'sent'], [402, 'failed'], [403, 'failed'], [409, 'failed'], [408, 'unknown'], [500, 'unknown'], [502, 'unknown']])('%i is %s', async (status, result) => {
+    vi.stubGlobal('fetch', answer(status));
+    expect((await postGift(body, 't')).result).toBe(result);
+  });
+  it('a lost line is unknown, and a silent one is given up on as unknown', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline'); }));
+    expect((await postGift(body, 't')).result).toBe('unknown');
+    vi.stubGlobal('fetch', vi.fn((_u: string, o: RequestInit) => new Promise((_r, no) => { o.signal!.addEventListener('abort', () => no(new Error('aborted'))); })));
+    expect((await postGift(body, 't', 5)).result).toBe('unknown');
+  });
+  it('an attempt remembered from before a reload is used again until there is an answer', async () => {
+    vi.useFakeTimers();
+    const g = new SendGuard(), ids: string[] = [];
+    g.adopt(quote, 'from-before-reload');
+    expect(g.get().warning).toBeNull();
+    const send = (r: 'unknown' | 'sent') => async (a: SendAttempt) => { ids.push(a.attemptId); return r; };
+    for (const r of ['unknown', 'sent', 'sent'] as const) {
+      expect(g.run(quote, send(r), undefined, 250)).toBe(true);
+      expect(g.run(quote, send(r), undefined, 250)).toBe(false);
+      await vi.advanceTimersByTimeAsync(260);
+    }
+    expect(ids.slice(0, 2)).toEqual(['from-before-reload', 'from-before-reload']);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(ids).toHaveLength(3);
   });
 });
 
