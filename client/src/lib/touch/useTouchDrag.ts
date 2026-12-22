@@ -102,7 +102,9 @@ export function useTouchDrag(options: DragOptions) {
     // Pointerdown fires before touchstart, so `id` says whether we took this touch.
     // Only then is it hidden from the pager; edge and rejected touches still bubble.
     const onTouch = (e: TouchEvent) => { if (id !== null && e.touches.length === 1) e.stopPropagation(); };
-    const onLost = (e: PointerEvent) => { if (e.pointerId === id) cancel(); };
+    // Touch starts captured by the child under the finger. Moving capture to `el` makes the
+    // child report a loss that bubbles here, so only a loss by `el` itself counts.
+    const onLost = (e: PointerEvent) => { if (e.target === el && e.pointerId === id) cancel(); };
     const noDrag = (e: Event) => e.preventDefault();
     el.addEventListener('pointerdown', onDown);
     el.addEventListener('touchstart', onTouch, { passive: true });
