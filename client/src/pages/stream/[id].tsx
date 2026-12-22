@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
 import { MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react';
-import { muxStill } from '@/components/home/ClipApron';
+import { recordingStill } from '@/lib/recordingStill';
 import { Stage, type StageMode } from '@/components/stage/Stage';
 import { ShowPoster } from '@/components/stage/ShowPoster';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
@@ -528,8 +528,7 @@ export default function StreamPage() {
   );
 
   if (stream && (gated || (ended && stream.status !== 'SCHEDULED'))) {
-    const recording = /stream\.mux\.com\/([^./?]+)/.exec(stream.replayUrl ?? '')?.[1];
-    const still = stream.thumbnailUrl || muxStill(recording);
+    const still = stream.thumbnailUrl || recordingStill(stream.replayUrl);
     return (
       <>
         <Head><title>{`${stream.title || name} - Be With Me`}</title></Head>

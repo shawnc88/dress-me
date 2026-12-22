@@ -13,7 +13,8 @@ import { Stage } from '@/components/stage/Stage';
 import { useReminder } from '@/hooks/useReminder';
 import { useRoomPeople, type RoomPeople } from '@/hooks/useRoomPeople';
 import { firstName, formatShow, shareShow, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
-import { lengthLabel, muxStill } from './ClipApron';
+import { lengthLabel } from './ClipApron';
+import { previewStart, recordingStill } from '@/lib/recordingStill';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
 
@@ -236,7 +237,7 @@ export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, on
 }
 
 function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
-  const still = show.thumbnailUrl || muxStill(show.playbackId);
+  const still = show.thumbnailUrl || recordingStill(show.playbackId);
   const [failed, setFailed] = useState(false);
   const player = useRef<any>(null);
   useEffect(() => {
@@ -254,6 +255,7 @@ function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
           ref={player}
           playbackId={show.playbackId}
           streamType="on-demand"
+          startTime={previewStart(show.seconds)}
           autoPlay={active ? 'muted' : false}
           muted
           loop

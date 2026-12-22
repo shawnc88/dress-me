@@ -3,6 +3,7 @@ import { duration, readCame, type Came } from '@/components/creator/HostRoom';
 import { shareLink, useShare } from '@/components/creator/YesPlaces';
 import { Row } from '@/components/ui/Row';
 import { creatorUsd } from '@/lib/money';
+import { recordingStill } from '@/lib/recordingStill';
 import { firstName, formatShow, shareShow, toShow, wasLiveLabel, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
 
@@ -66,8 +67,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext }: AfterSh
 
   const raw = show?.raw;
   const recorded = !!raw?.replayUrl && (raw.status === 'ENDED' || raw.status === 'ARCHIVED');
-  const playbackId = raw?.replayUrl ? /stream\.mux\.com\/([^./?]+)/.exec(raw.replayUrl)?.[1] : null;
-  const still = recorded && playbackId ? `https://image.mux.com/${playbackId}/thumbnail.jpg?time=2&width=860&height=860&fit_mode=crop` : null;
+  const still = recorded ? recordingStill(raw.replayUrl, 'width=860&height=860&fit_mode=crop') : null;
   const [noStill, setNoStill] = useState(false);
   const picture = still && !noStill;
 

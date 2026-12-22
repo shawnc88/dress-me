@@ -19,11 +19,12 @@ import { useRouter } from 'next/router';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import GiftWall from '@/components/gift/GiftWall';
-import { ClipApron, ClipMoreSheet, Note, muxStill, shareLink } from '@/components/home/ClipApron';
+import { ClipApron, ClipMoreSheet, Note, shareLink } from '@/components/home/ClipApron';
 import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { ReportSheet } from '@/components/ui/ReportSheet';
 import { Row } from '@/components/ui/Row';
+import { recordingStill } from '@/lib/recordingStill';
 import { firstName, wasLiveLabel } from '@/lib/shows';
 import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { giftWords } from '@/lib/liveEffects/catalog';
@@ -141,7 +142,7 @@ export default function ReplayPage() {
   const own = !!creatorUser && getStoredUser()?.id === creatorUser;
   const giftable = !!(data?.creatorId && creatorUser) && !own;
   const label = data?.endedAt ? wasLiveLabel(data.endedAt) : 'Recording';
-  const still = muxStill(playbackId);
+  const still = recordingStill(playbackId);
   const back = () => goBack(data?.creatorUsername ? `/profile/${data.creatorUsername}` : '/');
   // A poster that is not there yet would draw a broken picture.
   const [poster, setPoster] = useState<string | undefined>();

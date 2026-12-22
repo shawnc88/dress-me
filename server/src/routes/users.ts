@@ -9,6 +9,7 @@ import { FREE_REPLAY_DAYS } from './replays';
 import { AppError } from '../middleware/error';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { logger } from '../utils/logger';
+import { recordingStill } from '../utils/recordingStill';
 import multer from 'multer';
 
 export const userRouter = Router();
@@ -241,16 +242,13 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     const freeSince = Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
     const pastLives = endedShows.map((s) => {
       const free = !!s.endedAt && s.endedAt.getTime() >= freeSince;
-      const playbackId = /stream\.mux\.com\/([^./?]+)/.exec(s.replayUrl || '')?.[1] || null;
       return {
         id: s.id,
         title: s.title,
         endedAt: s.endedAt,
         peakViewers: s.peakViewers,
         free,
-        thumbUrl: free && playbackId
-          ? `https://image.mux.com/${playbackId}/thumbnail.jpg?time=2&width=240&height=426&fit_mode=crop`
-          : null,
+        thumbUrl: free ? recordingStill(s.replayUrl, 'width=240&height=426&fit_mode=crop') : null,
       };
     });
 

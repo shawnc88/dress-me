@@ -1,3 +1,5 @@
+import { recordingStill } from './recordingStill';
+
 /**
  * Replay rows — the one place the server's stream/replay shapes become tiles.
  *
@@ -54,7 +56,7 @@ export function replayRowsFrom(body: unknown): ReplayRow[] {
 /** A still from the show itself — Mux renders one per playback id. */
 export function replayThumb(row: ReplayRow): string | null {
   if (row.muxPlaybackId) {
-    return `https://image.mux.com/${row.muxPlaybackId}/thumbnail.jpg?time=8&width=480&height=854&fit_mode=crop`;
+    return recordingStill(row.muxPlaybackId, 'width=480&height=854&fit_mode=crop');
   }
   return row.thumbnailUrl;
 }

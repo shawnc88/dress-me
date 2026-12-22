@@ -10,6 +10,7 @@ import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
+import { previewStart, recordingStill } from '@/lib/recordingStill';
 import { goSignIn } from '@/lib/signIn';
 import { fetchShows, fetchWasLive, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
@@ -71,10 +72,11 @@ const STRIP_KEY = 'bwm:next-show-strip';
 /** What the ranking calls each kind of card. A recording has no name there, so it is never reported. */
 const EVENT_TYPE = { live: 'stream', clip: 'reel', photo: 'post', waslive: null } as const;
 
+// Without a `time`, a room on air answers with its newest picture.
 const liveItem = (s: Show): FeedItem => ({
   id: s.id, kind: 'live', creatorId: s.creator.creatorId, userId: s.creator.userId, username: s.creator.username,
   displayName: s.creator.displayName, avatarUrl: s.creator.avatarUrl, text: s.title, hashtags: [],
-  playbackId: s.playbackId, videoUrl: null, still: s.thumbnailUrl || muxStill(s.playbackId), musicUrl: null, musicTitle: null,
+  playbackId: s.playbackId, videoUrl: null, still: s.thumbnailUrl || recordingStill(s.playbackId), musicUrl: null, musicTitle: null,
   likes: 0, comments: 0, at: 0, show: s,
 });
 
@@ -96,7 +98,7 @@ const photoItem = (p: any): FeedItem => ({
 const wasLiveItem = (w: WasLive): FeedItem => ({
   id: w.id, kind: 'waslive', creatorId: w.creator.creatorId, username: w.creator.username, displayName: w.creator.displayName,
   avatarUrl: w.creator.avatarUrl, text: w.title, hashtags: [], playbackId: w.playbackId, videoUrl: null,
-  still: w.thumbnailUrl || muxStill(w.playbackId), musicUrl: null, musicTitle: null, likes: 0, comments: 0,
+  still: w.thumbnailUrl || recordingStill(w.playbackId), musicUrl: null, musicTitle: null, likes: 0, comments: 0,
   at: Date.parse(w.endedAt) || 0, wasLive: w,
 });
 
@@ -1079,7 +1081,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
       {near && !failed && (item.playbackId ? (
         <MuxPlayer
           playbackId={item.playbackId}
-          {...(item.kind === 'live' ? { streamType: 'live' as const, targetLiveWindow: 6 } : { streamType: 'on-demand' as const, minResolution: '720p' as const, loop: true })}
+          {...(item.kind === 'live' ? { streamType: 'live' as const, targetLiveWindow: 6 } : { streamType: 'on-demand' as const, minResolution: '720p' as const, loop: true, startTime: item.wasLive ? previewStart(item.wasLive.seconds) : undefined })}
           autoPlay={active ? 'muted' : false}
           playsInline
           onPlaying={onPlaying}
