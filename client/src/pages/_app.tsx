@@ -147,9 +147,9 @@ export default function App({ Component, pageProps }: AppProps) {
         style={{ ['--font-playfair' as string]: 'var(--font-display)' } as React.CSSProperties}
       >
         <ErrorBoundary>
-          <Component {...pageProps} />
-          {/* Native-style drop-down notification banner — global, swipe-up to dismiss */}
+          {/* The drop-down. Before the page, so it is the first stop for the Tab key. */}
           <NotificationBanner />
+          <Component {...pageProps} />
           {/* Plus — the paywall any surface can open, and the monthly drop
               moment (socket-driven, so it has to be mounted app-wide). */}
           <PlusPaywallSheet

@@ -9,6 +9,7 @@ import { applyCreatorBoost } from './growth';
 import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
+import { liveAlertData } from '../services/liveAlerts';
 
 export const muxWebhookRouter = Router();
 
@@ -106,7 +107,7 @@ async function processEvent(event: any) {
             id: true,
             title: true,
             creatorId: true,
-            creator: { select: { userId: true, user: { select: { displayName: true, username: true } } } },
+            creator: { select: { userId: true, user: { select: { displayName: true, username: true, avatarUrl: true } } } },
           },
         });
         if (stream) {
@@ -127,7 +128,7 @@ async function processEvent(event: any) {
           // but nothing ever invoked it, so going live was silent.
           const creatorName =
             stream.creator?.user?.displayName || stream.creator?.user?.username || 'A creator you follow';
-          notifyCreatorLive(stream.creatorId, creatorName, stream.title || 'Live now', stream.id).catch((err) =>
+          notifyCreatorLive(stream.creatorId, creatorName, stream.title || '', stream.id).catch((err) =>
             logger.error(`Failed to notify followers of live: ${err.message}`)
           );
           // Tell the team too. A new creator has no followers, so the follower
@@ -144,6 +145,11 @@ async function processEvent(event: any) {
             path: `/stream/${stream.id}`,
             action: 'Enter the room',
             aboutUserId: stream.creator?.userId,
+            live: liveAlertData(
+              stream,
+              stream.creator && { userId: stream.creator.userId, ...stream.creator.user },
+              creatorName,
+            ),
           });
         }
       }

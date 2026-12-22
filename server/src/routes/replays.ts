@@ -4,7 +4,7 @@ import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
-import { getActiveFanSubGrant } from '../services/fanGrants';
+import { canWatchStream } from '../services/streamAccess';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { threadsToCents } from '../utils/revenue';
 
@@ -271,15 +271,8 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
     // A members-only show stays members-only once it is a recording. Neither
     // the free window nor Plus opens it; the same membership that opened the
     // live room does (see GET /api/streams/:id).
-    if (stream.streamType !== 'PUBLIC' && !ownReplay && !staff) {
-      const member =
-        !!userId &&
-        ((await prisma.fanSubscription.findUnique({
-          where: { userId_creatorId: { userId, creatorId: stream.creatorId } },
-          select: { status: true },
-        }))?.status === 'ACTIVE' ||
-          !!(await getActiveFanSubGrant(userId, stream.creatorId)));
-      if (!member) throw new AppError(403, 'This recording is for members.').withCode('MEMBERS_ONLY');
+    if (!(await canWatchStream(stream, req.user))) {
+      throw new AppError(403, 'This recording is for members.').withCode('MEMBERS_ONLY');
     }
 
     if (!ownReplay && !free && !staff && !(userId && (await isPlus(userId)))) {

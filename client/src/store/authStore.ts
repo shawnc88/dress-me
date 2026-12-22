@@ -109,6 +109,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (e instanceof ApiError && (e.statusCode === 401 || e.statusCode === 403)) {
         localStorage.removeItem('token');
         persistUser(null);
+        disconnectSocket();
         set({ user: null, token: null });
       }
     }
