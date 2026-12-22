@@ -1,65 +1,33 @@
 import { useEffect, useState } from 'react';
-import { LIVE_RING, ringColors, ringGradient } from '@/lib/ringPalette';
 
 interface Props {
   name: string;
   avatarUrl?: string | null;
   /** Outer size in px, ring included. */
   size?: number;
+  /** Red ring: live right now. Nobody else gets a ring. */
   live?: boolean;
-  /** Draw the plain quiet edge instead of the revolving ring. */
+  /** Kept for existing callers: without `live` every picture is plain now. */
   quiet?: boolean;
   className?: string;
 }
 
-function phase(seed: string) {
-  let h = 0;
-  for (let i = 0; i < seed.length; i += 1) h = (h * 31 + seed.charCodeAt(i)) % 4000;
-  return h;
-}
-
-/**
- * A profile picture inside a glowing ring that slowly revolves. The colours
- * follow the season (lib/ringPalette); a live creator gets the live colours
- * and a faster turn.
- */
-export function RingAvatar({ name, avatarUrl, size = 64, live = false, quiet = false, className = '' }: Props) {
-  // The season is read after mount so the server and the browser draw the same first frame.
-  const [colors, setColors] = useState<string[] | null>(null);
-  useEffect(() => { setColors(ringColors()); }, []);
-
-  const ring = Math.max(2.5, Math.round(size * 0.045));
-  const gradient = ringGradient(live ? LIVE_RING : colors ?? ringColors(new Date(2000, 4, 1)));
-  // Each ring starts at its own angle so a row of them does not turn in step.
-  const delay = `-${phase(name)}ms`;
-  const duration = live ? '2.4s' : '5s';
-
+/** A profile picture at any size. For the standard sizes use Face. */
+export function RingAvatar({ name, avatarUrl, size = 64, live = false, className = '' }: Props) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [avatarUrl]);
   return (
-    <span className={`relative inline-flex flex-shrink-0 rounded-full ${className}`} style={{ width: size, height: size }}>
-      {!quiet && (
-        <>
-          <span
-            aria-hidden
-            className="ring-orbit absolute rounded-full"
-            style={{ inset: -1, background: gradient, filter: `blur(${Math.round(size * 0.1)}px)`, opacity: live ? 0.75 : 0.55, animationDuration: duration, animationDelay: delay }}
-          />
-          <span
-            aria-hidden
-            className="ring-orbit absolute inset-0 rounded-full"
-            style={{ background: gradient, animationDuration: duration, animationDelay: delay }}
-          />
-        </>
-      )}
-      {quiet && <span aria-hidden className="absolute inset-0 rounded-full bg-white/10" />}
-      <span
-        className="absolute rounded-full overflow-hidden bg-ink-800 border-2 border-ink-950 flex items-center justify-center"
-        style={{ inset: ring }}
-      >
-        {avatarUrl ? (
-          <img src={avatarUrl} alt="" className="w-full h-full object-cover" loading="lazy" />
+    <span
+      className={`relative inline-flex flex-shrink-0 rounded-full ${className}`}
+      style={{ width: size, height: size, padding: live ? 4 : 0, boxShadow: live ? 'inset 0 0 0 2px var(--live-dot)' : undefined }}
+    >
+      <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-ink-800">
+        {avatarUrl && !broken ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={avatarUrl} alt="" className="h-full w-full object-cover" loading="lazy" draggable={false} onError={() => setBroken(true)} />
         ) : (
-          <span className="font-bold text-primary" style={{ fontSize: size * 0.34 }}>
-            {(name || '?').charAt(0).toUpperCase()}
+          <span className="font-[650] text-primary" style={{ fontSize: Math.max(13, size * 0.34) }}>
+            {(Array.from(name.trim())[0] || '?').toUpperCase()}
           </span>
         )}
       </span>
