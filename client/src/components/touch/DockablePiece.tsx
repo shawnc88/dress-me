@@ -120,7 +120,7 @@ export default function DockablePiece({ id, label, size, bounds, insets, corners
         e.preventDefault();
         if (corners.includes(want as Corner)) step(want as Corner);
       }}
-      className="group absolute left-0 top-0 z-30 select-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#F5C044]"
+      className="group absolute left-0 top-0 z-30 select-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
       style={{ width: size.w, height: size.h, touchAction: 'none', visibility: 'hidden', cursor: 'grab' }}
     >
       <div className="h-full w-full overflow-hidden rounded-2xl bg-[#14111F]">{children}</div>

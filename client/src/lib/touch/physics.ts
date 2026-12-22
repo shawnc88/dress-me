@@ -1,4 +1,4 @@
-import { DOCK_PROJECT, DT_MAX, FLOOR_TAU, GRAVITY, RESTITUTION, RUBBER, SNAP_SPRING, TURN_STOP, TURN_TAU } from './constants';
+import { DOCK_PROJECT, DT_MAX, FLOOR_TAU, GRAVITY, RESTITUTION, RUBBER, SETTLE_MAX, SLEEP_MS, SLEEP_PX, SNAP_SPRING, TURN_STOP, TURN_TAU } from './constants';
 
 export const clampDt = (dt: number) => Math.max(0, Math.min(DT_MAX, dt));
 export const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -48,7 +48,11 @@ export function pickCorner(p: { x: number; y: number }, v: { vx: number; vy: num
   return best;
 }
 
-export interface Ball { id: string; x: number; y: number; vx: number; vy: number; r: number; rot: number; held?: boolean }
+export interface Ball { id: string; x: number; y: number; vx: number; vy: number; r: number; rot: number; held?: boolean;
+  /** Sleep bookkeeping, owned by stepBalls. */
+  ax?: number; ay?: number; still?: number; age?: number }
+/** Call when something disturbs the pile, or it may still count as settled. */
+export const rouse = (balls: Ball[]) => balls.forEach((b) => { b.still = 0; b.age = 0; });
 
 /** At most 8 circles in a box. x,y are centres. Returns true while anything moves. */
 export function stepBalls(balls: Ball[], w: number, floor: number, dtRaw: number): boolean {
@@ -88,5 +92,14 @@ export function stepBalls(balls: Ball[], w: number, floor: number, dtRaw: number
       if (b.y > floor - b.r) { b.y = floor - b.r; b.vy = Math.abs(b.vy) < 0.12 ? 0 : -Math.abs(b.vy) * RESTITUTION; }
     }
   }
-  return balls.some((b) => b.held || Math.abs(b.vx) > 0.01 || Math.abs(b.vy) > 0.05 || b.y < floor - b.r - 1);
+  // Rest is judged by distance travelled, not by touching the floor: a gift lying on others is at rest too.
+  let moving = false;
+  for (const b of balls) {
+    if (b.held) { b.still = 0; b.age = 0; moving = true; continue; }
+    b.age = (b.age ?? 0) + dt;
+    if (b.ax === undefined || Math.hypot(b.x - b.ax, b.y - b.ay!) > SLEEP_PX) { b.ax = b.x; b.ay = b.y; b.still = 0; } else b.still = (b.still ?? 0) + dt;
+    if (b.still! < SLEEP_MS && b.age < SETTLE_MAX) moving = true;
+  }
+  if (!moving) for (const b of balls) b.vx = b.vy = 0;
+  return moving;
 }

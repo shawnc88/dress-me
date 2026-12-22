@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VelocityTracker } from '../../client/src/lib/touch/velocity';
-import { decay, pickCorner, rubber, stepBalls, stepSpring, clampDt, type Ball } from '../../client/src/lib/touch/physics';
-import { RESTING, reduce, throwAllowed, type ThrowEvent, type ThrowState } from '../../client/src/lib/touch/sendMachine';
-import { SendGuard } from '../../client/src/lib/touch/useSendGuard';
+import { decay, pickCorner, rouse, rubber, stepBalls, stepSpring, clampDt, type Ball } from '../../client/src/lib/touch/physics';
+import { RESTING, reduce, throwAllowed, type SendResult, type ThrowEvent, type ThrowState } from '../../client/src/lib/touch/sendMachine';
+import { SendGuard, guardFor, type SendAttempt } from '../../client/src/lib/touch/useSendGuard';
 import { acquire, release } from '../../client/src/lib/touch/gestureLock';
 
 const quote = { giftId: 'crown', label: 'Crown', quantity: 1, total: 500 };
@@ -12,35 +12,53 @@ const play = (events: ThrowEvent[], from: ThrowState = RESTING) => {
   for (const e of events) { const r = reduce(s, e); s = r.state; if (r.send) sends++; }
   return { s, sends };
 };
-const lift: ThrowEvent = { type: 'lift', quote };
-const move = (y: number, t: number): ThrowEvent => ({ type: 'move', y, lineY: LINE, t });
-const up = (y: number, t: number, vy = 0): ThrowEvent => ({ type: 'release', y, lineY: LINE, t, vy });
-const armed = [lift, move(270, 0), move(270, 130)];
+const lift: ThrowEvent = { type: 'lift', quote, y: 450, lineY: LINE };
+const move = (y: number): ThrowEvent => ({ type: 'move', y, lineY: LINE });
+const frames = (y: number, from: number, ms: number, step = 16): ThrowEvent[] =>
+  Array.from({ length: Math.ceil(ms / step) + 1 }, (_, i) => ({ type: 'frame', y, lineY: LINE, t: from + i * step }));
+const painted: ThrowEvent = { type: 'painted', arm: 1 };
+const up = (y: number, vy = 0): ThrowEvent => ({ type: 'release', y, lineY: LINE, vy });
+const arming = [lift, move(270), ...frames(270, 0, 144)];
+const armed = [...arming, painted, ...frames(270, 160, 176)];
 
 describe('throw to send', () => {
   it('sends once when armed, and never twice', () => {
-    expect(play([...armed, up(270, 140)]).sends).toBe(1);
-    expect(play([...armed, up(270, 140), up(270, 141), lift, ...armed, up(270, 400)]).sends).toBe(1);
+    expect(play([...armed, up(270)]).sends).toBe(1);
+    expect(play([...armed, up(270), up(270)]).sends).toBe(1);
   });
   it('a flick below the line, or a fast one through it, sends nothing', () => {
-    expect(play([lift, move(400, 0), up(400, 20, -3)]).sends).toBe(0);
-    expect(play([lift, move(100, 0), up(50, 60, -3)]).sends).toBe(0);
-    expect(play([lift, move(100, 0), up(50, 500, -3)]).sends).toBe(0);
+    expect(play([lift, move(400), up(400, -3)]).sends).toBe(0);
+    expect(play([lift, move(100), up(50, -3)])).toMatchObject({ sends: 0, s: { phase: 'missed' } });
   });
   it('less than 24 px above the line never arms', () => {
-    expect(play([lift, move(277, 0), move(277, 900)]).s.phase).toBe('lifted');
+    expect(play([lift, ...frames(277, 0, 900)]).s.phase).toBe('lifted');
+  });
+  it('pointer moves alone never arm it', () => {
+    expect(play([lift, ...Array.from({ length: 50 }, () => move(200))]).s.phase).toBe('lifted');
+  });
+  it('armed but not painted, or painted for too short a time, sends nothing', () => {
+    expect(play([...arming, up(270)]).sends).toBe(0);
+    expect(play([...arming, ...frames(270, 160, 900), up(270)]).sends).toBe(0);
+    expect(play([...arming, painted, ...frames(270, 160, 96), up(270)]).sends).toBe(0);
+    expect(play([...arming, { type: 'painted', arm: 9 }, ...frames(270, 160, 900), up(270)]).sends).toBe(0);
+  });
+  it('a stalled frame never counts as time past the line or time seen', () => {
+    expect(play([lift, ...frames(270, 0, 16), ...frames(270, 276, 0), up(270)]).sends).toBe(0);
+    expect(play([lift, ...frames(270, 0, 16), ...frames(270, 276, 0)]).s.phase).toBe('lifted');
+    expect(play([...arming, painted, ...frames(270, 160, 16), ...frames(270, 436, 0), up(270)]).sends).toBe(0);
+  });
+  it('a gift that starts above the line cannot be thrown until it has been below it', () => {
+    const high: ThrowEvent = { ...lift, y: 280 } as ThrowEvent;
+    expect(play([high, ...frames(260, 0, 900), painted, ...frames(260, 916, 300), up(260)]).sends).toBe(0);
+    expect(play([high, move(330), ...frames(260, 0, 300), painted, ...frames(260, 310, 300), up(260)]).sends).toBe(1);
   });
   it('dragging back, falling fast, cancelling or a price change sends nothing', () => {
-    expect(play([...armed, move(301, 150), up(301, 160)]).sends).toBe(0);
-    expect(play([...armed, up(270, 140, 0.4)]).sends).toBe(0);
-    expect(play([...armed, { type: 'cancel' }, up(200, 150)]).sends).toBe(0);
-    expect(play([...armed, { type: 'quote', quote: { ...quote, total: 600 } }, up(200, 150)]).sends).toBe(0);
-    expect(play([...armed, { type: 'quote', quote: null }, up(200, 150)]).sends).toBe(0);
-  });
-  it('unknown never sends again by itself', () => {
-    const r = play([...armed, up(270, 140), { type: 'settle', result: 'unknown' }, up(270, 150), { type: 'rest' }]);
-    expect(r.sends).toBe(1);
-    expect(r.s.phase).toBe('resting');
+    expect(play([...armed, move(301), up(301)]).sends).toBe(0);
+    expect(play([...armed, move(301), move(270), up(270)]).sends).toBe(0);
+    expect(play([...armed, up(270, 0.4)]).sends).toBe(0);
+    expect(play([...armed, { type: 'cancel' }, up(200)]).sends).toBe(0);
+    expect(play([...armed, { type: 'quote', quote: { ...quote, total: 600 } }, up(200)]).sends).toBe(0);
+    expect(play([...armed, { type: 'quote', quote: null }, up(200)]).sends).toBe(0);
   });
   it('limits', () => {
     expect(throwAllowed(quote, 500)).toBe(true);
@@ -51,31 +69,64 @@ describe('throw to send', () => {
 });
 
 describe('send guard', () => {
-  it('button and throw together call onSend once; unlocks after it settles', async () => {
-    const g = new SendGuard(); const onSend = vi.fn(async () => 'sent' as const); const res = vi.fn();
-    expect(g.run(quote, onSend, res)).toBe(true);
-    expect(g.run(quote, onSend, res)).toBe(false);
-    await vi.waitFor(() => expect(res).toHaveBeenCalledWith('sent'));
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+  const after = (ms: number, r: SendResult) => vi.fn((_a: SendAttempt) => new Promise<SendResult>((ok) => setTimeout(() => ok(r), ms)));
+
+  it.each([0, 60, 150, 700])('taps every 100 ms with a %i ms reply send once', async (ms) => {
+    const g = new SendGuard(), onSend = after(ms, 'sent');
+    for (let i = 0; i < 9; i++) { g.run(quote, onSend); await tick(100); }
     expect(onSend).toHaveBeenCalledTimes(1);
-    expect(g.locked).toBe(false);
+    await tick(2000);
+    expect(g.get()).toMatchObject({ locked: false, pending: null, result: null, warning: null });
+  });
+  it('an unknown result keeps its attempt id for the retry, and only a definite reply ends it', async () => {
+    const g = new SendGuard();
+    const first = after(10, 'unknown'), second = after(10, 'unknown'), third = after(10, 'sent'), fourth = after(10, 'sent');
+    for (const f of [first, second, third, fourth]) { g.run(quote, f); await tick(2000); }
+    const id = (f: typeof first) => f.mock.calls[0][0].attemptId;
+    expect(id(second)).toBe(id(first)); expect(id(third)).toBe(id(first)); expect(id(fourth)).not.toBe(id(first));
+  });
+  it('dismissing the warning keeps the id; another gift, amount or price gets its own', async () => {
+    const g = new SendGuard(), a = after(1, 'unknown'), b = after(1, 'sent'), c = after(1, 'sent');
+    g.run(quote, a); await tick(2000);
+    expect(g.get().warning).toEqual(quote);
+    g.dismiss(); expect(g.get().warning).toBeNull();
+    g.run({ ...quote, quantity: 2, total: 1000 }, b); await tick(2000);
+    g.run(quote, c); await tick(2000);
+    expect(b.mock.calls[0][0].attemptId).not.toBe(a.mock.calls[0][0].attemptId);
+    expect(c.mock.calls[0][0].attemptId).toBe(a.mock.calls[0][0].attemptId);
+  });
+  it('the lock and the running send belong to the recipient, not to the component', () => {
+    const f = after(5000, 'sent');
+    expect(guardFor('room-1').run(quote, f)).toBe(true);
+    expect(guardFor('room-1').run(quote, f)).toBe(false);
+    expect(guardFor('room-1').get().pending).toEqual(quote);
+    expect(guardFor('room-2').get().locked).toBe(false);
+  });
+  it('the warning survives other sends and their timers', async () => {
+    const g = new SendGuard();
+    g.run(quote, after(1, 'unknown')); await tick(1500);
+    g.run({ ...quote, giftId: 'rose', total: 10 }, after(1, 'sent')); await tick(5000);
+    g.clearResult();
+    expect(g.get().warning).toEqual(quote);
   });
   it('a throw or rejection is unknown, not failed', async () => {
-    const res = vi.fn();
-    new SendGuard().run(quote, async () => { throw new Error('net'); }, res);
-    await vi.waitFor(() => expect(res).toHaveBeenCalledWith('unknown'));
+    const g = new SendGuard(), res = vi.fn();
+    g.run(quote, async () => { throw new Error('net'); }, res); await tick(1);
+    expect(res).toHaveBeenCalledWith('unknown'); expect(g.get().warning).toEqual(quote);
   });
-  it('a timeout reports unknown and stays locked until the call settles', async () => {
-    vi.useFakeTimers();
-    const g = new SendGuard(undefined, 100); const res = vi.fn(); let done!: (r: 'sent') => void;
-    const onSend = vi.fn(() => new Promise<'sent'>((r) => { done = r; }));
-    g.run(quote, onSend, res);
-    vi.advanceTimersByTime(101);
+  it('a timeout warns but stays locked, and the late reply is shown', async () => {
+    const g = new SendGuard(100), res = vi.fn(), onSend = after(400, 'sent');
+    g.run(quote, onSend, res); await tick(101);
     expect(res).toHaveBeenLastCalledWith('unknown');
-    expect(g.run(quote, onSend, res)).toBe(false);
-    done('sent'); await vi.runAllTimersAsync();
+    expect(g.get()).toMatchObject({ slow: true, locked: true, warning: quote });
+    expect(g.run(quote, onSend)).toBe(false);
+    await tick(300);
     expect(res).toHaveBeenLastCalledWith('sent');
-    expect(g.locked).toBe(false); expect(onSend).toHaveBeenCalledTimes(1);
-    vi.useRealTimers();
+    expect(g.get()).toMatchObject({ slow: false, warning: null, result: { kind: 'sent' } });
+    await tick(1000); expect(g.get().locked).toBe(false); expect(onSend).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -105,6 +156,15 @@ describe('physics', () => {
     }
     expect(moving).toBe(false);
     for (const c of b) expect(c.y).toBeGreaterThan(300);
+  });
+  it.each([[320, 20], [320, 24], [288, 24], [200, 24]])('8 gifts on a %i px picture always come to rest', (w, r) => {
+    const b: Ball[] = Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, x: 30 + ((i * 53) % (w - 60)), y: 300, vx: 0, vy: 0, r, rot: 0 }));
+    let n = 0;
+    while (stepBalls(b, w, 396, 16.7) && n < 1000) n++;
+    expect(n * 16.7).toBeLessThan(3100);
+    expect(b.every((c) => c.vx === 0 && c.vy === 0)).toBe(true);
+    b[0].held = true; expect(stepBalls(b, w, 396, 16.7)).toBe(true);
+    b[0].held = false; rouse(b); expect(stepBalls(b, w, 396, 16.7)).toBe(true);
   });
   it('speed is 0 after a 50 ms pause', () => {
     const v = new VelocityTracker(); v.add(0, 0, 0); v.add(50, 0, 50);

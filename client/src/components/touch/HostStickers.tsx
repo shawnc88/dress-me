@@ -35,7 +35,7 @@ function Sticker({ s, editable, zone, chosen, onChoose, onPlace }: { s: HostStic
   return (
     <div ref={set} role={editable ? 'button' : 'img'} aria-label={editable ? `${label}. Arrow keys move it` : label} tabIndex={editable ? 0 : -1} onFocus={editable ? onChoose : undefined}
       onKeyDown={(e) => { const d = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[e.key]; if (d && editable) { e.preventDefault(); place(d[0], d[1]); } }}
-      className="absolute select-none rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-[#F5C044]"
+      className="absolute select-none rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
       style={{ left: `${s.x * 100}%`, top: `${s.y * 100}%`, transform: 'translate(-50%,-50%)', touchAction: 'none', pointerEvents: editable ? 'auto' : 'none', boxShadow: chosen ? '0 0 0 2px #fff' : undefined }}>
       {s.text ? <span className="block whitespace-nowrap rounded-xl bg-[#07060E] px-3 py-2 font-bold text-white" style={{ fontSize: 17 * s.scale }}>{s.text.slice(0, 24)}</span>
         // eslint-disable-next-line @next/next/no-img-element

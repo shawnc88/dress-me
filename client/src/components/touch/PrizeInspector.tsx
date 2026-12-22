@@ -27,7 +27,8 @@ const BADGE = { plus: 'Plus', vip: 'VIP', streak_7: '7-day streak', streak_30: '
 export const titleOf = (i: PrizeItem) =>
   i.kind === 'gift' ? getGift(i.giftId).label : i.kind === 'badge' ? BADGE[i.badge] : i.kind === 'streak' ? `${i.days}-day streak` : i.title;
 
-function TwoSided({ front, back, label }: { front: ReactNode; back: ReactNode; label: string }) {
+/** The card is for looking at; every word on it is also plain text below, so assistive tech skips the card. */
+function TwoSided({ front, back, spoken }: { front: ReactNode; back: ReactNode; spoken: string }) {
   const reduced = useReducedMotionSafe();
   const card = useRef<HTMLDivElement>(null);
   const a = useRef(0), from = useRef(0), stop = useRef(() => {});
@@ -54,7 +55,7 @@ function TwoSided({ front, back, label }: { front: ReactNode; back: ReactNode; l
   const face = 'absolute inset-0 flex flex-col justify-between rounded-3xl bg-[#1E1B2E] p-5 text-left';
   return (
     <div className="flex flex-col items-center gap-3">
-      <div ref={drag.ref} role="img" aria-label={label} style={{ width: 216, height: 272, perspective: 900, touchAction: 'pan-y', cursor: 'grab' }} className="select-none">
+      <div ref={drag.ref} aria-hidden data-testid="prize-card" style={{ width: 216, height: 272, perspective: 900, touchAction: 'pan-y', cursor: 'grab' }} className="select-none">
         <div ref={card} className="relative h-full w-full" style={{ transformStyle: 'preserve-3d' }}>
           <div className={face} style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}>{front}</div>
           <div className={face} style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden', transform: 'rotateY(180deg)' }}>{back}</div>
@@ -63,6 +64,7 @@ function TwoSided({ front, back, label }: { front: ReactNode; back: ReactNode; l
       <button type="button" onClick={() => settle((Math.round(a.current / 180) + 1) * 180)} className="h-11 rounded-full bg-[#1E1B2E] px-4 text-[14px] font-semibold text-white">
         {side ? 'Show front' : 'Show back'}
       </button>
+      <p className="sr-only" aria-live="polite">{side ? `Back: ${spoken}` : ''}</p>
     </div>
   );
 }
@@ -95,6 +97,14 @@ function Inner({ onClose, item, facts = [], action }: PrizeInspectorProps) {
   const big = 'font-display text-[34px] font-extrabold leading-[1.05] text-white';
   const small = 'text-[14px] leading-5 text-white/75';
   const ends = item.kind === 'prize' && item.endsAt ? new Date(item.endsAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : '';
+  const rows = [
+    ...(item.kind === 'streak' ? [{ label: 'Reward', value: item.reward }] : []),
+    ...(item.kind === 'prize' && item.valueUsd != null ? [{ label: 'Value', value: `$${item.valueUsd.toLocaleString()}` }] : []),
+    ...(ends ? [{ label: 'Ends', value: ends }] : []),
+    ...facts,
+  ];
+  const details = item.kind === 'prize' ? item.details : undefined;
+  const spoken = [details, ...rows.map((r) => `${r.label}: ${r.value}`)].filter(Boolean).map((t) => String(t).replace(/\.$/, '')).join('. ') || title;
   return (
     <div className="fixed inset-0 z-[100]">
       <div ref={veil} className="absolute inset-0 bg-[#07060E]" onClick={onClose} aria-hidden />
@@ -106,13 +116,14 @@ function Inner({ onClose, item, facts = [], action }: PrizeInspectorProps) {
           <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4">
             <div className="flex justify-center">
               {item.kind === 'gift' && <GiftTurntable giftId={item.giftId} label={title} size={264} buttons />}
-              {item.kind === 'badge' && <TwoSided label={`${title} badge, turnable`} front={<><span className={small}>Badge</span><span className={big}>{title}</span></>} back={<Facts facts={facts} />} />}
-              {item.kind === 'streak' && <TwoSided label={`${title}, turnable`} front={<><span className="font-display text-[112px] font-extrabold leading-none text-white">{item.days}</span><span className="text-[17px] font-semibold text-white">days in a row</span></>} back={<><span className={small}>Reward</span><span className="text-[22px] font-bold leading-7 text-white">{item.reward}</span></>} />}
-              {item.kind === 'prize' && <TwoSided label={`${title}, turnable`} front={<><span className={small}>Prize</span><span className={big}>{item.title}</span></>}
+              {item.kind === 'badge' && <TwoSided spoken={spoken} front={<><span className={small}>Badge</span><span className={big}>{title}</span></>} back={<Facts facts={facts} />} />}
+              {item.kind === 'streak' && <TwoSided spoken={spoken} front={<><span className="font-display text-[112px] font-extrabold leading-none text-white">{item.days}</span><span className="text-[17px] font-semibold text-white">days in a row</span></>} back={<><span className={small}>Reward</span><span className="text-[22px] font-bold leading-7 text-white">{item.reward}</span></>} />}
+              {item.kind === 'prize' && <TwoSided spoken={spoken} front={<><span className={small}>Prize</span><span className={big}>{item.title}</span></>}
                 back={<><span className="text-[16px] leading-6 text-white">{item.details || item.title}</span><span className={small}>{[item.valueUsd != null && `Value $${item.valueUsd.toLocaleString()}`, ends && `Ends ${ends}`].filter(Boolean).join('. ')}</span></>} />}
             </div>
             <h2 className={`${big} mt-7`}>{title}</h2>
-            {facts.length > 0 && <div className="mt-4"><Facts facts={facts} /></div>}
+            {details && <p className="mt-3 text-[16px] leading-6 text-white">{details}</p>}
+            {rows.length > 0 && <div className="mt-4"><Facts facts={rows} /></div>}
             {action && <div className="mt-6">{action}</div>}
           </div>
         </div>
