@@ -53,27 +53,37 @@ async function shelfCreatorIds(userId: string, following: boolean): Promise<stri
   return featured.map((f) => f.creatorId);
 }
 
+/** A still from the recording itself, for shows that never set a cover. */
+function stillFrom(replayUrl: string | null): string | null {
+  const id = /stream\.mux\.com\/([^./?]+)/.exec(replayUrl || '')?.[1];
+  return id ? `https://image.mux.com/${id}/thumbnail.jpg?time=2&width=480&height=854&fit_mode=crop` : null;
+}
+
 async function loadReplays(
   userId: string,
   following: boolean,
   limit: number,
+  // Staff see every recording from everyone, with no cut-off date.
+  everything = false,
 ): Promise<ReplayRow[]> {
-  const creatorIds = await shelfCreatorIds(userId, following);
-  if (creatorIds.length === 0) return [];
+  let allowed: string[] = [];
+  if (!everything) {
+    const creatorIds = await shelfCreatorIds(userId, following);
+    if (creatorIds.length === 0) return [];
 
-  const blocked = await getBlockedCreatorIds(userId);
-  const allowed = creatorIds.filter((id) => !blocked.has(id));
-  if (allowed.length === 0) return [];
+    const blocked = await getBlockedCreatorIds(userId);
+    allowed = creatorIds.filter((id) => !blocked.has(id));
+    if (allowed.length === 0) return [];
+  }
 
   const since = new Date(Date.now() - REPLAY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
   const streams = await prisma.stream.findMany({
     where: {
-      creatorId: { in: allowed },
+      ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since } }),
       status: 'ENDED',
       replayUrl: { not: null },
-      endedAt: { gte: since },
-      // Hidden accounts stay out of every public shelf.
-      creator: { user: { hiddenFromPublic: false } },
+      // Hidden and deleted accounts stay out of every shelf.
+      creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
     },
     orderBy: { endedAt: 'desc' },
     take: 200,
@@ -81,6 +91,7 @@ async function loadReplays(
       id: true,
       title: true,
       endedAt: true,
+      replayUrl: true,
       thumbnailUrl: true,
       creatorId: true,
       creator: {
@@ -94,13 +105,13 @@ async function loadReplays(
   const rows: ReplayRow[] = [];
   for (const s of streams) {
     const used = perCreator.get(s.creatorId) || 0;
-    if (used >= MAX_PER_CREATOR) continue;
+    if (!everything && used >= MAX_PER_CREATOR) continue;
     perCreator.set(s.creatorId, used + 1);
     rows.push({
       streamId: s.id,
       title: s.title,
       endedAt: s.endedAt ? s.endedAt.toISOString() : null,
-      thumbnailUrl: s.thumbnailUrl,
+      thumbnailUrl: s.thumbnailUrl || stillFrom(s.replayUrl),
       creator: {
         creatorId: s.creator?.id ?? s.creatorId,
         username: s.creator?.user?.username ?? null,
@@ -120,14 +131,9 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
     const following = String(req.query.following ?? '1') !== '0';
     const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 24));
 
-    if (!(await isPlus(userId))) {
-      // A locked shelf still shows what's behind it — six real covers beat
-      // an empty state at selling the perk.
-      const preview = (await loadReplays(userId, following, PREVIEW_COUNT)).slice(0, PREVIEW_COUNT);
-      throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED', { preview });
-    }
-
-    const items = await loadReplays(userId, following, limit);
+    // The last 14 days are free for everyone now, so the shelf is too.
+    const staff = req.user!.role === 'ADMIN';
+    const items = await loadReplays(userId, following, staff ? 60 : limit, staff);
 
     // Which ones they've already opened (the shelf dims them).
     const watched = items.length
@@ -198,7 +204,8 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
     const free =
       !!stream.endedAt &&
       stream.endedAt.getTime() >= Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
-    if (!ownReplay && !free && !(userId && (await isPlus(userId)))) {
+    const staff = req.user?.role === 'ADMIN';
+    if (!ownReplay && !free && !staff && !(userId && (await isPlus(userId)))) {
       throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED');
     }
 

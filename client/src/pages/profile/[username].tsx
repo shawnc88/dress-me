@@ -107,6 +107,11 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [tab, setTab] = useState<'reels' | 'lives' | 'posts'>('reels');
   // Lane B4: drives the replays row's locked/unlocked face.
   const { plus: viewerPlus } = usePlus();
+  // Staff can open every recording, however old.
+  const [viewerIsStaff, setViewerIsStaff] = useState(false);
+  useEffect(() => {
+    try { setViewerIsStaff(JSON.parse(localStorage.getItem('user') || '{}')?.role === 'ADMIN'); } catch {}
+  }, []);
   const [showGift, setShowGift] = useState(false);
   const [giftWallKey, setGiftWallKey] = useState(0);
   const [reminded, setReminded] = useState(false);
@@ -652,7 +657,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
         {tab === 'lives' && (
           pastLives.length > 0 ? (
-            <PastLivesGrid lives={pastLives} unlocked={viewerPlus} />
+            <PastLivesGrid lives={pastLives} unlocked={viewerPlus || viewerIsStaff} />
           ) : (
             <div className="text-center py-16">
               <Radio className="w-10 h-10 text-white/10 mx-auto mb-3" />
