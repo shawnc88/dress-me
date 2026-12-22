@@ -18,6 +18,7 @@ import {
 } from '../services/paymentLedger';
 import { handleStripeWebhook } from '../services/stripeEvents';
 import { serializable } from '../utils/serializable';
+import type { Tx } from '../services/paymentLedger';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { notifyGiftReceived } from '../services/notifications';
 import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue'; // 210 threads = $1
@@ -335,6 +336,30 @@ threadRouter.post('/webhook', (req: Request, res: Response, next: NextFunction) 
   handleStripeWebhook(req, res).catch(next);
 });
 
+const GIFT_RESULT = {
+  id: true, giftType: true, threads: true, quantity: true, surface: true, scoreMultiplier: true, holdUntil: true,
+} as const;
+
+/** The gift this attempt already paid for, or null. The same id on a different gift is refused. */
+async function giftForAttempt(
+  db: Pick<Tx, 'gift'>,
+  senderId: string,
+  attemptId: string,
+  want: { giftType: string; quantity: number; streamId?: string; creatorId?: string },
+) {
+  const gift = await db.gift.findUnique({
+    where: { senderId_attemptId: { senderId, attemptId } },
+    select: { ...GIFT_RESULT, streamId: true, creatorId: true },
+  });
+  if (!gift) return null;
+  const same =
+    gift.giftType === want.giftType &&
+    gift.quantity === want.quantity &&
+    (want.streamId ? gift.streamId === want.streamId : gift.creatorId === want.creatorId);
+  if (!same) throw new AppError(409, 'That send was already used for another gift.').withCode('ATTEMPT_REUSED');
+  return gift;
+}
+
 // ─── POST /api/threads/gift ───────────────────────────────────────────────
 // Emits directly to chat after the DB transaction (no client socket needed),
 // so only PAID gifts ever appear. Handles both rails:
@@ -352,6 +377,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
       quantity: z.number().int().optional(),
       giftType: z.string(),
       message: z.string().max(200).optional(),
+      attemptId: z.string().min(8).max(80).optional(),
     }).parse(req.body);
 
     const senderId = req.user!.userId;
@@ -367,6 +393,20 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
       throw new AppError(400, `Quantity must be one of ${GIFT_QUANTITIES.join(', ')}`);
     }
     const cost = unitCost * quantity;
+
+    // Answer a repeat with the first result. Checked before the rules below:
+    // the live may have ended, or the balance run out, since it went through.
+    const { attemptId } = data;
+    const want = { giftType: data.giftType, quantity, streamId: data.streamId, creatorId: data.creatorId };
+    const replay = async () => {
+      const first = attemptId ? await giftForAttempt(prisma, senderId, attemptId, want) : null;
+      if (!first) return false;
+      const me = await prisma.user.findUnique({ where: { id: senderId }, select: { threadBalance: true } });
+      const { streamId: _s, creatorId: _c, ...gift } = first;
+      res.json({ success: true, duplicate: true, balance: me?.threadBalance ?? 0, gift });
+      return true;
+    };
+    if (await replay()) return;
 
     // Entitlement gate BEFORE any balance work — a non-member must never be
     // able to spend Threads on a Plus-only gift.
@@ -447,7 +487,9 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
 
     // Atomic balance check + deduction inside Serializable transaction
     // Prevents race condition where concurrent gifts overdraft balance
-    const { sender, gift } = await serializable(async (tx) => {
+    const sent = await serializable(async (tx) => {
+      // The same attempt may have gone through since the check above.
+      if (attemptId && (await giftForAttempt(tx, senderId, attemptId, want))) return null;
       if (testCoins) await lockKey(tx, buyerLock(senderId));
       const user = await tx.user.findUnique({
         where: { id: senderId },
@@ -483,13 +525,23 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
           scoreMultiplier,
           holdUntil,
           message: data.message,
+          attemptId: attemptId ?? null,
         },
-        select: { id: true, giftType: true, threads: true, quantity: true, surface: true, scoreMultiplier: true, holdUntil: true },
+        select: GIFT_RESULT,
       });
 
       if (testCoins) await flagGiftedShortfall(tx, senderId);
       return { sender: user, gift: created };
+    }).catch((err) => {
+      // Two copies at once: the other one won, and this one was rolled back.
+      if (attemptId && err?.code === 'P2002') return null;
+      throw err;
     });
+    if (!sent) {
+      if (await replay()) return;
+      throw new AppError(409, 'Please try that gift again.');
+    }
+    const { sender, gift } = sent;
 
     // Persist gift message in chat history (only when there IS a stream —
     // an off-live gift is a chat-less record).

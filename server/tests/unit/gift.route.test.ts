@@ -48,6 +48,7 @@ vi.mock('../../src/utils/prisma', () => {
     },
     gift: {
       create: h.giftCreate,
+      findUnique: vi.fn(async () => null),
       aggregate: vi.fn(async () => ({ _sum: { threads: 0 } })),
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
