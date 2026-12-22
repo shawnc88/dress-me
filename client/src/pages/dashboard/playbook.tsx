@@ -158,7 +158,7 @@ export default function PlaybookPage() {
           </>
         )}
       </div>
-      <GlassBottomSheet open={!!editing} onClose={() => setEditing(null)} title="Change this" maxHeight="85vh">
+      <GlassBottomSheet open={!!editing} onClose={() => setEditing(null)} title="Change this" maxHeight="85vh" locked={saving}>
         <label htmlFor={`${id}-t`} className="t-name block pb-2">Title</label>
         <input id={`${id}-t`} value={title} maxLength={100} onChange={(e) => { setTitle(e.target.value); setSaveError(''); }}
           aria-invalid={saveError ? true : undefined} aria-describedby={saveError ? `${id}-e` : undefined} className="input-field !bg-ink-800" />

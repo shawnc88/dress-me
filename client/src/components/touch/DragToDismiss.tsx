@@ -5,9 +5,9 @@ import { springDone, stepSpring } from '@/lib/touch/physics';
 import { useTouchDrag } from '@/lib/touch/useTouchDrag';
 import { useReducedMotionSafe } from '@/lib/touch/useReducedMotionSafe';
 
-export interface DragToDismissProps { onDismiss: () => void; axis?: 'y' | 'x'; backdropRef?: RefObject<HTMLElement>; children: ReactNode }
+export interface DragToDismissProps { onDismiss: () => void; axis?: 'y' | 'x'; backdropRef?: RefObject<HTMLElement>; /** Give it a size, and the content fills it. */ className?: string; children: ReactNode }
 /** Extra to the close button and Escape, which the viewer keeps. */
-export default function DragToDismiss({ onDismiss, axis = 'y', backdropRef, children }: DragToDismissProps) {
+export default function DragToDismiss({ onDismiss, axis = 'y', backdropRef, className, children }: DragToDismissProps) {
   const reduced = useReducedMotionSafe();
   const inner = useRef<HTMLDivElement>(null);
   const p = useRef(0), stop = useRef(() => {});
@@ -25,6 +25,7 @@ export default function DragToDismiss({ onDismiss, axis = 'y', backdropRef, chil
   };
   useEffect(() => () => stop.current(), []);
   const drag = useTouchDrag({
+    canStart: () => (window.visualViewport?.scale ?? 1) < 1.01, // zoomed in: the finger looks around
     accept: (dx, dy) => (axis === 'y' ? Math.abs(dy) > Math.abs(dx) : Math.abs(dx) > Math.abs(dy)),
     onStart: () => stop.current(),
     onMove: (i) => put(axis === 'y' ? i.dy : i.dx),
@@ -35,5 +36,5 @@ export default function DragToDismiss({ onDismiss, axis = 'y', backdropRef, chil
     },
     onCancel: () => { if (p.current) go(0, 0); },
   });
-  return <div ref={drag.ref} className="relative" style={{ touchAction: axis === 'y' ? 'pan-x' : 'pan-y' }}><div ref={inner}>{children}</div></div>;
+  return <div ref={drag.ref} className={className ?? 'relative'} style={{ touchAction: axis === 'y' ? 'pan-x pinch-zoom' : 'pan-y pinch-zoom' }}><div ref={inner} className={className && 'h-full'}>{children}</div></div>;
 }

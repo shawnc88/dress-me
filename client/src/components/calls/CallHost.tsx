@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Phone, PhoneOff, SwitchCamera, Video, VideoOff } from 'lucide-react';
 import type { Room } from 'livekit-client';
+import { DockablePiece } from '@/components/touch';
 import { connectSocket } from '@/utils/socket';
 import { apiFetch } from '@/utils/api';
 import { CallInfo, CallKind, CallPerson, clock, onStartCall, playHangup, startRing } from '@/lib/calls';
+
+const TILE = { w: 104, h: 152 };
 
 /**
  * The whole call experience, mounted once above every page: it listens for an
@@ -101,7 +104,8 @@ export function CallHost() {
   const facingRef = useRef<'user' | 'environment'>('user');
   const leftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const localVideoRef = useRef<HTMLVideoElement>(null);
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const tileBounds = useRef<HTMLDivElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const audioSinkRef = useRef<HTMLDivElement>(null);
 
@@ -157,6 +161,12 @@ export function CallHost() {
     const track = room.localParticipant.getTrackPublication(Track.Source.Camera)?.videoTrack;
     if (track) track.attach(el);
   }, []);
+
+  /** The tile loads on its own, so it may arrive after the camera is already on. */
+  const setLocalVideo = useCallback((el: HTMLVideoElement | null) => {
+    localVideoRef.current = el;
+    if (el) showLocalVideo();
+  }, [showLocalVideo]);
 
   /** Join the call's room and start sending the mic (and camera for video). */
   const joinRoom = useCallback(async (wsUrl: string, token: string, kind: CallKind) => {
@@ -475,17 +485,28 @@ export function CallHost() {
             <div className="absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/70 to-transparent" aria-hidden />
           )}
 
-          {/* My camera: small corner tile. */}
-          {camOn && s.phase !== 'incoming' && (
-            <div className="absolute right-4 z-10 w-[104px] h-[152px] rounded-2xl overflow-hidden border border-white/20 bg-ink-900 shadow-2xl safe-area-pt" style={{ top: 12 }}>
-              <video
-                ref={localVideoRef}
-                autoPlay
-                playsInline
-                muted
-                className="w-full h-full object-cover"
-                style={{ transform: mirrored ? 'scaleX(-1)' : undefined }}
-              />
+          {/* My camera: small tile, dragged to any corner. It stays mounted for the whole call and is
+              only hidden while the camera is off. The box keeps it off the notch and the controls. */}
+          {s.phase !== 'incoming' && (
+            <div
+              ref={tileBounds}
+              className="pointer-events-none absolute inset-x-1 z-20"
+              style={{ top: 'env(safe-area-inset-top, 0px)', bottom: 'calc(env(safe-area-inset-bottom, 0px) + 120px)' }}
+            >
+              <div className={camOn ? 'pointer-events-auto' : 'hidden'}>
+                <DockablePiece id="call-camera" label="Your camera" size={TILE} bounds={tileBounds} nudge={{ tl: { x: 0, y: 56 } }}>
+                  <div className="h-full w-full overflow-hidden rounded-2xl border border-white/20 bg-ink-900">
+                    <video
+                      ref={setLocalVideo}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full h-full object-cover"
+                      style={{ transform: mirrored ? 'scaleX(-1)' : undefined }}
+                    />
+                  </div>
+                </DockablePiece>
+              </div>
             </div>
           )}
 

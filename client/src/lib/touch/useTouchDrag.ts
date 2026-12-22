@@ -16,6 +16,8 @@ export interface DragOptions {
   holdScroll?: (dx: number, dy: number) => boolean;
   /** Return false at touch down to ignore it (for example, a sheet body that is scrolled). */
   canStart?: (e: PointerEvent) => boolean;
+  /** Links and buttons inside may start a drag too, for lists made of them. Fields still win. A tap still reaches them. */
+  overLinks?: boolean;
   onPress?: () => void;
   onStart?: (i: DragInfo) => void;
   onMove?: (i: DragInfo) => void;
@@ -26,6 +28,15 @@ export interface DragOptions {
   onCancel?: () => void;
 }
 const CONTROL = 'button,a[href],input,textarea,select,[contenteditable="true"],[role="slider"],[data-touch-ignore]';
+
+const FIELD = 'input,textarea,select,[contenteditable="true"],[role="slider"],[data-touch-ignore]';
+
+/** The browser may still report a click where a drag was let go. It was not a tap on whatever is there. */
+function swallowClick() {
+  const stop = (e: Event) => { e.stopPropagation(); e.preventDefault(); };
+  window.addEventListener('click', stop, true);
+  setTimeout(() => window.removeEventListener('click', stop, true), 0);
+}
 
 let tapped: Event | null = null; // one tap has one receiver, the innermost piece
 
@@ -56,7 +67,7 @@ export function useTouchDrag(options: DragOptions) {
     let id: number | null = null, dragging = false, x0 = 0, y0 = 0, t0 = 0, slop = SLOP, claimed = false, tx = 0, ty = 0, lastX = 0, lastY = 0;
 
     const isMine = (target: EventTarget | null) => {
-      const c = (target as Element | null)?.closest?.(CONTROL);
+      const c = (target as Element | null)?.closest?.(opt.current.overLinks ? FIELD : CONTROL);
       return !c || c === el || !el.contains(c);
     };
     const info = (x: number, y: number, t: number): DragInfo => ({ x, y, dx: x - x0, dy: y - y0, t, ...vel.get(t) });
@@ -97,7 +108,7 @@ export function useTouchDrag(options: DragOptions) {
       vel.add(e.clientX, e.clientY, e.timeStamp);
       const i = info(e.clientX, e.clientY, e.timeStamp);
       end();
-      if (was) opt.current.onEnd?.(i);
+      if (was) { swallowClick(); opt.current.onEnd?.(i); }
       else { opt.current.onCancel?.(); if (opt.current.onTap && tapped !== ev && e.timeStamp - t0 <= TAP_MS) { tapped = ev; opt.current.onTap(); } }
     };
     const WINDOW_EVENTS: [string, (e: Event) => void][] = [

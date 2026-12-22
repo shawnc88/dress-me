@@ -10,14 +10,15 @@ export interface PullToRefreshProps {
   disabled?: boolean;
   /** True when the list is at the very top. Defaults to the page, which this app scrolls on <body>. */
   atTop?: () => boolean;
+  className?: string;
   children: ReactNode;
 }
 /** Lists only. Not for Home, live rooms or message threads. */
-export default function PullToRefresh({ onRefresh, disabled, atTop = () => Math.max(window.scrollY, document.body.scrollTop) <= 0, children }: PullToRefreshProps) {
+export default function PullToRefresh({ onRefresh, disabled, atTop = () => Math.max(window.scrollY, document.body.scrollTop) <= 0, className = '', children }: PullToRefreshProps) {
   const reduced = useReducedMotionSafe();
   const list = useRef<HTMLDivElement>(null);
   const y = useRef(0), busy = useRef(false), stop = useRef(() => {});
-  const top = useRef(atTop); top.current = atTop;
+  const top = useRef(atTop); top.current = () => !disabled && atTop();
   const [text, setText] = useState('');
   const put = (n: number) => { y.current = n; if (list.current) list.current.style.transform = n ? `translate3d(0,${n}px,0)` : ''; };
   const go = (to: number) => {
@@ -34,6 +35,7 @@ export default function PullToRefresh({ onRefresh, disabled, atTop = () => Math.
   };
   const drag = useTouchDrag({
     disabled,
+    overLinks: true, // these lists are made of links
     canStart: (e) => e.pointerType === 'touch' && !busy.current && top.current(),
     accept: (dx, dy) => dy > Math.abs(dx) * 1.2,
     onStart: () => stop.current(),
@@ -47,12 +49,14 @@ export default function PullToRefresh({ onRefresh, disabled, atTop = () => Math.
   const set = useCallback((n: HTMLDivElement | null) => {
     drag.ref(n);
     if (!n) return;
-    let y0 = 0, ok = false;
-    n.addEventListener('touchstart', (e) => { y0 = e.touches[0].clientY; ok = top.current(); }, { passive: true, capture: true });
-    n.addEventListener('touchmove', (e) => { if (ok && e.cancelable && e.touches[0].clientY > y0) e.preventDefault(); }, { passive: false });
+    let x0 = 0, y0 = 0, ok = false;
+    n.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; ok = top.current(); }, { passive: true, capture: true });
+    n.addEventListener('touchmove', (e) => {
+      if (ok && e.cancelable && e.touches[0].clientY - y0 > Math.abs(e.touches[0].clientX - x0)) e.preventDefault();
+    }, { passive: false });
   }, [drag.ref]);
   return (
-    <div ref={set} className="relative overflow-hidden">
+    <div ref={set} className={`relative overflow-hidden ${className}`}>
       <p role="status" className="absolute inset-x-0 top-0 grid h-11 place-items-center text-[14px] text-white/75">{text}</p>
       <div ref={list} className="relative">{children}</div>
     </div>

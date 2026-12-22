@@ -150,7 +150,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
   // Its own layer on the page: it opens from inside sheets and the room's strip.
   return createPortal(
     <div className="relative z-[9999]">
-      <GlassBottomSheet open={open} onClose={onClose} title={`Add ${CURRENCY.many}`} maxHeight="92vh">
+      <GlassBottomSheet open={open} onClose={onClose} title={`Add ${CURRENCY.many}`} maxHeight="92vh" locked={purchasing}>
         <p className="text-body tabular-nums text-secondary">You have {currencyAmount(currentBalance)}</p>
 
         <div role="radiogroup" aria-label={`How many ${CURRENCY.many}`} className="mt-2">

@@ -89,7 +89,7 @@ export function ReelComments({ open, reelId, onClose, onAdded }: ReelCommentsPro
   );
 
   return (
-    <GlassBottomSheet open={open} onClose={onClose} title="Comments" maxHeight="70vh" footer={composer}>
+    <GlassBottomSheet open={open} onClose={onClose} title="Comments" maxHeight="70vh" locked={sending} footer={composer}>
       <div className="min-h-[168px]">
         {failed && !comments ? (
           <EmptyLine title="Comments didn't load." action={{ label: 'Try again', onClick: () => setTries((n) => n + 1) }} className="!pt-3" />

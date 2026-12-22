@@ -1,8 +1,8 @@
 # Touch pieces
 
-Gifts, prizes and panels you can move with a finger. Wired so far: gift sending, the throw, the turntables and landed gifts. The rest of the table is not. See it at `/dev/touch` in `npm run dev` (404 in production).
+Gifts, prizes and panels you can move with a finger. Everything in the table is wired except the rows marked "not wired". See it at `/dev/touch` in `npm run dev` (404 in production).
 
-Import from `@/components/touch`. Everything heavy is lazy. Never import `TouchCanvas` directly: it pulls in three.
+Import from `@/components/touch`. Everything heavy is lazy. A piece that wraps content already on screen (`PullToRefresh`, `DragToDismiss`, `DockablePiece` in the camera room) is imported from its own file, so the content never waits for it or remounts. Never import `TouchCanvas` directly: it pulls in three.
 
 ## Sending a gift
 Every gift goes through `guardFor(recipientId).run(...)` and `lib/giftSend.ts` `postGift`, which passes `attemptId` and gives up after 12 s. The server keeps the id unique per sender and answers a repeat with the first result and `duplicate: true`. Do not call `/api/threads/gift` any other way.
@@ -25,24 +25,22 @@ What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, 
 - Pulling down on the gift is left to the page or sheet, so a scrolling tray is fine.
 
 ## Where each piece goes
-Files marked * are planned in the redesign and are not on this branch.
-
 | Piece | Screen | Component |
 |---|---|---|
-| `GiftTurntable`, `ThrowToSend` | `pages/stream/[id].tsx`, gifts view | selected gift in `components/video/GiftPanel.tsx`; `stageRef` is the picture in `components/stage/Stage.tsx`* |
+| `GiftTurntable`, `ThrowToSend` | `pages/stream/[id].tsx`, gifts view | selected gift in `components/video/GiftPanel.tsx`; `stageRef` is the picture in `components/stage/Stage.tsx` |
 | `GiftTurntable` only | profile, replay | `components/gift/OffStageGiftSheet.tsx` (no stage to throw to) |
-| `LandedGifts` | `pages/stream/[id].tsx` | `onFloor` of `Stage`, also in `HostRoom`. `hooks/useLandedGifts.ts` feeds it. Feed it `gift-received` events only. `floorInset={45}` when `PeopleEdge`* shows faces, `paused` while a big gift plays, `displayOnly` for the host. Shows one row (6 at 320 px, 8 at 390); the "8 gifts" button lists who sent them |
-| `PrizeInspector` gift | `pages/profile/[username].tsx`, `pages/replay/[id].tsx` | `components/gift/GiftWall.tsx`; opens on top, the locked profile layout does not move |
-| `PrizeInspector` streak | app frame | `components/ui/StreakBanner.tsx`; it hides after 4 s, so keep it while open |
-| `PrizeInspector` badge | `pages/profile/index.tsx`, `pages/settings/plus.tsx` | `VipBadge`, `PlusCard`. Streak badges need a home first |
-| `PrizeInspector` prize | `pages/giveaways.tsx` | each giveaway card; entering stays its own free button |
-| `DockablePiece` camera | any screen during a call | `components/calls/CallHost.tsx` own-camera tile. Wire this first |
-| `DockablePiece` camera | `pages/suite/[streamId].tsx` | `components/suite/MultiGuestLiveLayout.tsx`, one-guest layout only |
-| `DockablePiece` goal | `pages/stream/[id].tsx` | `components/stream/GiftGoalBar.tsx`, `corners={['tl','bl']}` |
-| `FloatingLive` | `pages/_app.tsx` | later: needs one app-level owner of the video |
-| `HostStickers` | `pages/dashboard/go-live.tsx` | `components/creator/HostRoom.tsx`*; later: viewers cannot see stickers until a server event exists |
-| `useSheetDrag` | everywhere | `components/ui/GlassBottomSheet.tsx`; `locked` while text is unsaved or a payment runs |
-| `PullToRefresh` | Messages, Search | `MessagesInboxPanel.tsx`, `pages/search.tsx`. Not Home, live rooms or threads |
+| `LandedGifts` | `pages/stream/[id].tsx` | `onFloor` of `Stage`, also in `HostRoom`. `hooks/useLandedGifts.ts` feeds it. Feed it `gift-received` events only. `floorInset={45}` when `PeopleEdge` shows faces, `paused` while a big gift plays, `displayOnly` for the host. Shows one row (6 at 320 px, 8 at 390); the "8 gifts" button lists who sent them |
+| `PrizeInspector` gift | `pages/profile/[username].tsx`, `pages/replay/[id].tsx` | `components/gift/GiftWall.tsx`, tap a gift; opens on top, the locked profile layout does not move |
+| `PrizeInspector` streak | app frame | not wired: `components/ui/StreakBanner.tsx`; it hides after 4 s, so keep it while open |
+| `PrizeInspector` badge | `pages/profile/index.tsx`, `pages/settings/plus.tsx` | "Plus" on `PlusCard`, the Gold badge row, and your own membership badge on a creator's profile. Other people's badges are not tappable. Streak badges need a home first |
+| `PrizeInspector` prize | `pages/giveaways.tsx` | "Look at the prize" on each giveaway; entering stays its own free button |
+| `DockablePiece` camera | any screen during a call | `components/calls/CallHost.tsx` own-camera tile; hidden, not removed, while the camera is off |
+| `DockablePiece` camera | `pages/suite/[streamId].tsx` | `components/suite/MultiGuestLiveLayout.tsx`, when you and one other person are on camera. With 1, 3 or 4 people `fill` puts the same element in the grid |
+| `DockablePiece` goal | `pages/stream/[id].tsx` | not wired: `components/stream/GiftGoalBar.tsx`, `corners={['tl','bl']}` |
+| `FloatingLive` | `pages/_app.tsx` | not wired: needs one app-level owner of the video |
+| `HostStickers` | `pages/dashboard/go-live.tsx` | not wired: `components/creator/HostRoom.tsx`; viewers cannot see stickers until a server event exists |
+| `useSheetDrag` | everywhere | `components/ui/GlassBottomSheet.tsx`. Pass `locked` while a payment or save runs. Typed text locks it by itself; `keepsText` turns that off where the text survives closing |
+| `PullToRefresh` | Messages, Search | `MessagesInboxPanel.tsx`, `pages/search.tsx`. Not Home (so not the inbox inside the home pager), live rooms or threads |
 | `DragToDismiss` | profile photos | `components/ui/ImageLightbox.tsx`; keep its close button and Escape |
 | `Pressable` | new custom tiles | not `.q-btn`, which already presses |
 

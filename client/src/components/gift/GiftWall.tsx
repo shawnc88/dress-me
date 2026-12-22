@@ -10,6 +10,7 @@ import { currencyAmount } from '@/lib/currency';
 import { firstName } from '@/lib/shows';
 import { authHeaders } from '@/utils/api';
 import { GiftArt } from './GiftArt';
+import { PrizeInspector } from '@/components/touch';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -42,6 +43,7 @@ export default function GiftWall({
 }) {
   const [data, setData] = useState<GiftWallData | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [look, setLook] = useState<{ giftType: string; count: number } | null>(null);
 
   useEffect(() => {
     if (!username) return;
@@ -80,9 +82,12 @@ export default function GiftWall({
       {(data?.topGifts || []).length > 0 && (
         <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1">
           {data!.topGifts.slice(0, 3).map((g) => (
-            <li key={g.giftType} className="flex items-center gap-1.5 text-body tabular-nums text-primary">
-              <GiftArt id={g.giftType} size={28} />
-              {g.count.toLocaleString()} {pluralLabel(g.giftType, g.count)}
+            <li key={g.giftType} className="flex">
+              {/* The negative margin gives a 44 px touch area without moving the row. */}
+              <button type="button" onClick={() => setLook(g)} aria-haspopup="dialog" className="-my-2 flex items-center gap-1.5 py-2 text-body tabular-nums text-primary active:opacity-60">
+                <GiftArt id={g.giftType} size={28} />
+                {g.count.toLocaleString()} {pluralLabel(g.giftType, g.count)}
+              </button>
             </li>
           ))}
         </ul>
@@ -101,6 +106,18 @@ export default function GiftWall({
             );
           })}
         </ol>
+      )}
+
+      {look && (
+        <PrizeInspector
+          open
+          onClose={() => setLook(null)}
+          item={{ kind: 'gift', giftId: look.giftType }}
+          facts={[
+            { label: `Sent to ${first} this week`, value: look.count.toLocaleString() },
+            { label: 'Cost', value: currencyAmount(getGift(look.giftType).cost) },
+          ]}
+        />
       )}
     </section>
   );

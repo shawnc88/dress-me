@@ -187,7 +187,7 @@ export default function Dashboard() {
       <GlassBottomSheet open={sheet === 'impact'} onClose={() => setSheet(null)} title="Double Impact" maxHeight="80vh">
         {prime && prime !== 'failed' && <DoubleImpactSetting value={prime} onChange={setPrime} />}
       </GlassBottomSheet>
-      <GlassBottomSheet open={sheet === 'end'} onClose={() => setSheet(null)} title="End your show?">
+      <GlassBottomSheet open={sheet === 'end'} onClose={() => setSheet(null)} title="End your show?" locked={ending}>
         <p className={`pb-5 text-body ${endError ? 'text-live' : 'text-secondary'}`} role={endError ? 'alert' : undefined}>{endError || 'It ends for everyone in the room.'}</p>
         <div className="flex flex-wrap gap-3">
           <button type="button" onClick={() => setSheet(null)} className="q-btn q-btn-quiet q-btn-lg flex-1">Keep going</button>

@@ -217,7 +217,7 @@ export default function OffStageGiftSheet({
       {createPortal(
         <div className="relative z-[70]">
           {/* Buying takes this sheet's place, then hands back to it. */}
-          <GlassBottomSheet open={open && !showBuy} onClose={close} title={title} maxHeight="92vh">
+          <GlassBottomSheet open={open && !showBuy} onClose={close} title={title} maxHeight="92vh" locked={sending || noteState === 'sending'}>
             {isLive ? (
               <>
                 <div className="flex items-center gap-3 pb-1 pt-1">

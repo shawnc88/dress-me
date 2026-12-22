@@ -119,7 +119,7 @@ export default function SubscriptionDashboard() {
           </>
         )}
       </div>
-      <GlassBottomSheet open={!!editing} onClose={() => setEditing(null)} title={editing ? `${nameOf(editing.name)} price` : undefined} maxHeight="80vh">
+      <GlassBottomSheet open={!!editing} onClose={() => setEditing(null)} title={editing ? `${nameOf(editing.name)} price` : undefined} maxHeight="80vh" locked={saving}>
         <label htmlFor={`${id}-p`} className="t-name block pb-2">Dollars a month</label>
         <input id={`${id}-p`} type="text" inputMode="decimal" value={price} onChange={(e) => { setPrice(e.target.value.replace(/[^\d.]/g, '')); setPriceError(''); }}
           aria-invalid={priceError ? true : undefined} aria-describedby={priceError ? `${id}-e` : undefined} className="input-field !bg-ink-800 tabular-nums" />

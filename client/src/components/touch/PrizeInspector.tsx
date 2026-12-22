@@ -9,10 +9,11 @@ import { getGift } from '@/lib/liveEffects/catalog';
 import GiftTurntable from './GiftTurntable';
 import { useSheetDrag } from './useSheetDrag';
 import { portalRoot } from './portalRoot';
+import PlusBadge from '@/components/plus/PlusBadge';
 
 export type PrizeItem =
   | { kind: 'gift'; giftId: string }
-  | { kind: 'badge'; badge: 'plus' | 'vip' | 'streak_7' | 'streak_30' }
+  | { kind: 'badge'; badge: 'plus' | 'vip' | 'supporter' | 'elite' | 'inner_circle' | 'streak_7' | 'streak_30' }
   | { kind: 'streak'; days: number; reward: string }
   | { kind: 'prize'; title: string; details?: string; valueUsd?: number; endsAt?: string };
 export interface PrizeInspectorProps {
@@ -23,7 +24,7 @@ export interface PrizeInspectorProps {
   facts?: { label: string; value: string }[];
   action?: ReactNode;
 }
-const BADGE = { plus: 'Plus', vip: 'VIP', streak_7: '7-day streak', streak_30: '30-day streak' };
+const BADGE = { plus: 'Plus', vip: 'VIP', supporter: 'Supporter', elite: 'Elite', inner_circle: 'Inner Circle', streak_7: '7-day streak', streak_30: '30-day streak' };
 export const titleOf = (i: PrizeItem) =>
   i.kind === 'gift' ? getGift(i.giftId).label : i.kind === 'badge' ? BADGE[i.badge] : i.kind === 'streak' ? `${i.days}-day streak` : i.title;
 
@@ -116,7 +117,7 @@ function Inner({ onClose, item, facts = [], action }: PrizeInspectorProps) {
           <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4">
             <div className="flex justify-center">
               {item.kind === 'gift' && <GiftTurntable giftId={item.giftId} label={title} size={264} buttons />}
-              {item.kind === 'badge' && <TwoSided spoken={spoken} front={<><span className={small}>Badge</span><span className={big}>{title}</span></>} back={<Facts facts={facts} />} />}
+              {item.kind === 'badge' && <TwoSided spoken={spoken} front={<>{item.badge === 'plus' ? <PlusBadge size="xl" title="" /> : <span className={small}>Badge</span>}<span className={big}>{title}</span></>} back={<Facts facts={facts} />} />}
               {item.kind === 'streak' && <TwoSided spoken={spoken} front={<><span className="font-display text-[112px] font-extrabold leading-none text-white">{item.days}</span><span className="text-[17px] font-semibold text-white">days in a row</span></>} back={<><span className={small}>Reward</span><span className="text-[22px] font-bold leading-7 text-white">{item.reward}</span></>} />}
               {item.kind === 'prize' && <TwoSided spoken={spoken} front={<><span className={small}>Prize</span><span className={big}>{item.title}</span></>}
                 back={<><span className="text-[16px] leading-6 text-white">{item.details || item.title}</span><span className={small}>{[item.valueUsd != null && `Value $${item.valueUsd.toLocaleString()}`, ends && `Ends ${ends}`].filter(Boolean).join('. ')}</span></>} />}

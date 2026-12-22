@@ -11,6 +11,8 @@ import {
 } from '@livekit/components-react';
 import { Track, ConnectionState, RoomEvent, DisconnectReason, createLocalTracks } from 'livekit-client';
 import { MicOff, VolumeX } from 'lucide-react';
+// Straight from the file: my picture must keep one element from the start. This screen is already lazy.
+import DockablePiece from '@/components/touch/DockablePiece';
 import { Face } from '@/components/ui/Face';
 import { SuiteControlBar } from './SuiteControlBar';
 import { SuiteChatOverlay } from './SuiteChatOverlay';
@@ -100,6 +102,7 @@ function SuiteRoomInner({
   const [tracksPublished, setTracksPublished] = useState(false);
   const [audioEnabled, setAudioEnabled] = useState(false);
   const publishedRef = useRef(false);
+  const tileBounds = useRef<HTMLDivElement>(null);
 
   // Resume audio context on user interaction (browser autoplay policy)
   const enableAudio = useCallback(() => {
@@ -235,6 +238,10 @@ function SuiteRoomInner({
   }
 
   const totalOnScreen = (hostEntry ? 1 : 0) + guestEntries.length;
+  const tiles = placeTiles(hostEntry, guestEntries);
+  const me = role === 'audience' ? null : localParticipant.identity;
+  const mine = tiles.find((t) => t.entry.identity === me);
+  const pip = !!mine && tiles.length === 2 && totalOnScreen === 2;
 
   return (
     <div className="fixed inset-0 z-10 mx-auto flex max-w-[430px] flex-col bg-ground text-primary">
@@ -244,81 +251,26 @@ function SuiteRoomInner({
           <p className="absolute inset-0 flex items-center justify-center text-body text-secondary">Nobody is on camera yet.</p>
         )}
 
-        {/* Layout: 1 person = full screen, 2 = split, 3 = 1 big + 2 small, 4 = 2x2 grid */}
-        {totalOnScreen === 1 && (
-          <div className="absolute inset-0">
-            <ParticipantTile
-              entry={hostEntry || guestEntries[0]}
-              isHost={!!hostEntry}
-              className="w-full h-full"
-            />
-          </div>
-        )}
+        {/* 1 person = full screen, 2 = split, 3 = 1 big + 2 small, 4 = 2x2. One flat list keyed by
+            person, so a picture that is already playing never restarts when someone joins or leaves. */}
+        {tiles.filter((t) => t.entry.identity !== me).map((t) => (
+          <ParticipantTile key={t.entry.identity} entry={t.entry} isHost={t.isHost} className="!absolute" style={pip ? FULL : t.box} />
+        ))}
 
-        {totalOnScreen === 2 && (
-          <div className="absolute inset-0 flex flex-col gap-0.5">
-            {hostEntry && (
-              <ParticipantTile
-                entry={hostEntry}
-                isHost={true}
-                className="w-full h-1/2"
-              />
-            )}
-            {guestEntries.slice(0, hostEntry ? 1 : 2).map((entry, i) => (
-              <ParticipantTile
-                key={entry.identity}
-                entry={entry}
-                isHost={false}
-                className="w-full h-1/2"
-              />
-            ))}
-          </div>
-        )}
-
-        {totalOnScreen === 3 && (
-          <div className="absolute inset-0 flex flex-col gap-0.5">
-            {/* Host gets 60% height */}
-            {hostEntry && (
-              <ParticipantTile
-                entry={hostEntry}
-                isHost={true}
-                className="w-full"
-                style={{ height: '60%' }}
-              />
-            )}
-            {/* Guests share remaining 40% */}
-            <div className="flex gap-0.5" style={{ height: hostEntry ? '40%' : '100%' }}>
-              {guestEntries.slice(0, 2).map((entry) => (
-                <ParticipantTile
-                  key={entry.identity}
-                  entry={entry}
-                  isHost={false}
-                  className="w-1/2 h-full"
-                />
-              ))}
+        {/* On camera with one other person: they fill the picture and mine is a tile to drag to any corner. */}
+        <div
+          ref={tileBounds}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20"
+          style={{ top: pip ? 'calc(env(safe-area-inset-top, 0px) + 51px)' : 0 }}
+        >
+          {mine && (
+            <div className="pointer-events-auto">
+              <DockablePiece id="suite-camera" label="Your camera" size={TILE} bounds={tileBounds} insets={DOCK_INSETS} fill={pip ? undefined : mine.box}>
+                <ParticipantTile entry={mine.entry} isHost={mine.isHost} small={pip} className="h-full w-full" />
+              </DockablePiece>
             </div>
-          </div>
-        )}
-
-        {totalOnScreen >= 4 && (
-          <div className="absolute inset-0 grid grid-cols-2 grid-rows-2 gap-0.5">
-            {hostEntry && (
-              <ParticipantTile
-                entry={hostEntry}
-                isHost={true}
-                className="w-full h-full"
-              />
-            )}
-            {guestEntries.slice(0, 3).map((entry) => (
-              <ParticipantTile
-                key={entry.identity}
-                entry={entry}
-                isHost={false}
-                className="w-full h-full"
-              />
-            ))}
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="scrim-top" />
         <div className="absolute inset-x-4 z-30 flex min-h-[44px] items-center justify-between text-[#fff]" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
@@ -347,6 +299,28 @@ function SuiteRoomInner({
   );
 }
 
+interface TileEntry { identity: string; name?: string; video?: any; audio?: any }
+interface PlacedTile { entry: TileEntry; isHost: boolean; box: React.CSSProperties }
+const TILE = { w: 104, h: 152 };
+const DOCK_INSETS = { bottom: 44 }; // clear of the other person's name
+const FULL: React.CSSProperties = { left: 0, top: 0, width: '100%', height: '100%' };
+const HALF = 'calc(50% - 1px)';
+
+/** Who is shown and where, 2 px apart. */
+function placeTiles(host: TileEntry | null, guests: TileEntry[]): PlacedTile[] {
+  const total = (host ? 1 : 0) + guests.length;
+  const all = [...(host ? [{ entry: host, isHost: true }] : []), ...guests.map((entry) => ({ entry, isHost: false }))];
+  const at = (boxes: React.CSSProperties[]) => boxes.flatMap((b, i) => (all[i] ? [{ ...all[i], box: { position: 'absolute' as const, ...b } }] : []));
+  if (total <= 1) return at([FULL]);
+  if (total === 2) return at([{ left: 0, top: 0, width: '100%', height: HALF }, { left: 0, bottom: 0, width: '100%', height: HALF }]);
+  if (total === 3) {
+    if (!host) return at([{ left: 0, top: 0, width: HALF, height: '100%' }, { right: 0, top: 0, width: HALF, height: '100%' }]);
+    const low = { bottom: 0, width: HALF, height: 'calc(40% - 1px)' };
+    return at([{ left: 0, top: 0, width: '100%', height: 'calc(60% - 1px)' }, { left: 0, ...low }, { right: 0, ...low }]);
+  }
+  return at([{ left: 0, top: 0 }, { right: 0, top: 0 }, { left: 0, bottom: 0 }, { right: 0, bottom: 0 }].slice(0, host ? 4 : 3).map((b) => ({ ...b, width: HALF, height: HALF })));
+}
+
 function isTrackReady(trackRef: any): boolean {
   if (!trackRef) return false;
   // Must have a real publication with a real track (not a placeholder)
@@ -360,11 +334,14 @@ function isTrackReady(trackRef: any): boolean {
 function ParticipantTile({
   entry,
   isHost,
+  small = false,
   className = '',
   style,
 }: {
   entry: { identity: string; name?: string; video?: any; audio?: any };
   isHost: boolean;
+  /** My own movable tile: no name on it, only whether I am muted. */
+  small?: boolean;
   className?: string;
   style?: React.CSSProperties;
 }) {
@@ -382,6 +359,9 @@ function ParticipantTile({
       )}
       {hasAudio && <AudioTrack trackRef={entry.audio} />}
 
+      {small ? !hasAudio && (
+        <span className="pointer-events-none absolute bottom-2 right-2 z-10 rounded-full bg-[rgb(7_6_14/.58)] p-1.5 text-[#fff]"><MicOff aria-label="Muted" className="h-4 w-4" strokeWidth={2.2} /></span>
+      ) : (
       <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex">
         <span className="flex min-w-0 items-center gap-1.5 rounded-full bg-[rgb(7_6_14/.58)] px-3 py-1 text-[#fff]">
           <span className="truncate text-body font-[650]">{name}</span>
@@ -389,6 +369,7 @@ function ParticipantTile({
           {!hasAudio && <MicOff aria-label="Muted" className="h-4 w-4 flex-none" strokeWidth={2.2} />}
         </span>
       </div>
+      )}
     </div>
   );
 }

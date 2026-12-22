@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { Play, Radio, Search, X } from 'lucide-react';
+// Straight from the file: the results must not wait for a lazy wrapper.
+import PullToRefresh from '@/components/touch/PullToRefresh';
 import { count } from '@/components/home/ClipApron';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
@@ -112,12 +114,13 @@ export default function SearchRoute() {
   const fieldRef = useRef<HTMLInputElement>(null);
   const still = useReducedMotion();
 
-  const search = useCallback(async (q: string) => {
+  /** Both say whether they reached the server, for a pull to refresh. */
+  const search = useCallback(async (q: string): Promise<boolean> => {
     setLoading(true);
     setError('');
     try {
       const data = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
-      if (queryRef.current !== q) return;
+      if (queryRef.current !== q) return true;
       setError('');
       setUsers(data.users || []);
       // With no search typed, the grid belongs to the browse request, which
@@ -125,27 +128,35 @@ export default function SearchRoute() {
       if (q) setReels(data.reels || []);
       else setReels((prev) => (prev.length ? prev : data.reels || []));
       setTags(data.tags || []);
+      return true;
     } catch {
       if (queryRef.current === q) setError(q ? "Search didn't work." : "Can't reach Be With Me.");
+      return false;
     } finally {
       if (queryRef.current === q) { setLoading(false); setBrowsed(true); }
     }
   }, []);
 
   // Nothing typed: live rooms and clips together, filterable by category
-  const explore = useCallback(async (cat: string) => {
+  const explore = useCallback(async (cat: string): Promise<boolean> => {
     try {
       const data = await apiFetch(`/api/search/explore${cat ? `?category=${encodeURIComponent(cat)}` : ''}`);
       // Typed a search while this was loading: the search results stay.
-      if (queryRef.current) return;
+      if (queryRef.current) return true;
       setStreams(data.streams || []);
       setFeatured(data.featured || []);
       // A category with nothing behind it is not offered
       if (Array.isArray(data.activeCategories)) setActiveCategories(data.activeCategories);
       // Explore's reel ranking replaces the plain-trending reels in this mode
       if (Array.isArray(data.reels)) setReels(data.reels);
-    } catch {}
+      return true;
+    } catch { return false; }
   }, []);
+
+  const refresh = async () => {
+    const reached = await Promise.all(query ? [search(query)] : [search(''), explore(category)]);
+    if (reached.includes(false)) throw new Error('refresh');
+  };
 
   // Load trending on mount
   useEffect(() => { search(''); }, [search]);
@@ -308,6 +319,7 @@ export default function SearchRoute() {
           )}
         </div>
 
+        <PullToRefresh onRefresh={refresh} disabled={!browsed}>
         <div className="mx-auto max-w-[630px] px-4 pt-2" aria-busy={loading || undefined}>
           {error && tiles.length === 0 && people.length === 0 && (
             <EmptyLine
@@ -461,6 +473,7 @@ export default function SearchRoute() {
             <EmptyLine title={category ? 'Nothing here yet.' : 'No clips yet.'} detail={category ? 'Pick another category.' : undefined} />
           )}
         </div>
+        </PullToRefresh>
       </div>
     </>
   );

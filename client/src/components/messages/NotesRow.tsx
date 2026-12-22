@@ -15,7 +15,8 @@ interface NoteItem {
 
 const LIMIT = 60;
 
-export function NotesRow() {
+/** Bump refreshKey to read the notes again; one being written stays. */
+export function NotesRow({ refreshKey = 0 }: { refreshKey?: number }) {
   const router = useRouter();
   const [notes, setNotes] = useState<NoteItem[] | null>(null);
   const [composing, setComposing] = useState(false);
@@ -27,7 +28,7 @@ export function NotesRow() {
     if (!localStorage.getItem('token')) return;
     apiFetch<{ notes: NoteItem[] }>('/api/notes').then((d) => setNotes(d.notes ?? [])).catch(() => {});
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshKey]);
 
   const mine = notes?.find((n) => n.mine);
 

@@ -208,7 +208,7 @@ export default function ClubPoolSheet({
 
   return createPortal(
     <div className="relative z-[70]">
-      <GlassBottomSheet open onClose={close} title={`${gift.label} from the club`} maxHeight="92vh">
+      <GlassBottomSheet open onClose={close} title={`${gift.label} from the club`} maxHeight="92vh" locked={sending}>
         {openedBy && <p className="text-body text-secondary">Started by {openedBy}</p>}
 
         <div className="flex items-center gap-4 pt-2">
@@ -405,7 +405,7 @@ export function ClubPoolOpener({
 
   return createPortal(
     <div className="relative z-[70]">
-      <GlassBottomSheet open onClose={close} title="Start a club gift" maxHeight="92vh">
+      <GlassBottomSheet open onClose={close} title="Start a club gift" maxHeight="92vh" locked={working}>
         <p className="text-body text-secondary">
           Everyone chips in for 60 seconds, and {firstName(creatorName || '') || 'the creator'} gets one big gift.
         </p>
