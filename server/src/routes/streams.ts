@@ -32,7 +32,7 @@ const createStreamSchema = z.object({
  * creator's payout handle, balance and earnings, none of which belong in a
  * public response.
  */
-function publicStream<T extends Record<string, any>>(stream: T) {
+export function publicStream<T extends Record<string, any>>(stream: T) {
   const { muxStreamKey, muxStreamId, livekitEgressId, creator, ...rest } = stream;
   return {
     ...rest,
@@ -49,6 +49,12 @@ function publicStream<T extends Record<string, any>>(stream: T) {
       : undefined,
   };
 }
+
+/** The creator fields a public list may carry: never keys, payout details, balance or earnings. */
+export const publicCreatorSelect = {
+  id: true, userId: true, category: true, isLive: true, isOnboarded: true, socialLinks: true, createdAt: true,
+  user: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+} as const;
 
 streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {

@@ -1,6 +1,7 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
+import { publicStream } from '../routes/streams';
 
 // ─── Update user preference profile from signals ────────────────
 
@@ -138,7 +139,10 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
   // `hiddenFromPublic` keeps a curated-out account out of every public list,
   // and the personalized feed is the launch screen.
   const liveStreams = await prisma.stream.findMany({
-    where: { status: 'LIVE', ...notBlocked, creator: { user: { hiddenFromPublic: false } } },
+    where: {
+      status: 'LIVE', streamType: 'PUBLIC', ...notBlocked,
+      creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
+    },
     include: { creator: { include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } } } },
     orderBy: { viewerCount: 'desc' },
     take: 10,
@@ -236,7 +240,7 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
   });
 
   return {
-    liveNow: liveStreams,
+    liveNow: liveStreams.map(publicStream),
     forYou: enrichedReels.slice(0, 15),
     suggestedReels: enrichedReels.slice(15, 30),
     photoPosts,
