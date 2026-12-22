@@ -38,32 +38,36 @@ export function liveCardOf(n: Notif): LiveCard | null {
   return { streamId: d.streamId, name, title: d.streamTitle || '', avatarUrl, channel };
 }
 
-/** True where a live card would be in the way: that very room, or the broadcast screen. */
+/** True where a live card would be in the way: that show's own pages, or the broadcast screen. */
 export function hidesLiveCard(path: string, streamId: string): boolean {
   const p = path.split(/[?#]/)[0];
-  return p === `/stream/${streamId}` || p === `/suite/${streamId}` || p === '/dashboard/go-live';
+  return p === '/dashboard/go-live' || ['stream', 'suite', 'class'].some((page) => p === `/${page}/${streamId}`);
 }
 
 const ORDINARY_MAX_WAIT_MS = 60_000;
 const LIVE_MAX_AGE_MS = 60 * 60_000;
+// Two alerts for a room this close are one live. The server sends a second one
+// only when the room comes back after a real break.
+const SAME_LIVE_MS = 30 * 60_000;
 
 export class BannerQueue {
   private waiting: { n: Notif; at: number; live: boolean }[] = [];
   private seen = new Set<string>();
-  private rooms = new Set<string>();
+  private rooms = new Map<string, number>(); // room → when its last alert was made
 
   /** Known already (the backlog at app start): never show it. */
   markSeen(n: Notif) {
     this.seen.add(n.id);
     const live = liveCardOf(n);
-    if (live) this.rooms.add(live.streamId);
+    if (live) this.rooms.set(live.streamId, Math.max(Date.parse(n.createdAt), this.rooms.get(live.streamId) ?? 0));
   }
 
   /** False when this notification, or this live, was already taken. */
   isNew(n: Notif): boolean {
     if (this.seen.has(n.id)) return false;
     const live = liveCardOf(n);
-    return !live || !this.rooms.has(live.streamId);
+    const last = live && this.rooms.get(live.streamId);
+    return !last || Date.parse(n.createdAt) - last > SAME_LIVE_MS;
   }
 
   add(n: Notif, now = Date.now()) {

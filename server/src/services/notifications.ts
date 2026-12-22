@@ -30,17 +30,15 @@ export async function createNotification(params: {
     },
   });
 
-  // Send browser push notification (non-blocking)
-  sendPushToUser(params.userId, {
-    title: params.title,
-    body: params.body,
-    icon: '/icon-192.png',
-    url: params.url || '/',
-  }).catch(() => {});
-
-  emitNotifications([notification]);
+  deliverNotification(notification, params.url);
 
   return notification;
+}
+
+/** Phone push and open apps, for a row that is already saved. Non-blocking. */
+export function deliverNotification(row: { userId: string; title: string; body: string }, url = '/'): void {
+  sendPushToUser(row.userId, { title: row.title, body: row.body, icon: '/icon-192.png', url }).catch(() => {});
+  emitNotifications([row]);
 }
 
 export async function notifyNewFollower(userId: string, followerName: string) {

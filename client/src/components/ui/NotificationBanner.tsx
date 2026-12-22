@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { LivePreview } from '@/components/ui/LivePreview';
-import { apiFetch } from '@/utils/api';
+import { LiveLabel, LivePreview } from '@/components/ui/LivePreview';
+import { ApiError, apiFetch } from '@/utils/api';
 import { connectSocket, disconnectSocket } from '@/utils/socket';
 import { armNotifySound, playMessageChime } from '@/lib/notifySound';
 import { useAuthStore } from '@/store/authStore';
@@ -13,11 +13,19 @@ import {
 
 const POLL_MS = 25_000;
 const GAP_MS = 350; // between one card leaving and the next coming down
+const OPENED_GAP_MS = 12_000; // they just walked into a room: let them see it first
 const CHECK_WAIT_MS = 800; // longest a fresh live alert waits for its check
 const FRESH_MS = 2 * 60_000;
 const TAP_SLOP_PX = 8;
+const HOLD_MS = 500; // a longer press is keeping the card down, not opening it
 
-interface Shown { n: Notif; live: LiveCard | null; url: string | null }
+interface Shown {
+  n: Notif;
+  live: LiveCard | null;
+  url: string | null;
+  /** False when there is neither a photo nor a video to put in the frame. */
+  picture: boolean;
+}
 interface Preview { show: boolean; url: string | null }
 
 /**
@@ -42,16 +50,22 @@ export function NotificationBanner() {
   useEffect(() => banner.start(), [banner]);
   useEffect(() => banner.onRoute(), [banner, router.asPath]);
 
-  // A drag must never count as a tap, whichever way the finger went.
-  const dragged = useRef(false);
+  // Only a short, still press opens the card. A drag never does, whichever way
+  // the finger went, and neither does resting a finger on it to keep watching.
+  const notATap = useRef(false);
+  const leftAt = useRef(0); // how far up the swipe had taken it
   function onPointerDown(e: React.PointerEvent) {
-    const { clientX: x, clientY: y } = e;
-    dragged.current = false;
+    if (!e.isPrimary) return;
+    const { clientX: x, clientY: y, pointerId } = e;
+    const downAt = Date.now();
+    notATap.current = false;
     banner.hold('finger');
     const move = (m: PointerEvent) => {
-      if (Math.hypot(m.clientX - x, m.clientY - y) > TAP_SLOP_PX) dragged.current = true;
+      if (m.pointerId === pointerId && Math.hypot(m.clientX - x, m.clientY - y) > TAP_SLOP_PX) notATap.current = true;
     };
-    const up = () => {
+    const up = (u: PointerEvent) => {
+      if (u.pointerId !== pointerId) return;
+      if (Date.now() - downAt > HOLD_MS) notATap.current = true;
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', up);
@@ -64,8 +78,8 @@ export function NotificationBanner() {
 
   function open(e: React.MouseEvent, n: Notif) {
     // detail 0 = keyboard or screen reader, where there is no finger to drag.
-    if (dragged.current && e.detail !== 0) return;
-    banner.hide();
+    if (notATap.current && e.detail !== 0) return;
+    banner.hide(shown?.live ? OPENED_GAP_MS : undefined);
     const d = n.data || {};
     if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
     else if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
@@ -73,7 +87,15 @@ export function NotificationBanner() {
     else if (n.type === 'new_follower') router.push('/profile');
   }
 
-  const away = reduceMotion ? { opacity: 0 } : { y: shown?.live ? -480 : -160 };
+  const above = shown?.live ? -480 : -160;
+  const motions = {
+    away: reduceMotion ? { opacity: 0 } : { y: above },
+    down: reduceMotion ? { opacity: 1 } : { y: 0 },
+    // Reduced motion: fade where the finger left it, without sliding back first.
+    gone: (y: number) => (reduceMotion
+      ? { opacity: 0, y, transition: { duration: 0.2, y: { duration: 0 } }, pointerEvents: 'none' as const }
+      : { y: above, pointerEvents: 'none' as const }),
+  };
   const spoken = !shown ? '' : shown.live
     ? [`${shown.live.name} is live now`, shown.live.title].filter(Boolean).join('. ')
     : [shown.n.title, shown.n.body].filter(Boolean).join('. ');
@@ -81,13 +103,15 @@ export function NotificationBanner() {
   return (
     <>
       <div role="status" aria-live="polite" className="sr-only">{spoken}</div>
-      <AnimatePresence mode="wait">
+      <AnimatePresence mode="wait" custom={leftAt.current}>
         {shown && (
           <motion.div
             key={shown.n.id}
-            initial={away}
-            animate={reduceMotion ? { opacity: 1 } : { y: 0 }}
-            exit={{ ...(reduceMotion ? { opacity: 0 } : { y: shown.live ? -480 : -160 }), pointerEvents: 'none' }}
+            variants={motions}
+            custom={leftAt.current}
+            initial="away"
+            animate="down"
+            exit="gone"
             transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
             drag="y"
             dragConstraints={{ top: -600, bottom: 0 }}
@@ -95,7 +119,9 @@ export function NotificationBanner() {
             dragMomentum={false}
             dragSnapToOrigin
             onDragEnd={(_, info) => {
-              if (info.offset.y < -40 || (info.offset.y < 0 && info.velocity.y < -300)) banner.hide();
+              const up = info.offset.y < -40 || (info.offset.y < 0 && info.velocity.y < -300);
+              leftAt.current = up ? info.offset.y : 0;
+              if (up) banner.hide();
             }}
             onPointerDown={onPointerDown}
             // The page behind listens for sideways and edge swipes; these are not its.
@@ -115,19 +141,22 @@ export function NotificationBanner() {
             >
               {shown.live ? (
                 <>
-                  <LivePreview
-                    url={shown.url}
-                    name={shown.live.name}
-                    photo={shown.live.avatarUrl}
-                    onFirstFrame={banner.onFirstFrame}
-                    onNoVideo={banner.onNoVideo}
-                    onLost={banner.onLost}
-                  />
+                  {shown.picture ? (
+                    <LivePreview
+                      url={shown.url}
+                      name={shown.live.name}
+                      photo={shown.live.avatarUrl}
+                      onFirstFrame={banner.onFirstFrame}
+                      onNoVideo={banner.onNoVideo}
+                      onLost={banner.onLost}
+                    />
+                  ) : (
+                    <span className="flex px-4 pt-4"><LiveLabel /></span>
+                  )}
                   <span className="flex items-center gap-3 px-4 pt-3">
                     <span className="min-w-0 flex-1">
-                      <span className="flex text-body-lg text-primary">
-                        <span className="truncate font-bold">{shown.live.name}</span>
-                        <span className="shrink-0 whitespace-pre"> is live now</span>
+                      <span className="line-clamp-2 break-words text-body-lg text-primary">
+                        <span className="font-bold">{shown.live.name}</span> <span className="whitespace-nowrap">is live now</span>
                       </span>
                       {shown.live.title && <span className="block truncate text-body text-secondary">{shown.live.title}</span>}
                       {shown.live.channel && <span className="mt-1 block truncate text-label text-tertiary">{shown.live.channel}</span>}
@@ -181,7 +210,7 @@ function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, 
     clearTimeout(hideTimer);
     if (!current || holds.size > 0) return;
     const left = hideAfter({ live: !!current.live, video, liveWaiting }) - elapsed();
-    hideTimer = setTimeout(hide, Math.max(left, atLeast));
+    hideTimer = setTimeout(() => hide(), Math.max(left, atLeast));
   }
 
   function hold(why: string) {
@@ -217,19 +246,19 @@ function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, 
   }
 
   /** However a card leaves, the next one in line follows. */
-  function hide() {
+  function hide(gap = GAP_MS) {
     if (!current) return;
     takeDown();
-    gapTimer = setTimeout(() => { busy = false; void advance(); }, GAP_MS);
+    gapTimer = setTimeout(() => { busy = false; void advance(); }, gap);
   }
 
   async function advance() {
-    if (busy || !running || document.hidden) return;
+    if (busy || !running || document.hidden || !syncAccount()) return;
     const n = queue.next();
     if (!n) return;
     const live = liveCardOf(n);
     busy = true;
-    if (!live) { put({ n, live, url: null }); return; }
+    if (!live) { put({ n, live, url: null, picture: false }); return; }
 
     // Ask the server first: is it still on, and may this person watch it?
     const mine = session;
@@ -246,7 +275,9 @@ function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, 
       void advance();
       return;
     }
-    const card: Shown = { n, live, url: answer?.url ?? null };
+    // No answer yet means a video may still come, so the frame is kept for it.
+    const url = answer?.url ?? null;
+    const card: Shown = { n, live, url, picture: !answer || !!url || !!live.avatarUrl };
     put(card);
     if (answer) return;
     // Slow connection: the photo card is up, act on the answer when it lands.
@@ -261,9 +292,11 @@ function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, 
     }
   }
 
-  /** Null when the server could not be reached. */
+  /** Null when the server could not be reached. A plain refusal is a no. */
   function ask(streamId: string): Promise<Preview | null> {
-    return apiFetch<Preview>(`/api/streams/${streamId}/preview`).catch(() => null);
+    return apiFetch<Preview>(`/api/streams/${streamId}/preview`).catch((err) =>
+      err instanceof ApiError && [401, 403, 404].includes(err.statusCode) ? { show: false, url: null } : null,
+    );
   }
 
   // ─── What comes in ───

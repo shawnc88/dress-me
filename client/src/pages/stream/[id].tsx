@@ -209,7 +209,9 @@ export default function StreamPage() {
     if (!id) return;
 
     function fetchStream() {
-      fetchWithTimeout(`${API_URL}/api/streams/${id}`)
+      // Signed in, so members get the video of a members-only room.
+      const token = localStorage.getItem('token');
+      fetchWithTimeout(`${API_URL}/api/streams/${id}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined)
         .then((r) => {
           if (!r.ok) throw new Error('Stream not found');
           return r.json();

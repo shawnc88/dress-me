@@ -15,6 +15,15 @@ function playsHlsNatively(video: HTMLVideoElement): boolean {
   return !!video.canPlayType('application/vnd.apple.mpegurl') && !/android/i.test(navigator.userAgent);
 }
 
+/** The letter for someone with no photo. Skips a leading emoji or symbol. */
+function initialOf(name: string): string {
+  return (name.match(/[\p{L}\p{N}]/u)?.[0] ?? [...name.trim()][0] ?? '').toUpperCase();
+}
+
+export function LiveLabel() {
+  return <span className="rounded bg-live px-2 py-1 text-micro text-paper">LIVE</span>;
+}
+
 interface LivePreviewProps {
   /** Null = not known yet, or this person may not watch: photo only. */
   url: string | null;
@@ -83,7 +92,7 @@ export function LivePreview({ url, name, photo, onFirstFrame, onNoVideo, onLost 
     function onVisibility() { if (document.hidden) stop(); }
     // An upright camera picture keeps the face: crop the bottom, not the top.
     function frame() {
-      video!.style.objectPosition = video!.videoHeight > video!.videoWidth ? '50% 22%' : '50% 50%';
+      video!.style.objectPosition = video!.videoHeight > video!.videoWidth ? '50% 15%' : '50% 50%';
     }
     function play() {
       video!.play().catch((err) => { if (err?.name === 'NotAllowedError') refuse(); });
@@ -147,8 +156,9 @@ export function LivePreview({ url, name, photo, onFirstFrame, onNoVideo, onLost 
           className="absolute inset-0 h-full w-full object-cover object-[50%_15%]"
         />
       ) : (
-        <span className="absolute inset-0 flex items-center justify-center font-display text-display text-secondary">
-          {(name.trim()[0] || '').toUpperCase()}
+        // Set as a poster: one letter filling the frame, cut off by its edge.
+        <span className="absolute -bottom-[0.16em] right-3 font-display text-[min(46vh,20rem)] font-extrabold leading-[0.8] tracking-tighter text-white/20">
+          {initialOf(name)}
         </span>
       )}
       <video
@@ -160,7 +170,7 @@ export function LivePreview({ url, name, photo, onFirstFrame, onNoVideo, onLost 
         tabIndex={-1}
         className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${visible ? 'opacity-100' : 'opacity-0'}`}
       />
-      <span className="absolute left-3 top-3 rounded bg-live px-2 py-1 text-micro text-paper">LIVE</span>
+      <span className="absolute left-3 top-3 flex"><LiveLabel /></span>
     </span>
   );
 }

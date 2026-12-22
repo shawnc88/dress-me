@@ -1,9 +1,9 @@
 import { prisma } from '../utils/prisma';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
-import { createNotification } from './notifications';
+import { deliverNotification } from './notifications';
 import { sendOwnerEmail } from './email';
-import type { LiveAlertData } from './liveAlerts';
+import { claimLiveAlert, type LiveAlertData } from './liveAlerts';
 
 // The people who run the platform hear about every sign-up and every room, so
 // a newcomer is never alone in it. Each ADMIN account gets the bell, a phone
@@ -22,8 +22,10 @@ export interface OwnerAlert {
   details?: string[];
   /** The person this is about. They are not alerted about themselves. */
   aboutUserId?: string;
-  /** The room and creator, for the live card. One owner_live per room. */
+  /** The room and creator, for the live card. One alert per live. */
   live?: LiveAlertData;
+  /** Skip owners who had this same alert, for the same path, this recently. */
+  onceWithinMs?: number;
 }
 
 // A burst of fake sign-ups must not bury the inbox or use up the email quota.
@@ -43,42 +45,52 @@ export async function alertOwners(alert: OwnerAlert): Promise<void> {
       logger.warn(`[owner-alert] hourly sign-up limit reached, not sent: ${alert.title}`);
       return;
     }
-    let owners = await prisma.user.findMany({
+    const owners = await prisma.user.findMany({
       where: { role: 'ADMIN', ...(alert.aboutUserId ? { id: { not: alert.aboutUserId } } : {}) },
       select: { id: true, email: true },
     });
-    if (alert.live) {
-      // The same broadcast dropping and coming back is not a second live.
-      const told = await prisma.notification.findMany({
-        where: {
-          userId: { in: owners.map((o) => o.id) },
-          type: alert.type,
-          data: { path: ['streamId'], equals: alert.live.streamId },
-        },
-        select: { userId: true },
-      });
+
+    // Save a row for each owner not told yet, then send. Only they get an email.
+    const save = async (db: Pick<typeof prisma, 'notification'>, since?: Date) => {
+      const told = since
+        ? await db.notification.findMany({
+            where: {
+              userId: { in: owners.map((o) => o.id) },
+              type: alert.type,
+              data: { path: ['url'], equals: alert.path },
+              createdAt: { gt: since },
+            },
+            select: { userId: true },
+          })
+        : [];
       const toldIds = new Set(told.map((n) => n.userId));
-      owners = owners.filter((o) => !toldIds.has(o.id));
-    }
+      return db.notification.createManyAndReturn({
+        data: owners
+          .filter((o) => !toldIds.has(o.id))
+          .map((o) => ({
+            userId: o.id,
+            type: alert.type,
+            title: alert.title,
+            body: alert.body,
+            data: { url: alert.path, ...alert.live },
+          })),
+      });
+    };
+    const rows = alert.live
+      ? await claimLiveAlert('owners', alert.live.streamId, save)
+      : await save(prisma, alert.onceWithinMs ? new Date(Date.now() - alert.onceWithinMs) : undefined);
+    rows.forEach((row) => deliverNotification(row, alert.path));
+
     const link = `${env.CLIENT_URL || 'https://bewithme.live'}${alert.path}`;
-    const emails = [...new Set(owners.map((o) => o.email.toLowerCase()))];
-    const results = await Promise.allSettled([
-      ...owners.map((o) =>
-        createNotification({
-          userId: o.id,
-          type: alert.type,
-          title: alert.title,
-          body: alert.body,
-          data: { url: alert.path, ...alert.live },
-          url: alert.path,
-        }),
-      ),
-      ...emails.map((to) =>
+    const newlyTold = new Set(rows.map((r) => r.userId));
+    const emails = [...new Set(owners.filter((o) => newlyTold.has(o.id)).map((o) => o.email.toLowerCase()))];
+    const results = await Promise.allSettled(
+      emails.map((to) =>
         sendOwnerEmail(to, alert.title, [alert.body, ...(alert.details ?? [])], { href: link, label: alert.action }),
       ),
-    ]);
+    );
     const failed = results.filter((r) => r.status === 'rejected').length;
-    if (failed) logger.error(`[owner-alert] ${failed}/${results.length} failed: ${alert.type}`);
+    if (failed) logger.error(`[owner-alert] ${failed}/${results.length} emails failed: ${alert.type}`);
   } catch (err: any) {
     logger.error(`[owner-alert] ${alert.type} failed: ${err?.message || err}`);
   }

@@ -3,7 +3,8 @@ import { sendPushToUser } from './pushNotifications';
 import { logger } from '../utils/logger';
 import { alertOwners } from './ownerAlerts';
 import { emitNotifications } from './notifications';
-import { liveAlertData, preferencesAllow } from './liveAlerts';
+import { claimLiveAlert, liveAlertData, preferencesAllow } from './liveAlerts';
+import { getBlockedUserIds } from '../utils/moderation';
 
 // ─── Check if notification should be sent ───────────────────────
 
@@ -50,6 +51,20 @@ async function recordDelivery(userId: string, type: string, title: string, body:
 const GO_LIVE_BROADCAST_MAX_DEVICES = 500;
 const PUSHES_AT_ONCE = 10;
 
+/**
+ * Never tell the broadcaster about their own show, or anyone on either side of
+ * a block. Owners get their own alert for every show (ownerAlerts), not this one.
+ */
+async function notForThem(creatorUserId: string | undefined): Promise<Set<string>> {
+  const [owners, blocked] = await Promise.all([
+    prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } }),
+    getBlockedUserIds(creatorUserId),
+  ]);
+  const skip = new Set([...owners.map(o => o.id), ...blocked]);
+  if (creatorUserId) skip.add(creatorUserId);
+  return skip;
+}
+
 export async function notifyCreatorLive(creatorId: string, creatorName: string, streamTitle: string, streamId: string) {
   const creator = await prisma.creatorProfile.findUnique({
     where: { id: creatorId },
@@ -58,7 +73,6 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
       user: { select: { hiddenFromPublic: true, username: true, displayName: true, avatarUrl: true } },
     },
   });
-  const creatorUserId = creator?.userId;
 
   // Followers + RSVP'd viewers (RSVP is a stronger commitment than a follow
   // and works without following), deduped.
@@ -88,79 +102,71 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
     }
   }
 
-  // Never notify the broadcaster, or anyone on either side of a block.
-  // Owners get their own alert for every room (ownerAlerts), so not this one.
-  const owners = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
-  const skip = new Set<string>(owners.map(o => o.id));
-  if (creatorUserId) {
-    skip.add(creatorUserId);
-    const blocks = await prisma.userBlock.findMany({
-      where: { OR: [{ blockerId: creatorUserId }, { blockedId: creatorUserId }] },
-      select: { blockerId: true, blockedId: true },
-    }).catch(() => [] as { blockerId: string; blockedId: string }[]);
-    blocks.forEach(b => { skip.add(b.blockerId); skip.add(b.blockedId); });
-  }
-
+  const skip = await notForThem(creator?.userId);
   const candidates = [...new Set([...fans, ...everyone])].filter(id => !skip.has(id));
 
-  // One alert per room per person, however often the broadcast drops and comes
-  // back. Follows and RSVPs can outlive an account, so check it still exists.
-  const [people, prefs, alerted] = await Promise.all([
+  // Follows and RSVPs can outlive an account, so check it still exists.
+  const [people, prefs] = await Promise.all([
     prisma.user.findMany({ where: { id: { in: candidates }, deletedAt: null }, select: { id: true } }),
     prisma.notificationPreference.findMany({ where: { userId: { in: candidates } } }),
-    prisma.notificationDelivery.findMany({
-      where: {
-        userId: { in: candidates },
-        notificationType: 'creator_live',
-        data: { path: ['streamId'], equals: streamId },
-      },
-      select: { userId: true },
-    }),
   ]);
   const prefsOf = new Map(prefs.map(p => [p.userId, p]));
-  const already = new Set(alerted.map(d => d.userId));
-  const recipients = people
-    .map(p => p.id)
-    .filter(id => !already.has(id) && preferencesAllow(prefsOf.get(id), 'creator_live'));
+  const wanted = people.map(p => p.id).filter(id => preferencesAllow(prefsOf.get(id), 'creator_live'));
 
-  if (recipients.length > 0) {
-    const live = liveAlertData(
-      { id: streamId, title: streamTitle, creatorId },
-      creator && { userId: creator.userId, ...creator.user },
-      creatorName,
-    );
-    const titleFor = (id: string) => (fans.has(id) ? `${creatorName} is live now` : `${creatorName} just went live`);
+  const body = streamTitle || 'Live now';
+  const live = liveAlertData(
+    { id: streamId, title: streamTitle, creatorId },
+    creator && { userId: creator.userId, ...creator.user },
+    creatorName,
+  );
+  const titleFor = (id: string) => (fans.has(id) ? `${creatorName} is live now` : `${creatorName} just went live`);
 
-    // Everyone's row in one write, then the open apps, then the phones. A push
-    // can take a second each, and the drop-down must not wait in that line.
-    const rows = await prisma.notification.createManyAndReturn({
-      data: recipients.map(userId => ({
-        userId,
-        type: 'stream_live',
-        title: titleFor(userId),
-        body: streamTitle,
-        data: { ...live, follows: followers.has(userId), going: going.has(userId) },
-      })),
+  // The bell row and the record that they were told are saved together: one
+  // without the other means a lost alert, or a second one on a reconnect.
+  const rows = wanted.length === 0 ? [] : await claimLiveAlert('fans', streamId, async (tx, since) => {
+    const told = await tx.notificationDelivery.findMany({
+      where: {
+        userId: { in: wanted },
+        notificationType: 'creator_live',
+        data: { path: ['streamId'], equals: streamId },
+        sentAt: { gt: since },
+      },
+      select: { userId: true },
     });
-    emitNotifications(rows);
-    await prisma.notificationDelivery.createMany({
-      data: recipients.map(userId => ({
+    const already = new Set(told.map(d => d.userId));
+    const fresh = wanted.filter(id => !already.has(id));
+    if (fresh.length === 0) return [];
+    await tx.notificationDelivery.createMany({
+      data: fresh.map(userId => ({
         userId,
         notificationType: 'creator_live',
         title: titleFor(userId),
-        body: streamTitle,
+        body,
         data: { streamId, creatorId },
       })),
     });
-    for (let i = 0; i < recipients.length; i += PUSHES_AT_ONCE) {
-      await Promise.allSettled(
-        recipients.slice(i, i + PUSHES_AT_ONCE).map(userId =>
-          sendPushToUser(userId, { title: titleFor(userId), body: streamTitle, url: `/stream/${streamId}` }),
-        ),
-      );
-    }
+    return tx.notification.createManyAndReturn({
+      data: fresh.map(userId => ({
+        userId,
+        type: 'stream_live',
+        title: titleFor(userId),
+        body,
+        data: { ...live, follows: followers.has(userId), going: going.has(userId) },
+      })),
+    });
+  });
+
+  // Open apps first, then the phones. A push can take a second each, and the
+  // drop-down must not wait in that line.
+  emitNotifications(rows);
+  for (let i = 0; i < rows.length; i += PUSHES_AT_ONCE) {
+    await Promise.allSettled(
+      rows.slice(i, i + PUSHES_AT_ONCE).map(row =>
+        sendPushToUser(row.userId, { title: row.title, body, url: `/stream/${streamId}` }),
+      ),
+    );
   }
-  logger.info(`Smart push: creator_live for ${creatorName} sent to ${recipients.length}/${candidates.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
+  logger.info(`Smart push: creator_live for ${creatorName} sent to ${rows.length}/${candidates.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
 }
 
 // T-minus-15 reminder for scheduled shows. Swept every 5 minutes from
@@ -192,12 +198,14 @@ export async function notifyShowsStartingSoon() {
       path: `/class/${s.id}`,
       action: 'See the show',
       aboutUserId: creator?.userId,
+      onceWithinMs: SOON_DEDUPE_MS,
     });
-    const [follows, rsvps] = await Promise.all([
+    const [follows, rsvps, skip] = await Promise.all([
       prisma.userFollow.findMany({ where: { creatorId: s.creatorId }, select: { followerId: true } }),
       prisma.streamRsvp.findMany({ where: { streamId: s.id }, select: { userId: true } }),
+      notForThem(creator?.userId),
     ]);
-    const recipients = [...new Set([...rsvps.map(r => r.userId), ...follows.map(f => f.followerId)])];
+    const recipients = [...new Set([...rsvps.map(r => r.userId), ...follows.map(f => f.followerId)])].filter(id => !skip.has(id));
     let sent = 0;
     for (const uid of recipients) {
       if (await shouldSend(uid, 'creator_live_soon', { streamId: s.id, windowMs: SOON_DEDUPE_MS })) {

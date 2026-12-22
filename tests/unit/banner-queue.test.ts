@@ -35,6 +35,14 @@ describe('banner queue', () => {
     expect(q.isNew(first)).toBe(false);
   });
 
+  it('lets the same room through again after a real break', () => {
+    const q = new BannerQueue();
+    const at = (min: number) => live('a', {}, { createdAt: new Date(NOW + min * 60_000).toISOString() });
+    q.add(at(0), NOW);
+    expect(q.isNew(at(10))).toBe(false);
+    expect(q.isNew(at(45))).toBe(true);
+  });
+
   it('a reminder for a show does not use up its live alert', () => {
     const q = new BannerQueue();
     q.add(live('a', { kind: 'soon' }), NOW);
@@ -84,9 +92,10 @@ describe('live card', () => {
     expect(liveCardOf(live('a', { creatorAvatarUrl: 'data:image/png;base64,AA' }))?.avatarUrl).toBeNull();
     expect(liveCardOf(ordinary())).toBeNull();
   });
-  it('stays out of that room and the broadcast screen only', () => {
+  it('stays out of that show and the broadcast screen only', () => {
     expect(hidesLiveCard('/stream/a?x=1', 'a')).toBe(true);
     expect(hidesLiveCard('/stream/ab', 'a')).toBe(false);
+    expect(hidesLiveCard('/class/a', 'a')).toBe(true);
     expect(hidesLiveCard('/dashboard/go-live', 'a')).toBe(true);
     expect(hidesLiveCard('/', 'a')).toBe(false);
   });

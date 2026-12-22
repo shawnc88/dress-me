@@ -14,51 +14,58 @@ vi.mock('../../server/src/services/email', () => ({ sendOwnerEmail: vi.fn(async 
 vi.mock('../../server/src/services/fanGrants', () => ({ getActiveFanSubGrant: async () => h.db.grant }));
 vi.mock('../../server/src/utils/prisma', () => {
   const inList = (where: any) => (r: any) => !where.userId?.in || where.userId.in.includes(r.userId);
-  const aboutRoom = (where: any) => (r: any) => !where.data || r.data?.streamId === where.data.equals;
+  const aboutRoom = (where: any) => (r: any) => !where.data || r.data?.[where.data.path[0]] === where.data.equals;
+  const after = (where: any) => (r: any) => {
+    const since = (where.sentAt ?? where.createdAt)?.gt;
+    return !since || r.at > since.getTime();
+  };
   const deliveries = {
     findMany: async ({ where }: any) =>
-      h.db.deliveries.filter((d: any) => d.type === where.notificationType && inList(where)(d) && aboutRoom(where)(d)),
+      h.db.deliveries.filter((d: any) => d.type === where.notificationType && inList(where)(d) && aboutRoom(where)(d) && after(where)(d)),
     findFirst: async ({ where }: any) =>
       h.db.deliveries.find((d: any) => d.type === where.notificationType && d.userId === where.userId && aboutRoom(where)(d)) ?? null,
-    create: async ({ data }: any) => h.db.deliveries.push({ ...data, type: data.notificationType }),
-    createMany: async ({ data }: any) => data.forEach((d: any) => h.db.deliveries.push({ ...d, type: d.notificationType })),
+    create: async ({ data }: any) => h.db.deliveries.push({ at: Date.now(), ...data, type: data.notificationType }),
+    createMany: async ({ data }: any) => data.forEach((d: any) => h.db.deliveries.push({ at: Date.now(), ...d, type: d.notificationType })),
   };
   const add = (data: any) => {
-    const row = { id: `n${h.db.rows.length}`, ...data };
+    const row = { id: `n${h.db.rows.length}`, at: Date.now(), ...data };
     h.db.rows.push(row);
     return row;
   };
-  return {
-    prisma: {
-      creatorProfile: { findUnique: async () => h.db.creator },
-      userFollow: { findMany: async () => h.db.follows.map((followerId: string) => ({ followerId })) },
-      streamRsvp: { findMany: async () => [] },
-      pushDevice: { findMany: async () => h.db.devices.map((userId: string) => ({ userId })) },
-      userBlock: { findMany: async () => h.db.blocks },
-      user: {
-        findMany: async ({ where }: any) =>
-          where.role === 'ADMIN' ? [{ id: 'owner', email: 'owner@test.local' }] : where.id.in.map((id: string) => ({ id })),
-      },
-      notificationPreference: {
-        findMany: async () => h.db.prefs,
-        findUnique: async ({ where }: any) => h.db.prefs.find((p: any) => p.userId === where.userId) ?? null,
-      },
-      notificationDelivery: deliveries,
-      notification: {
-        create: async ({ data }: any) => add(data),
-        createManyAndReturn: async ({ data }: any) => data.map(add),
-        findMany: async ({ where }: any) =>
-          h.db.rows.filter((r: any) => r.type === where.type && inList(where)(r) && aboutRoom(where)(r)),
-      },
-      stream: { findMany: async () => h.db.upcoming },
-      fanSubscription: { findUnique: async () => h.db.sub },
+  // One transaction at a time, as the lock makes them for one room.
+  let last: Promise<unknown> = Promise.resolve();
+  const prisma: any = {
+    $transaction: (work: any) => (last = last.catch(() => {}).then(() => work(prisma))),
+    $executeRaw: async () => 1,
+    creatorProfile: { findUnique: async () => h.db.creator },
+    userFollow: { findMany: async () => h.db.follows.map((followerId: string) => ({ followerId })) },
+    streamRsvp: { findMany: async () => [] },
+    pushDevice: { findMany: async () => h.db.devices.map((userId: string) => ({ userId })) },
+    userBlock: { findMany: async () => h.db.blocks },
+    user: {
+      findMany: async ({ where }: any) =>
+        where.role === 'ADMIN' ? [{ id: 'owner', email: 'owner@test.local' }] : where.id.in.map((id: string) => ({ id })),
     },
+    notificationPreference: {
+      findMany: async () => h.db.prefs,
+      findUnique: async ({ where }: any) => h.db.prefs.find((p: any) => p.userId === where.userId) ?? null,
+    },
+    notificationDelivery: deliveries,
+    notification: {
+      create: async ({ data }: any) => add(data),
+      createManyAndReturn: async ({ data }: any) => data.map(add),
+      findMany: async ({ where }: any) =>
+        h.db.rows.filter((r: any) => r.type === where.type && inList(where)(r) && aboutRoom(where)(r) && after(where)(r)),
+    },
+    stream: { findMany: async () => h.db.upcoming, findUnique: async () => ({ endedAt: h.db.endedAt }) },
+    fanSubscription: { findUnique: async () => h.db.sub },
   };
+  return { prisma };
 });
 
 const { notifyCreatorLive, notifyShowsStartingSoon } = await import('../../server/src/services/smartPush');
 const { alertOwners } = await import('../../server/src/services/ownerAlerts');
-const { avatarLink, preferencesAllow } = await import('../../server/src/services/liveAlerts');
+const { avatarLink, preferencesAllow, thisLiveSince } = await import('../../server/src/services/liveAlerts');
 const { canWatchStream } = await import('../../server/src/services/streamAccess');
 
 const prefs = (userId: string, over = {}) => ({ userId, creatorLive: true, quietHoursStart: null, quietHoursEnd: null, ...over });
@@ -67,7 +74,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 beforeEach(() => {
   h.db = {
     creator: { userId: 'maya', user: { hiddenFromPublic: false, username: 'maya', displayName: 'Maya', avatarUrl: 'https://x.test/a.jpg' } },
-    follows: ['fan'], devices: ['fan', 'guest', 'owner', 'maya'], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null,
+    follows: ['fan'], devices: ['fan', 'guest', 'owner', 'maya'], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
   };
   h.emits.length = 0;
   h.push.mockClear();
@@ -94,12 +101,52 @@ describe('going live', () => {
     expect(h.db.rows.filter((r: any) => r.userId === 'fan').map((r: any) => r.data.streamId)).toEqual(['s1', 's2']);
   });
 
+  it('is one alert when the same go-live arrives several times at once', async () => {
+    await Promise.all([1, 2, 3].map(() => notifyCreatorLive('c1', 'Maya', 'One', 's1')));
+    expect(h.db.rows.map((r: any) => r.userId)).toEqual(['fan', 'guest']);
+    expect(h.push).toHaveBeenCalledTimes(2);
+  });
+
+  it('is a new alert when the room comes back after a real break', async () => {
+    const hour = 60 * 60_000;
+    const age = (ms: number) => [...h.db.rows, ...h.db.deliveries].forEach((r: any) => { r.at -= ms; });
+    const live = { kind: 'live', streamId: 's1' } as any;
+    const goLive = async () => {
+      await notifyCreatorLive('c1', 'Maya', 'One', 's1');
+      await alertOwners({ type: 'owner_live', title: 't', body: 'b', path: '/stream/s1', action: 'x', live });
+      return h.db.rows.length;
+    };
+    expect(await goLive()).toBe(3);
+    // Dropped five minutes ago, after three hours on air: the same live.
+    age(3 * hour);
+    h.db.endedAt = new Date(Date.now() - 5 * 60_000);
+    expect(await goLive()).toBe(3);
+    // Stopped, and back an hour later: a new one, and still only once.
+    age(hour);
+    h.db.endedAt = new Date(Date.now() - hour);
+    expect(await goLive()).toBe(6);
+    expect(await goLive()).toBe(6);
+    // A room whose end was never reported is not silent for ever.
+    expect(thisLiveSince(null, 100 * hour).getTime()).toBe(88 * hour);
+  });
+
   it('comes through after the 15 minute reminder, which is its own kind', async () => {
     h.db.upcoming = [{ id: 's1', title: 'One', creatorId: 'c1' }];
     await notifyShowsStartingSoon();
     await notifyShowsStartingSoon();
     await notifyCreatorLive('c1', 'Maya', 'One', 's1');
     expect(h.db.rows.filter((r: any) => r.userId === 'fan').map((r: any) => r.data.kind)).toEqual(['soon', 'live']);
+  });
+
+  it('sends the reminder once to owners, and not across a block', async () => {
+    h.db.upcoming = [{ id: 's1', title: 'One', creatorId: 'c1' }];
+    h.db.follows = ['fan', 'owner', 'blocked'];
+    h.db.blocks = [{ blockerId: 'blocked', blockedId: 'maya' }];
+    await notifyShowsStartingSoon();
+    await settle();
+    await notifyShowsStartingSoon();
+    await settle();
+    expect(h.db.rows.map((r: any) => `${r.userId} ${r.type}`).sort()).toEqual(['fan stream_live', 'owner owner_show_soon']);
   });
 
   it('respects blocks, the off switch and quiet hours, reminder included', async () => {

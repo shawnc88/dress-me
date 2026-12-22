@@ -1,3 +1,6 @@
+import { prisma } from '../utils/prisma';
+import { lockKey, type Tx } from './paymentLedger';
+
 // What a "someone is live" notification carries, so the drop-down can draw the
 // card without another request. No playback id here: these rows outlive the
 // live and the reader's access, so the card asks GET /streams/:id/preview.
@@ -40,6 +43,38 @@ export function liveAlertData(
     creatorName: creator?.displayName || creator?.username || fallbackName,
     creatorAvatarUrl: avatarLink(creator?.avatarUrl),
   };
+}
+
+// A room can go live more than once on the same stream key: a drop and
+// reconnect is the same live, coming back after a real break is a new one.
+const SAME_LIVE_MS = 30 * 60 * 1000;
+const LONGEST_LIVE_MS = 12 * 60 * 60 * 1000;
+
+/** Alerts sent after this moment were about the live that is on now. */
+export function thisLiveSince(lastEndedAt: Date | null | undefined, now = Date.now()): Date {
+  const ended = lastEndedAt?.getTime() ?? 0;
+  const cutoff = now - LONGEST_LIVE_MS;
+  return new Date(now - ended > SAME_LIVE_MS ? Math.max(ended, cutoff) : cutoff);
+}
+
+/**
+ * Decide who still needs to hear about this live, and record it, in one step.
+ * Mux can send the same go-live twice at once; the second waits here and then
+ * finds everyone already told. Send nothing from inside `claim`.
+ */
+export function claimLiveAlert<T>(
+  audience: 'fans' | 'owners',
+  streamId: string,
+  claim: (tx: Tx, since: Date) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await lockKey(tx, `live-alert:${audience}:${streamId}`);
+      const stream = await tx.stream.findUnique({ where: { id: streamId }, select: { endedAt: true } });
+      return claim(tx, thisLiveSince(stream?.endedAt));
+    },
+    { maxWait: 10_000, timeout: 30_000 },
+  );
 }
 
 interface Preferences {

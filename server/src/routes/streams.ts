@@ -236,7 +236,7 @@ streamRouter.get('/:id/status', async (req: Request, res: Response, next: NextFu
   try {
     const stream = await prisma.stream.findUnique({
       where: { id: req.params.id },
-      select: { muxStreamId: true, muxPlaybackId: true, status: true, ingestMode: true },
+      select: { muxStreamId: true, status: true, ingestMode: true },
     });
     if (!stream) throw new AppError(404, 'Stream not found');
 
@@ -251,7 +251,6 @@ streamRouter.get('/:id/status', async (req: Request, res: Response, next: NextFu
     res.json({
       streamStatus: stream.status,
       muxStatus,
-      playbackId: stream.muxPlaybackId,
       isPlayable: muxStatus === 'active',
     });
   } catch (err) {
@@ -268,7 +267,6 @@ streamRouter.get('/:id/diagnostics', async (req: Request, res: Response, next: N
         id: true,
         status: true,
         muxStreamId: true,
-        muxPlaybackId: true,
         ingestMode: true,
         livekitRoomName: true,
         livekitEgressId: true,
@@ -298,7 +296,6 @@ streamRouter.get('/:id/diagnostics', async (req: Request, res: Response, next: N
       ingestMode: stream.ingestMode,
       hasEgress: !!stream.livekitEgressId,
       hasRoom: !!stream.livekitRoomName,
-      playbackId: stream.muxPlaybackId,
       uptimeSeconds,
       viewerCount: stream.viewerCount,
       peakViewers: stream.peakViewers,
