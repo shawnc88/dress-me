@@ -56,7 +56,7 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
     const link = referralLink || directLink();
     const text = creatorName
       ? `Watch ${creatorName} live on Be With Me! ${title || ''}`
-      : 'Come hang out live on Be With Me!';
+      : 'Join me live on Be With Me';
 
     if (navigator.share) {
       try {

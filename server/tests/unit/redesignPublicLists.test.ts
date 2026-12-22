@@ -301,3 +301,47 @@ describe('who is in the room', () => {
     expect(h.emits[0].except.sort()).toEqual(['user:blk', 'user:blkr', 'user:rude']);
   });
 });
+
+describe('a members-only show, seen from outside', () => {
+  it('gives nothing that plays it, on any read', async () => {
+    for (const kind of ['live', 'rec']) {
+      const show = h.db.stream.find((s) => s.id === `ok_${kind}_PREMIUM`);
+      Object.assign(show, { muxPlaybackId: 'PLAYME', replayUrl: 'https://stream.mux.com/PLAYME.m3u8', thumbnailUrl: 'https://image.mux.com/PLAYME/thumbnail.jpg' });
+      for (const who of [null, 'fan'])
+        for (const tail of ['', '/status', '/diagnostics']) {
+          const out = await call(`/api/streams/${show.id}${tail}`, who);
+          expect(out.status, tail).toBe(200);
+          expect(JSON.stringify(out.body), kind + tail).not.toContain('PLAYME');
+        }
+      for (const tail of ['', '/status', '/diagnostics'])
+        expect(JSON.stringify((await call(`/api/streams/${show.id}${tail}`, 'ok')).body), kind + tail).toContain('PLAYME');
+    }
+  });
+});
+
+describe('the viewer count', () => {
+  const room = () => h.db.stream.find((s) => s.id === 'ok_live');
+  it('cannot be raised on a show that is over, closed to you or missing', async () => {
+    expect((await call('/api/engagement/ok_rec/join', 'fan', {})).status).toBe(409);
+    expect((await call('/api/engagement/ok_live_PREMIUM/join', 'fan', {})).status).toBe(403);
+    expect((await call('/api/engagement/nope/join', null, {})).status).toBe(404);
+    expect(h.db.viewerSession).toEqual([]);
+  });
+  it('counts a person once however many screens they open, and never the host', async () => {
+    const first = (await call('/api/engagement/ok_live/join', 'fan', {})).body.sessionId;
+    await call('/api/engagement/ok_live/join', 'fan', {});
+    await call('/api/engagement/ok_live/join', 'ok', {});
+    expect(room()).toMatchObject({ viewerCount: 1, peakViewers: 1 });
+    h.emits.length = 0;
+    await call('/api/engagement/ok_live/leave', 'fan', { sessionId: first });
+    expect(room().viewerCount).toBe(1);
+    expect(h.emits).toEqual([]);
+  });
+  it('falls by itself when people close the app without leaving', async () => {
+    const { sweepViewerCounts } = await import('../../src/services/presence');
+    await call('/api/engagement/ok_live/join', 'fan', {});
+    h.db.viewerSession[0].lastSeenAt = ago(120);
+    await sweepViewerCounts();
+    expect(room()).toMatchObject({ viewerCount: 0, peakViewers: 1 });
+  });
+});

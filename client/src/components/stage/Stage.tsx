@@ -40,11 +40,11 @@ const TAB = 'var(--tabbar-h)';
 /** Picture height per mode as a CSS length. `H` is the usable screen height. */
 function heightOf(mode: StageMode, H: string, visible: string, tabBar: boolean): string {
   const tab = tabBar ? TAB : '0px';
-  if (mode === 'keyboard') return `max(180px, calc(${visible} - 150px))`;
+  if (mode === 'keyboard') return `max(180px, calc(${visible} - 190px))`;
   const h = {
     watch: `min(calc(var(--stage-w) * 16 / 9), calc(${H} - 67px - ${tab}))`,
     preview: `min(568px, calc(${H} - 192px - ${tab}))`,
-    room: `calc(${H} - 284px)`,
+    room: `calc(${H} - 316px)`,
     gifts: `calc(${H} - 444px)`,
     camera: `calc(${H} - 168px)`,
     poster: `clamp(430px, calc(${H} * .533), 450px)`,

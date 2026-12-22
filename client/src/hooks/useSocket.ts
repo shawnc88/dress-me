@@ -68,7 +68,7 @@ export function useStreamSocket(streamId: string | undefined, token: string | nu
         username: 'system',
         displayName: 'System',
         role: 'SYSTEM',
-        content: `Your message was blocked: ${data.reason}`,
+        content: `That message wasn't sent. ${data.reason}`,
         timestamp: new Date().toISOString(),
       });
     };

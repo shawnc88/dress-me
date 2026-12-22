@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Bell, Heart, MessageCircle, UserPlus, Radio, Gift } from 'lucide-react';
 import { useRouter } from 'next/router';
+import { currencyAmount } from '@/lib/currency';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { apiFetch } from '@/utils/api';
 import { ThreadGlyph } from '@/components/gift/primitives';
@@ -118,10 +119,10 @@ export function NotificationBell() {
   /** The server owns this copy; these are the strings if it sends none. */
   function bodyFor(n: Notification): string {
     if (n.body) return n.body;
-    if (n.type === 'PLUS_DROP') return '500 Threads landed — your Plus drop';
+    if (n.type === 'PLUS_DROP') return `Your ${currencyAmount(500)} from Plus are here`;
     if (n.type === 'PLUS_GIFT') {
       const who = n.data?.granterName || n.data?.fromName;
-      return who ? `${who} gifted you Plus — tap to unwrap` : 'Someone gifted you Plus — tap to unwrap';
+      return who ? `${who} gave you Plus. Tap to open it.` : 'Someone gave you Plus. Tap to open it.';
     }
     return n.title || '';
   }
@@ -192,7 +193,7 @@ export function NotificationBell() {
                   >
                     <div className="mt-0.5 flex-shrink-0">{getIcon(n.type)}</div>
                     <div className="min-w-0 flex-1">
-                      <p className={`text-body ${!n.isRead ? 'text-primary' : 'text-secondary'}`}>
+                      <p className={`break-words text-body ${!n.isRead ? 'text-primary' : 'text-secondary'}`}>
                         {n.title && n.body && n.title !== n.body && <span className="font-bold text-white">{n.title}: </span>}
                         {bodyFor(n)}
                       </p>

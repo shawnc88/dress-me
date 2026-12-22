@@ -11,6 +11,7 @@
  *   404               -> "This recording isn't here"
  */
 import { useEffect, useMemo, useState } from 'react';
+import { authHeaders } from '@/utils/api';
 import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
@@ -84,7 +85,6 @@ export default function ReplayPage() {
   const [tries, setTries] = useState(0);
   const [sheet, setSheet] = useState<'gift' | 'more' | 'report' | null>(null);
   const [wall, setWall] = useState(false);
-  const [wide, setWide] = useState(false);
   const [wallKey, setWallKey] = useState(0);
   const [toast, setToast] = useState('');
 
@@ -126,7 +126,7 @@ export default function ReplayPage() {
   useEffect(() => {
     if (!data?.creatorUsername || data.creatorUserId) return;
     let alive = true;
-    fetch(`${API_URL}/api/users/profile/${encodeURIComponent(data.creatorUsername)}`)
+    fetch(`${API_URL}/api/users/profile/${encodeURIComponent(data.creatorUsername)}`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (alive && d?.user?.id) setCreatorUserId(d.user.id); })
       .catch(() => {});
@@ -143,16 +143,22 @@ export default function ReplayPage() {
   const label = data?.endedAt ? wasLiveLabel(data.endedAt) : 'Recording';
   const still = muxStill(playbackId);
   const back = () => goBack(data?.creatorUsername ? `/profile/${data.creatorUsername}` : '/');
-  const measure = (e: any) => {
-    const v = e?.currentTarget?.shadowRoot?.querySelector?.('video') || e?.currentTarget;
-    if (v?.videoWidth && v?.videoHeight) setWide(v.videoWidth > v.videoHeight);
-  };
+  // A poster that is not there yet would draw a broken picture.
+  const [poster, setPoster] = useState<string | undefined>();
+  useEffect(() => {
+    setPoster(undefined);
+    if (!still) return;
+    const img = new Image();
+    img.onload = () => setPoster(still);
+    img.src = still;
+    return () => { img.onload = null; };
+  }, [still]);
 
   if (!data || state !== 'ready') {
     return (
       <>
         <Head><title>Recording · Be With Me</title></Head>
-        <main className="mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        <main className="under-notch mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
           <button type="button" onClick={back} aria-label="Back" className="top-action -ml-2.5">
             <ChevronLeft aria-hidden className="h-[26px] w-[26px]" strokeWidth={1.9} />
           </button>
@@ -160,7 +166,7 @@ export default function ReplayPage() {
             <EmptyLine
               title="Shows older than 14 days are part of Plus"
               detail="Newer ones are free for everyone. With Plus, this one plays right now."
-              action={plusPurchasable && !plus ? { label: 'Join Plus, $7.99 a month', gold: true, onClick: () => openPlusPaywall('replay') } : undefined}
+              action={plusPurchasable && !plus ? { label: 'Join Plus', gold: true, onClick: () => openPlusPaywall('replay') } : undefined}
             />
           )}
           {state === 'missing' && <EmptyLine title="This recording isn't here" detail="It may have been taken down." action={{ label: 'Go back', onClick: back }} />}
@@ -176,7 +182,6 @@ export default function ReplayPage() {
       <Stage
         mode={wall ? 'gifts' : 'watch'}
         largest="watch"
-        contain={wide}
         focusY={0.35}
         top={
           <div className="-mx-2.5 flex items-center text-[#fff]">
@@ -192,14 +197,13 @@ export default function ReplayPage() {
             streamType="on-demand"
             playsInline
             autoPlay={false}
-            poster={still || undefined}
-            onLoadedMetadata={measure}
-            style={{ width: '100%', height: '100%', '--media-object-fit': wide ? 'contain' : 'cover', '--media-background-color': 'transparent' } as any}
+            poster={poster}
+            style={{ width: '100%', height: '100%', '--media-object-fit': 'cover', '--media-background-color': 'transparent' } as any}
             primaryColor="#F7F5FA"
             accentColor="#F5C044"
           />
         ) : (
-          <video src={data.replayUrl || undefined} controls playsInline preload="metadata" onLoadedMetadata={measure} />
+          <video src={data.replayUrl || undefined} controls playsInline preload="metadata" />
         )}
         apron={wall ? (
           <>

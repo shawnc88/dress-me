@@ -15,6 +15,8 @@ export default function InvitePage() {
   const [streamId, setStreamId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [claimed, setClaimed] = useState(false);
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(!!localStorage.getItem('token')), []);
 
   useEffect(() => {
     if (typeof code !== 'string') return;
@@ -37,7 +39,7 @@ export default function InvitePage() {
 
   const go = 'q-btn q-btn-gold q-btn-lg w-full';
   return (
-    <main className="mx-auto flex min-h-screen max-w-[430px] flex-col bg-ground px-4 text-primary" style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom, 0px))' }}>
+    <main className="mx-auto flex min-h-[calc(100dvh-env(safe-area-inset-top,0px))] max-w-[430px] flex-col bg-ground px-4 text-primary" style={{ paddingBottom: 'max(24px, env(safe-area-inset-bottom, 0px))' }}>
       <Head>
         <title>You&apos;re invited - Be With Me</title>
       </Head>
@@ -54,9 +56,9 @@ export default function InvitePage() {
           {streamId ? (
             <Link href={`/stream/${streamId}`} className={go}>Go to the show</Link>
           ) : (
-            <Link href="/auth/signup" className={go}>Sign up</Link>
+            <Link href={signedIn ? '/' : '/auth/signup'} className={go}>{signedIn ? 'Go to Home' : 'Sign up'}</Link>
           )}
-          <Link href="/" className="q-btn q-btn-quiet q-btn-lg w-full">Look around first</Link>
+          {!signedIn && <Link href="/" className="q-btn q-btn-quiet q-btn-lg w-full">Look around first</Link>}
         </div>
       )}
     </main>

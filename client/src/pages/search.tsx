@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useReducedMotion } from 'framer-motion';
 import { Play, Radio, Search, X } from 'lucide-react';
+import { count } from '@/components/home/ClipApron';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { LiveTag } from '@/components/ui/LiveTag';
@@ -10,6 +11,7 @@ import { NotificationBell } from '@/components/ui/NotificationBell';
 import { RingAvatar } from '@/components/ui/RingAvatar';
 import { Row } from '@/components/ui/Row';
 import { StreakBanner } from '@/components/ui/StreakBanner';
+import { goSignIn } from '@/lib/signIn';
 import { apiFetch, fetchWithTimeout } from '@/utils/api';
 import { CATEGORIES } from '@/lib/categories';
 import { isHouseAccount } from '@/lib/shows';
@@ -173,7 +175,7 @@ export default function SearchRoute() {
 
   function toggleFollow(creatorId: string) {
     const token = localStorage.getItem('token');
-    if (!token) { window.location.href = '/auth/login'; return; }
+    if (!token) { goSignIn(); return; }
     const flip = () => setFollowed((prev) => {
       const next = new Set(prev);
       if (next.has(creatorId)) next.delete(creatorId); else next.add(creatorId);
@@ -322,28 +324,31 @@ export default function SearchRoute() {
           {/* ─── People: a row to browse, a list once something is typed ─── */}
           {people.length > 0 && !query && (
             <section aria-label="People" className="mb-6">
-              <div className="scrollbar-hide -mx-4 flex gap-3 overflow-x-auto px-4 pt-1">
+              <div className="scrollbar-hide -mx-4 flex gap-3 overflow-x-auto px-4 pb-2 pt-1">
                 {people.map((u) => {
                   const isFollowing = !!u.creatorId && followed.has(u.creatorId);
                   return (
                     <div key={u.id} className="w-[88px] flex-none text-center">
                       <Link href={placeOf(u)} className="block transition-opacity duration-[90ms] active:opacity-60">
-                        <RingAvatar name={u.displayName} avatarUrl={u.avatarUrl} size={76} live={!!u.liveStreamId} />
+                        <span className="flex h-[76px] justify-center"><RingAvatar name={u.displayName} avatarUrl={u.avatarUrl} size={76} live={!!u.liveStreamId} /></span>
                         <span className="mt-1.5 block truncate text-label text-primary">{u.displayName}</span>
                       </Link>
+                      {/* One height for both, so a live person stands level with the rest. */}
+                      <div className="mt-1.5 flex h-9 items-center justify-center">
                       {u.liveStreamId ? (
-                        <LiveTag className="mt-2" />
+                        <LiveTag />
                       ) : canFollow(u) && (
                         <button
                           type="button"
                           onClick={() => toggleFollow(u.creatorId!)}
                           aria-pressed={isFollowing}
                           aria-label={`Follow ${u.displayName}`}
-                          className={`q-btn q-btn-sm mt-2 !px-3 !text-[13px] ${isFollowing ? 'text-tertiary' : 'q-btn-quiet'}`}
+                          className={`q-btn q-btn-sm !px-3 !text-[13px] ${isFollowing ? 'text-tertiary' : 'q-btn-quiet'}`}
                         >
                           {isFollowing ? 'Following' : 'Follow'}
                         </button>
                       )}
+                      </div>
                     </div>
                   );
                 })}
@@ -421,7 +426,7 @@ export default function SearchRoute() {
                         />
                       ) : (moving && t.motion) || t.image ? (
                         // eslint-disable-next-line @next/next/no-img-element
-                        <img src={(moving && t.motion) || t.image!} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+                        <img src={(moving && t.motion) || t.image!} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.display = 'none'; }} className="absolute inset-0 h-full w-full object-cover" />
                       ) : (
                         <span className="absolute inset-0 flex items-center justify-center text-tertiary">
                           {t.live ? <Radio className="h-6 w-6" strokeWidth={1.9} /> : <Play className="h-6 w-6" strokeWidth={1.9} />}
@@ -435,7 +440,7 @@ export default function SearchRoute() {
                             {!t.live && t.count > 0 && (
                               <span className="flex flex-none items-center gap-1 tabular-nums">
                                 <Play aria-hidden className="h-3 w-3 fill-current" />
-                                {t.count >= 1000 ? `${(t.count / 1000).toFixed(1)}K` : t.count}
+                                {count(t.count)}
                               </span>
                             )}
                             {(t.live || tall) && t.label && <span className={`truncate ${!t.live && t.count > 0 ? 'ml-1 font-normal' : ''}`}>{t.label}</span>}

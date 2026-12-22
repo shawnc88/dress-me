@@ -18,7 +18,7 @@ import { connectSocket } from '@/utils/socket';
 import { startCall, type CallKind } from '@/lib/calls';
 import { firstName } from '@/lib/shows';
 
-import { fetchWithTimeout } from '@/utils/api';
+import { authHeaders, fetchWithTimeout } from '@/utils/api';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 // Curated quick-emoji rows: native glyphs, no library.
@@ -140,7 +140,7 @@ export default function ChatPage() {
   useEffect(() => {
     if (!otherUser?.username) { setOtherCreator(null); return; }
     let cancelled = false;
-    fetch(`${API_URL}/api/users/profile/${encodeURIComponent(otherUser.username)}`)
+    fetch(`${API_URL}/api/users/profile/${encodeURIComponent(otherUser.username)}`, { headers: authHeaders() })
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
         if (cancelled || !d?.user) return;

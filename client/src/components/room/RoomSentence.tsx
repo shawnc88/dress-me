@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { FitText } from '@/components/ui/FitText';
 import { firstName } from '@/lib/shows';
 import type { RoomPeople } from '@/hooks/useRoomPeople';
 
@@ -18,7 +19,7 @@ const list = (parts: string[]) =>
 const others = (n: number) => (n === 1 ? '1 other' : `${n} others`);
 
 /** "Dee, Marcus and 2 others are in here with Shawn." Null when there is nothing true to say. */
-export function roomSentence(room: RoomPeople, hostName: string, as: NonNullable<RoomSentenceProps['as']> = 'viewer'): string | null {
+export function roomSentence(room: RoomPeople, hostName: string, as: NonNullable<RoomSentenceProps['as']> = 'viewer', most = 2): string | null {
   if (!room.ready) return null;
   const host = as === 'host' ? 'you' : firstName(hostName);
   const guests = Math.max(0, room.guests - (as === 'visitor' ? 1 : 0));
@@ -40,9 +41,21 @@ export function roomSentence(room: RoomPeople, hostName: string, as: NonNullable
     if (!guestWords) return null;
     return `${guestWords[0].toUpperCase()}${guestWords.slice(1)} ${guests === 1 ? 'is' : 'are'} in here with ${host}.`;
   }
-  const parts = count <= 2 ? names.slice(0, count) : [...names.slice(0, 2), others(count - Math.min(2, names.length))];
+  const said = names.slice(0, Math.min(count, most));
+  const parts = count > said.length ? [...said, others(count - said.length)] : said;
   if (guestWords) parts.push(guestWords);
   return `${list(parts)} ${parts.length === 1 ? 'is' : 'are'} in here with ${host}.`;
+}
+
+/**
+ * The same, short enough for one line: without the host's name first, then with
+ * one name instead of two.
+ */
+function oneLine(room: RoomPeople, hostName: string, as: NonNullable<RoomSentenceProps['as']>): string | null {
+  const full = roomSentence(room, hostName, as);
+  if (!full || full.length <= 44) return full;
+  const bare = (t: string) => t.replace(/ with [^,]+\.$/, '.');
+  return bare(full).length <= 46 ? bare(full) : bare(roomSentence(room, hostName, as, 1) ?? full);
 }
 
 /** The room in one sentence. Read aloud when it changes, at most every 5 seconds. */
@@ -57,7 +70,12 @@ export function RoomSentence({ room, hostName, as = 'viewer', className = '' }: 
 
   return (
     <>
-      {text && <p aria-hidden className={`t-h2 text-primary ${className}`}>{text}</p>}
+      {text && (
+        <p aria-hidden className={`overflow-hidden text-primary ${className}`}>
+          {/* One line, so the chat keeps its room. */}
+          <FitText max={22} min={17}><span className="t-h2 !text-[1em]">{oneLine(room, hostName, as)}</span></FitText>
+        </p>
+      )}
       <p className="sr-only" aria-live="polite">{spoken}</p>
     </>
   );

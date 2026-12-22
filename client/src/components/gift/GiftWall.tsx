@@ -8,6 +8,7 @@ import { getGift } from '@/lib/liveEffects/catalog';
 import { Face } from '@/components/ui/Face';
 import { currencyAmount } from '@/lib/currency';
 import { firstName } from '@/lib/shows';
+import { authHeaders } from '@/utils/api';
 import { GiftArt } from './GiftArt';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -45,7 +46,7 @@ export default function GiftWall({
   useEffect(() => {
     if (!username) return;
     let cancelled = false;
-    fetch(`${API_URL}/api/creators/${encodeURIComponent(username)}/gift-wall`)
+    fetch(`${API_URL}/api/creators/${encodeURIComponent(username)}/gift-wall`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (!cancelled) setData(d && d.week ? d : null); })
       .catch(() => {})

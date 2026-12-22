@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { currencyAmount } from '@/lib/currency';
+import { isRootScreen } from '@/lib/back';
 import { apiFetch } from '@/utils/api';
 
 export function StreakBanner() {
+  const { pathname } = useRouter();
   const [visible, setVisible] = useState(false);
   const [streakData, setStreakData] = useState<{ currentStreak: number; reward: number; badge: string | null } | null>(null);
 
@@ -44,14 +47,14 @@ export function StreakBanner() {
     <AnimatePresence>
       {visible && streakData && (
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
+          initial={{ opacity: 0, y: -16 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 16 }}
+          exit={{ opacity: 0, y: -16 }}
           role="status"
-          className="fixed bottom-[calc(var(--tabbar-h)+12px)] left-0 right-0 z-40 flex justify-center px-4 pointer-events-none"
+          className="pointer-events-none fixed inset-x-0 z-[60] mx-auto flex max-w-[630px]"
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 5px)', paddingLeft: isRootScreen(pathname) ? 12 : 52 }}
         >
-          {/* A small toast above the tab bar: the old full-width banner sat on
-              top of the search box and the top of every page. */}
+          {/* Takes the title's place in the header for a moment: no button is under it. */}
           <button
             onClick={() => setVisible(false)}
             className="q-btn q-btn-quiet pointer-events-auto"

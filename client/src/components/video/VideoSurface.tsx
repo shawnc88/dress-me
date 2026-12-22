@@ -14,16 +14,13 @@ interface VideoSurfaceProps {
   viewerUserId?: string;
   isLive?: boolean;
   onState?: (s: VideoState) => void;
-  /** Landscape footage is shown whole, on the ground colour. Told once per source. */
-  onLandscape?: (landscape: boolean) => void;
 }
 
 /**
  * The live picture, and only the picture: no player buttons on the person.
  * Fills its box. The room draws the sound button, the words and the still.
  */
-export function VideoSurface({ playbackId, creatorName, title, viewerUserId, isLive, onState, onLandscape }: VideoSurfaceProps) {
-  const [landscape, setLandscape] = useState(false);
+export function VideoSurface({ playbackId, creatorName, title, viewerUserId, isLive, onState }: VideoSurfaceProps) {
   const [attempt, setAttempt] = useState(0);
   const state = useRef<VideoState>('loading');
   const say = useRef(onState);
@@ -70,13 +67,6 @@ export function VideoSurface({ playbackId, creatorName, title, viewerUserId, isL
       playsInline
       nohotkeys
       {...(isLive ? { targetLiveWindow: 6 } : {})}
-      onLoadedMetadata={() => {
-        const v = roomVideo();
-        if (!v?.videoWidth) return;
-        const wide = v.videoWidth > v.videoHeight;
-        setLandscape(wide);
-        onLandscape?.(wide);
-      }}
       onPlaying={() => set('playing')}
       onTimeUpdate={() => { if (!roomVideo()?.paused) set('playing'); }}
       onWaiting={() => { if (state.current === 'playing') set('stalled'); }}
@@ -89,7 +79,8 @@ export function VideoSurface({ playbackId, creatorName, title, viewerUserId, isL
       style={{
         width: '100%', height: '100%', display: 'block',
         '--controls': 'none', '--dialog': 'none', '--loading-indicator': 'none',
-        '--media-object-fit': landscape ? 'contain' : 'cover',
+        // Our own broadcasts go out 1280x720 with the person in the middle: fill the frame.
+        '--media-object-fit': 'cover',
         '--media-object-position': 'center',
         '--media-background-color': 'transparent',
       } as any}

@@ -179,7 +179,7 @@ export function setupChatSocket(io: SocketServer) {
       // Rate limit check
       if (isRateLimited(user.userId)) {
         socket.emit('message-blocked', {
-          reason: 'Slow down! You\'re sending messages too fast.',
+          reason: 'You sent a lot at once. Wait a few seconds.',
         });
         return;
       }
@@ -194,7 +194,7 @@ export function setupChatSocket(io: SocketServer) {
 
       if (!moderation.allowed) {
         socket.emit('message-blocked', {
-          reason: moderation.flags.join(', '),
+          reason: 'It goes against the chat rules.',
         });
         return;
       }

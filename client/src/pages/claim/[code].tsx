@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { motion, useReducedMotion } from 'framer-motion';
 import { Face } from '@/components/ui/Face';
+import { goSignIn } from '@/lib/signIn';
 import { currencyAmount } from '@/lib/currency';
 import { invalidatePlus } from '@/lib/plus';
 import { track } from '@/lib/analytics';
@@ -336,7 +337,7 @@ export default function ClaimGiftPage() {
               <h1 className="t-h1">{blockedCopy?.title}</h1>
               <p className="mt-2 text-chat text-secondary">{blockedCopy?.body}</p>
               {needsLogin ? (
-                <button type="button" onClick={() => router.push('/auth/login')} className="q-btn q-btn-gold q-btn-lg mt-6 w-full">Log in to open it</button>
+                <button type="button" onClick={() => goSignIn()} className="q-btn q-btn-gold q-btn-lg mt-6 w-full">Log in to open it</button>
               ) : (
                 <Link href="/profile" className="q-btn q-btn-quiet mt-6 self-start">Go to your profile</Link>
               )}
@@ -367,7 +368,7 @@ export default function ClaimGiftPage() {
 
               {needsLogin ? (
                 <div className="mt-6">
-                  <button type="button" onClick={() => router.push('/auth/login')} className="q-btn q-btn-gold q-btn-lg w-full">Log in to open it</button>
+                  <button type="button" onClick={() => goSignIn()} className="q-btn q-btn-gold q-btn-lg w-full">Log in to open it</button>
                   <p className="mt-3 text-body text-secondary">Then open this link again.</p>
                 </div>
               ) : failed ? (

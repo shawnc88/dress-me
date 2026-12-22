@@ -6,6 +6,7 @@
  * money. Her job is to explain the app and hand people to the real creators.
  * PUBLIC, no auth, SSR-safe.
  */
+import { currencyAmount } from '@/lib/currency';
 import Head from 'next/head';
 import { BackButton } from '@/components/ui/BackButton';
 import Link from 'next/link';
@@ -152,7 +153,7 @@ export default function MarenHost() {
                 No algorithm decides if you get paid. Nobody can demonetize you here.
               </p>
               <p className="mt-3 text-[14px] leading-relaxed text-secondary">
-                A 1,000-coin gift pays you $4.76. Founding creators keep 80% of net on memberships, locked for 12 months.
+                A gift of {currencyAmount(1000)} pays you $4.76. Founding creators keep 80% of net on memberships, locked for 12 months.
               </p>
               <Link
                 href="/founding"

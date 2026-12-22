@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useRouter } from 'next/router';
 import { X } from 'lucide-react';
+import { goSignIn } from '@/lib/signIn';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { usePlus, invalidatePlus, type PlusSource } from '@/lib/plus';
 import { plusPromptUsedThisSession } from '@/lib/plusUpsell';
@@ -161,7 +162,7 @@ export function PlusPaywallSheet({
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        router.push('/auth/login');
+        goSignIn();
         setWorking(false);
         return;
       }

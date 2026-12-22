@@ -25,6 +25,7 @@ interface ChatState {
   isConnected: boolean;
   setConnected: (connected: boolean) => void;
   addMessage: (msg: ChatMessage) => void;
+  removeMessage: (id: string) => void;
   clearMessages: () => void;
 }
 
@@ -38,6 +39,8 @@ export const useChatStore = create<ChatState>((set) => ({
     set((state) => ({
       messages: [...state.messages.slice(-200), msg],
     })),
+
+  removeMessage: (id) => set((state) => ({ messages: state.messages.filter((m) => m.id !== id) })),
 
   clearMessages: () => set({ messages: [] }),
 }));

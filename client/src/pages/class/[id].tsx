@@ -147,7 +147,7 @@ export default function ShowPage({ og }: { og: OgClass | null }) {
     return (
       <>
         <ClassHead og={og} id={id} />
-        <main className="mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        <main className="under-notch mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
           <div className="-ml-2.5">{back}</div>
           {status === 'gone' && <EmptyLine title="This show isn't here" detail="It may have been taken down." action={{ label: "See what's on", href: '/?tab=live' }} />}
           {status === 'failed' && <EmptyLine title="The show didn't load." action={{ label: 'Try again', onClick: () => { setStatus('loading'); load(); } }} />}
@@ -168,7 +168,7 @@ export default function ShowPage({ og }: { og: OgClass | null }) {
   return (
     <>
       <ClassHead og={{ title: stream.title, teacher: name, scheduledFor: stream.scheduledFor || null, avatarUrl: og?.avatarUrl || null, isClass }} id={id} />
-      <main className="mx-auto min-h-[100dvh] max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}>
+      <main className="under-notch mx-auto min-h-[100dvh] max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}>
         <div className="relative">
           <div className="absolute left-1.5 z-10" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>{back}</div>
           {over ? (

@@ -8,6 +8,7 @@ import { Stage } from '@/components/stage/Stage';
 import { ReportSheet } from '@/components/ui/ReportSheet';
 import { Row } from '@/components/ui/Row';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
+import { goSignIn } from '@/lib/signIn';
 import { currencyAmount } from '@/lib/currency';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -184,7 +185,7 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
 
   function handleLike() {
     const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
+    if (!token) { goSignIn(); return; }
     const newLiked = !liked;
     setLiked(newLiked);
     setLikesCount(c => newLiked ? c + 1 : c - 1);
@@ -253,7 +254,7 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
   }
 
   function openGift() {
-    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
     setGiftMounted(true);
     setSheet('gift');
   }

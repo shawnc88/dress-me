@@ -131,11 +131,18 @@ function Flood({ m, x, still, compact, onSkip }: { m: Moment; x: number; still: 
   useEffect(() => { if (box.current) setWidth(box.current.clientWidth); }, []);
 
   const what = giftWords(m.giftType, m.count);
-  const lines = compact ? [`${m.giver} sent ${what}`] : [`${m.giver} sent`, what];
   const art = compact ? 88 : 172;
-  // Both lines share one size. This cut of the display face is about a third of an em a letter.
+  // Both lines share one size. This cut of the display face is about a third of an
+  // em a letter; a name it has no letters for comes from the phone's own, wider, font.
+  const wide = (t: string) => Array.from(t).reduce((n, c) => n + (c.codePointAt(0)! > 0x24f ? (c.codePointAt(0)! > 0x2e7f ? 1 : 0.62) : compact ? 0.37 : 0.335), 0);
   const room = [width - 32 - art + (compact ? 0 : 8), width - 32];
-  const size = Math.max(compact ? 22 : 30, Math.min(compact ? 44 : 72, ...lines.map((l, i) => room[i] / (l.length * (compact ? 0.37 : 0.335)))));
+  const least = compact ? 22 : 30;
+  // A long name is cut short; "sent" and the gift never are.
+  const tail = compact ? ` sent ${what}` : ' sent';
+  let giver = m.giver;
+  while (giver.length > 4 && wide(giver + tail) * least > room[0]) giver = `${Array.from(giver.replace(/…$/, '')).slice(0, -1).join('').trimEnd()}…`;
+  const lines = compact ? [giver + tail] : [giver + tail, what];
+  const size = Math.max(least, Math.min(compact ? 44 : 72, ...lines.map((l, i) => room[i] / wide(l))));
 
   const fade = { duration: 0.12 };
   return (
@@ -163,9 +170,7 @@ function Flood({ m, x, still, compact, onSkip }: { m: Moment; x: number; still: 
         transition={still ? fade : { duration: 0.16, delay: 0.12 }}
       >
         {lines.map((l, i) => (
-          <span key={i} className="t-moment truncate" style={{ fontSize: size, lineHeight: 0.98, maxWidth: i === 0 ? room[0] : undefined }}>
-            {l}
-          </span>
+          <span key={i} className="t-moment truncate" style={{ fontSize: size, lineHeight: 0.98 }}>{l}</span>
         ))}
       </motion.span>
       {/* Lands across the picture's bottom edge, on the right: clear of the face. */}

@@ -1,3 +1,4 @@
+import { SetupPill } from '@/components/guide/SetupPill';
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid';
 import Head from 'next/head';
@@ -204,6 +205,13 @@ export default function Profile() {
     }
   }
 
+  // The form opens below the fold: bring it up, and tell a screen reader it is there.
+  const formHead = useRef<HTMLHeadingElement>(null);
+  function showForm() {
+    formHead.current?.focus({ preventScroll: true });
+    formHead.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
   function logout() {
     // Full reset: clears token + snapshot, disconnects the shared socket.
     useAuthStore.getState().logout();
@@ -256,6 +264,7 @@ export default function Profile() {
           {/* Multicolor hairline at the crest */}
           <div className="absolute top-0 left-0 right-0 h-px opacity-60 pointer-events-none" style={{ background: 'linear-gradient(100deg, #FFD98E 0%, #F5A83C 24%, #FF6A3D 50%, #E14FA0 76%, #7C5CFF 100%)' }} />
           <div className="absolute bottom-0 left-0 right-0 h-20 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
+          <SetupPill />
         </div>
 
         {/* ─── Avatar + Info ─── */}
@@ -266,6 +275,7 @@ export default function Profile() {
               onClick={() => avatarInputRef.current?.click()}
               disabled={avatarUploading}
               data-guide="profile-photo"
+              aria-label="Change your profile photo"
               className="relative flex-shrink-0"
             >
               <div className={`w-24 h-24 ${isCreator ? 'profile-ring' : 'rounded-full p-[2px] bg-gradient-to-br from-[#FF6A3D]/50 via-[#7C5CFF]/30 to-[#38D6FF]/40'}`}>
@@ -301,19 +311,19 @@ export default function Profile() {
 
           {/* Thread balance + Buy */}
           <div className="mb-4">
-            <div className="rounded-4xl bg-ink-900 border border-hairline flex items-center justify-between px-4 py-3.5 animate-rise opacity-0" style={{ animationDelay: '140ms' }}>
-              <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-full bg-ink-800 flex items-center justify-center">
+            <div className="rounded-4xl bg-ink-900 border border-hairline flex items-center justify-between gap-3 px-4 py-3.5 animate-rise opacity-0" style={{ animationDelay: '140ms' }}>
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="w-9 h-9 flex-none rounded-full bg-ink-800 flex items-center justify-center">
                   <Coins className="w-4 h-4 text-gold-400" />
                 </span>
                 <div>
-                  <span className="text-2xl font-[750] leading-none text-white">{user.threadBalance.toLocaleString()}</span>
+                  <span className={`${user.threadBalance > 9_999_999 ? 'text-lg' : user.threadBalance > 99_999 ? 'text-xl' : 'text-2xl'} font-[750] leading-none text-white`}>{user.threadBalance.toLocaleString()}</span>
                   <span className="text-tertiary text-[13px] leading-4 ml-1.5">{user.threadBalance === 1 ? CURRENCY.one : CURRENCY.many}</span>
                 </div>
               </div>
               <button
                 onClick={() => setShowBuyCoins(true)}
-                className="q-btn q-btn-quiet !px-5 !text-[13px]"
+                className="q-btn q-btn-quiet flex-none whitespace-nowrap !px-5 !text-[13px]"
               >
                 Buy {CURRENCY.many}
               </button>
@@ -334,7 +344,7 @@ export default function Profile() {
           {/* Action buttons */}
           <div className="mb-6 flex gap-3">
             <button
-              onClick={() => setEditing(!editing)}
+              onClick={() => (editing ? showForm() : setEditing(true))}
               className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-ink-800 text-primary text-sm font-semibold transition-opacity duration-[90ms] active:opacity-60 flex items-center justify-center gap-2"
             >
               <Pencil className="w-4 h-4" />
@@ -370,6 +380,7 @@ export default function Profile() {
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: 'auto', opacity: 1 }}
+            onAnimationComplete={showForm}
             exit={{ height: 0, opacity: 0 }}
             className="px-4 mb-6"
           >
@@ -377,7 +388,7 @@ export default function Profile() {
               onSubmit={handleSubmit}
               className="rounded-4xl bg-ink-900 border border-hairline p-6 space-y-4"
             >
-              <h2 className="text-lg font-[750] text-white">Edit profile</h2>
+              <h2 ref={formHead} tabIndex={-1} className="scroll-mt-[84px] text-lg font-[750] text-white outline-none">Edit profile</h2>
 
               {message && <p role="alert" className="text-body text-live">{message}</p>}
 

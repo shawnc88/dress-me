@@ -38,7 +38,6 @@ interface LivePreviewProps {
   /** On screen now: only then does it ask who is in the room. */
   active: boolean;
   media: ReactNode;
-  contain?: boolean;
   /** No picture yet: the name stands in for it. */
   blank?: boolean;
   sound?: ReactNode;
@@ -49,7 +48,7 @@ interface LivePreviewProps {
 }
 
 /** A live room seen from outside: the picture, who is in there, and one way in. */
-export function LivePreview({ show, active, media, contain, blank, sound, next, onJoin, onMore }: LivePreviewProps) {
+export function LivePreview({ show, active, media, blank, sound, next, onJoin, onMore }: LivePreviewProps) {
   const room = useRoomPeople(active ? show.id : null, show.creator.userId);
   const people = room.people.filter((p) => !p.isMe);
   const total = room.total - (room.people.length - people.length);
@@ -60,7 +59,6 @@ export function LivePreview({ show, active, media, contain, blank, sound, next, 
     <Stage
       mode="preview"
       tabBar
-      contain={contain}
       media={media}
       onPicture={
         <div className="flex items-end gap-3">
@@ -120,7 +118,6 @@ export function RemindPoster({ show, topGap, onNote, onOpen, className }: {
           if (r === 'copied') onNote('Link copied');
           if (r === 'failed') onNote("The link didn't copy. Try again.");
         }}
-        className="h-full"
       />
       {error && <p role="alert" className="px-4 pt-3 text-body text-secondary">{error}</p>}
     </div>
@@ -171,12 +168,23 @@ interface LiveTabProps {
   onNote: (text: string) => void;
 }
 
-const pictured = (s: Show) => !!s.thumbnailUrl;
-
 /** The Live tab while nobody is live: the next start time as a poster, then things to watch. */
 export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, onNote }: LiveTabProps) {
   const [at, setAt] = useState(0);
   const booked = shows.length > 0;
+  // The pager is as tall as the poster you are looking at, so a tall neighbour
+  // never leaves a gap under a short one.
+  const pager = useRef<HTMLDivElement>(null);
+  const [tall, setTall] = useState<number | null>(null);
+  useEffect(() => {
+    const poster = pager.current?.children[at];
+    if (!poster || shows.length < 2) { setTall(null); return; }
+    const measure = () => setTall(poster.getBoundingClientRect().height || null);
+    const ro = new ResizeObserver(measure);
+    ro.observe(poster);
+    measure();
+    return () => ro.disconnect();
+  }, [at, shows]);
   useEffect(() => () => onScrolled(false), [onScrolled]);
 
   return (
@@ -189,12 +197,13 @@ export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, on
         {booked ? (
           <>
             <div
+              ref={pager}
               data-pager-exempt-x={shows.length > 1 ? true : undefined}
-              className={`flex ${shows.length > 1 ? 'scrollbar-hide snap-x snap-mandatory overflow-x-auto' : ''}`}
-              style={shows.length > 1 ? { touchAction: 'pan-x pan-y' } : undefined}
+              className={`flex items-start ${shows.length > 1 ? 'scrollbar-hide snap-x snap-mandatory overflow-x-auto overflow-y-hidden' : ''}`}
+              style={shows.length > 1 ? { touchAction: 'pan-x pan-y', height: tall ?? undefined, transition: tall ? 'height 200ms cubic-bezier(.2,.8,.2,1)' : undefined } : undefined}
               onScroll={(e) => setAt(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
             >
-              {shows.map((s) => <RemindPoster key={s.id} show={s} topGap={!pictured(s) && shows.some(pictured) ? 202 : 71} onNote={onNote} className="w-full flex-none snap-center" />)}
+              {shows.map((s) => <RemindPoster key={s.id} show={s} topGap={71} onNote={onNote} className="w-full flex-none snap-center" />)}
             </div>
             {shows.length > 1 && (
               <p className="flex justify-center gap-2 pt-3" aria-label={`Show ${at + 1} of ${shows.length}`}>

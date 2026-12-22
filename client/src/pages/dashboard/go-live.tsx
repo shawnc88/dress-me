@@ -224,6 +224,28 @@ export default function GoLive() {
     setStep('ended');
   }
 
+  // A weekly show books its next night by itself a moment after this one ends.
+  const [following, setFollowing] = useState<Show | null>(null);
+  useEffect(() => {
+    if (step !== 'ended' || !user) return;
+    let live = true;
+    let t: ReturnType<typeof setTimeout>;
+    let tries = 0;
+    setFollowing(null);
+    const read = () => apiFetch<{ streams: any[] }>('/api/streams?status=SCHEDULED&limit=50')
+      .then((d) => (d.streams ?? []).map(toShow)
+        .filter((s) => s.creator.userId === user.id && s.id !== streamId && Date.parse(s.scheduledFor ?? '') > Date.now())
+        .sort((a, b) => Date.parse(a.scheduledFor!) - Date.parse(b.scheduledFor!))[0] ?? null)
+      .catch(() => null)
+      .then((found) => {
+        if (!live) return;
+        if (found) setFollowing(found);
+        else if (++tries < 4) t = setTimeout(read, 3000);
+      });
+    read();
+    return () => { live = false; clearTimeout(t); };
+  }, [step, user, streamId]);
+
   function startOver(to: Step) {
     setStreamId('');
     setShow(null);
@@ -305,7 +327,7 @@ export default function GoLive() {
 
   if (loadFailed || !isCreator) {
     return (
-      <main className="mx-auto min-h-screen max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+      <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
         {head}
         <div className="-ml-2.5">{back(() => goBack('/studio'))}</div>
         <h1 className="t-h1 mt-6">{loadFailed ? "Can't reach Be With Me" : 'Set up your creator page first'}</h1>
@@ -325,7 +347,7 @@ export default function GoLive() {
   if (step === 'form' || step === 'scheduled') {
     const leave = () => (step === 'form' && cameFromSetUp ? setStep('preview') : step === 'form' ? goBack('/studio') : goBack('/dashboard'));
     return (
-      <main className="mx-auto min-h-screen max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 16px)' }}>
+      <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 16px)' }}>
         {head}
         {step === 'scheduled' && scheduled ? (
           <BookedShow
@@ -349,12 +371,13 @@ export default function GoLive() {
 
   if (step === 'ended') {
     return (
-      <main className="mx-auto min-h-screen max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 16px)' }}>
+      <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 16px)' }}>
         {head}
         <AfterShow
           streamId={streamId}
           creatorId={streamCreatorId}
           top={<div className="-ml-2.5">{back(() => router.replace('/dashboard'))}</div>}
+          next={following}
           onSetNext={() => startOver('form')}
         />
       </main>

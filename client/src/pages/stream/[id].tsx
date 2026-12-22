@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
 import { MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react';
+import { muxStill } from '@/components/home/ClipApron';
 import { Stage, type StageMode } from '@/components/stage/Stage';
 import { ShowPoster } from '@/components/stage/ShowPoster';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
@@ -31,6 +32,7 @@ import { useReminder } from '@/hooks/useReminder';
 import { useRoomPeople } from '@/hooks/useRoomPeople';
 import { useViewerPresence } from '@/hooks/useViewerPresence';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
+import { goSignIn } from '@/lib/signIn';
 import { goBack } from '@/lib/back';
 import { usePool } from '@/lib/pools';
 import { fetchShows, firstName, showState, wasLiveLabel, type Show } from '@/lib/shows';
@@ -233,11 +235,15 @@ export default function StreamPage() {
   // so it is not told that it was.
   const listed = room.people.some((p) => p.isMe);
   const saidHello = useRef(false);
+  const helloTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(helloTimer.current), []);
   const addMessage = useChatStore((s) => s.addMessage);
   const hostFirst = stream ? firstName(stream.creator.user.displayName) : '';
   useEffect(() => {
     if (!listed || saidHello.current || own) return;
     saidHello.current = true;
+    // Said once, then the line is given back to the conversation.
+    helloTimer.current = setTimeout(() => useChatStore.getState().removeMessage(`hello-${id}`), 6000);
     addMessage({
       id: `hello-${id}`, type: 'system', username: 'system', displayName: '', role: 'SYSTEM',
       content: `You came in. ${hostFirst} can see you're here.`, timestamp: new Date().toISOString(),
@@ -345,7 +351,7 @@ export default function StreamPage() {
     const t = localStorage.getItem('token');
     // Logged-out viewers used to hit a silent no-op here — the #1 "follow
     // button doesn't work" report. Send them to login like every other surface.
-    if (!t) { router.push('/auth/login'); return; }
+    if (!t) { goSignIn(); return; }
     if (!stream) return;
     if (!creatorId) return;
     // Optimistic UI
@@ -383,7 +389,6 @@ export default function StreamPage() {
 
   // ── Picture and sound ──
   const [video, setVideo] = useState<VideoState>('loading');
-  const [landscape, setLandscape] = useState(false);
   const [sound, setSound] = useState(false);
   const [soundTried, setSoundTried] = useState(false);
   const onVideoState = useCallback((s: VideoState) => {
@@ -409,7 +414,7 @@ export default function StreamPage() {
   // Back from a purchase with a gift still queued: show it going out.
   useEffect(() => { if (id && hasArmedGift(id)) setGifts(true); }, [id]);
   const openGifts = () => {
-    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
     setGifts(true);
   };
   useEffect(() => {
@@ -516,27 +521,29 @@ export default function StreamPage() {
       chatShown={showChat}
       onToggleChat={watching ? () => setShowChat((v) => !v) : undefined}
       onProfile={toProfile}
-      onSignIn={() => router.push('/auth/login')}
+      onSignIn={() => goSignIn()}
       onBlocked={() => router.push('/')}
     />
   );
 
   if (stream && (gated || (ended && stream.status !== 'SCHEDULED'))) {
+    const recording = /stream\.mux\.com\/([^./?]+)/.exec(stream.replayUrl ?? '')?.[1];
+    const still = stream.thumbnailUrl || muxStill(recording);
     return (
       <>
         <Head><title>{`${stream.title || name} - Be With Me`}</title></Head>
         <Stage
           mode="room"
-          media={stream.thumbnailUrl
+          media={still
             // eslint-disable-next-line @next/next/no-img-element
-            ? <img src={stream.thumbnailUrl} alt="" draggable={false} />
+            ? <img src={still} alt="" draggable={false} onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
             : <div className="h-full w-full bg-ink-900" />}
           top={top}
           apron={gated ? (
             <div className="flex flex-1 flex-col pt-5">
               <h1 className="t-h2 text-primary">This show is for {hostFirst}&apos;s members</h1>
               <p className="mt-1.5 text-body text-secondary">{signedIn ? stream.title : 'Already a member? Sign in to watch.'}</p>
-              <button type="button" onClick={signedIn ? toProfile : () => router.push('/auth/login')} className="q-btn q-btn-lg q-btn-gold mt-auto w-full" style={{ marginBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+              <button type="button" onClick={signedIn ? toProfile : () => goSignIn()} className="q-btn q-btn-lg q-btn-gold mt-auto w-full" style={{ marginBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
                 {signedIn ? 'See memberships' : 'Sign in'}
               </button>
             </div>
@@ -604,8 +611,7 @@ export default function StreamPage() {
       <Stage
         mode={mode}
         largest="room"
-        focusY={landscape ? 0.5 : 0.35}
-        contain={landscape}
+        focusY={0.35}
         media={
           <VideoSurface
             playbackId={watching ? stream!.muxPlaybackId ?? null : null}
@@ -616,7 +622,6 @@ export default function StreamPage() {
             viewerUserId={me?.id}
             isLive={isLive}
             onState={onVideoState}
-            onLandscape={setLandscape}
           />
         }
         // Stage's own words would land on the people's names; the strip says it instead.
@@ -640,7 +645,7 @@ export default function StreamPage() {
       {watching && id && (
         <div className="pointer-events-none fixed inset-y-0 left-1/2 z-20 w-full max-w-[430px] -translate-x-1/2 overflow-hidden">
           <HeartTapOverlay streamId={id} controlRef={hearts} />
-          {own && <MoneyMomentLayer streamId={id} />}
+          {own && <MoneyMomentLayer streamId={id} hold={bigGift} />}
         </div>
       )}
       {moreSheet}

@@ -38,7 +38,7 @@ export default function ReelDetailPage() {
       {status === 'ready' && reel ? (
         <ReelFeed key={reel.id} seedReel={reel} showBack />
       ) : (
-        <main className="mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        <main className="under-notch mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
           <button type="button" onClick={() => goBack('/')} aria-label="Back" className="top-action -ml-2.5">
             <ChevronLeft aria-hidden className="h-[26px] w-[26px]" strokeWidth={1.9} />
           </button>

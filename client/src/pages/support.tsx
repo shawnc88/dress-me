@@ -1,154 +1,73 @@
 import Head from 'next/head';
+import Link from 'next/link';
+import { ReactNode } from 'react';
 import { Layout } from '@/components/layout/Layout';
+import { Row } from '@/components/ui/Row';
+import { CURRENCY } from '@/lib/currency';
+
+const link = 'text-primary underline underline-offset-2';
+const Mail = () => <a href="mailto:support@bewithme.live" className={link}>support@bewithme.live</a>;
 
 export default function Support() {
   return (
     <Layout>
       <Head>
-        <title>Support · Be With Me</title>
-        <meta name="description" content="Get help with your Be With Me account, subscriptions, payments, and content." />
+        <title>Help - Be With Me</title>
+        <meta name="description" content="Get help with your Be With Me account, subscriptions, payments and content." />
       </Head>
 
-      <div className="max-w-3xl mx-auto px-4 py-10 pb-24 safe-area-pb">
-        {/* ─── Slim celebration header — chrome only, body stays readable ─── */}
-        <header className="relative overflow-hidden celebration-canvas rounded-4xl border border-white/10 px-6 py-7 sm:px-8 mb-6 animate-rise">
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-px gradient-celebration opacity-70" />
-          <p className="text-[13px] font-semibold uppercase tracking-[0.22em] text-tertiary mb-2">
-            Here to help
-          </p>
-          <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">
-            <span className="text-celebration">Support</span>
-          </h1>
-          <p className="mt-2 text-sm text-tertiary">We&apos;re here for you.</p>
-        </header>
+      <div className="mx-auto max-w-[630px] px-4">
+        <h1 className="t-h1 pt-1 text-primary">Help</h1>
+        <p className="mt-1.5 text-body text-secondary">Write to us and a person answers, usually within a day, Monday to Friday.</p>
+        <a href="mailto:support@bewithme.live" className="q-btn q-btn-lg q-btn-gold mt-5 w-full">Email support</a>
+        <p className="mt-2.5 text-center text-body text-secondary">support@bewithme.live</p>
 
-        {/* ─── Body — subtle glass, high-contrast, easy to read ─── */}
-        <div className="glass-card px-5 py-8 sm:px-8 sm:py-10 space-y-10 text-[15px] leading-7 text-primary [&_strong]:font-semibold [&_strong]:text-primary">
+        <h2 className="t-h2 pb-1 pt-8 text-primary">Common questions</h2>
+        <div>
+          <Faq q="How do I cancel a subscription?">
+            On iPhone, open Settings, tap your name, then Subscriptions, then Be With Me Live, and cancel there.
+            On the web, open your settings here and choose Plus, or open the profile of the person you&apos;re a member of.
+            You keep what you paid for until the end of the period.
+          </Faq>
+          <Faq q="How do I delete my account?">
+            Open your profile and scroll to the bottom. Delete account is the last thing on the page.
+            It removes your content from view and can&apos;t be undone.
+          </Faq>
+          <Faq q={`I paid but my ${CURRENCY.many} or membership didn't arrive.`}>
+            A payment can take a few minutes to confirm. If it has been longer than 15 minutes, email <Mail /> with
+            your transaction ID and we&apos;ll sort it out.
+          </Faq>
+          <Faq q="How do I report someone?">
+            Tap the three dots on a clip, a show or a profile and choose Report or block. If someone is in danger, contact
+            your local emergency services first, then email us.
+          </Faq>
+          <Faq q="How do I go live and get paid?">
+            Open your profile and tap Become a creator. Then you can go live, get gifts and offer memberships.
+            You ask for a payout on your Earnings page, and it is sent by Wise or Payoneer.
+          </Faq>
+          <Faq q="I forgot my password.">
+            <Link href="/auth/forgot-password" className={link}>Ask for a reset link</Link> with the email on your account.
+          </Faq>
+          <Faq q={`What happens to my ${CURRENCY.many} if I cancel?`}>
+            The {CURRENCY.many} you bought stay in your balance and don&apos;t expire.
+          </Faq>
+        </div>
 
-          {/* Contact Us */}
-          <section>
-            <h2 className="font-sans text-base sm:text-lg font-bold tracking-tight mb-3 text-accent-cyan">
-              Contact Us
-            </h2>
-            {/* Glass action row — ≥44px tap target */}
-            <a
-              href="mailto:support@bewithme.live"
-              className="flex items-center gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.04] px-4 py-3 min-h-[44px] transition hover:bg-white/[0.08] hover:border-accent-cyan/30 hover:drop-shadow-[0_0_10px_rgba(34,224,214,0.2)] group"
-            >
-              <span className="text-accent-cyan text-lg select-none" aria-hidden="true">✉</span>
-              <span className="text-accent-cyan underline decoration-accent-cyan/40 underline-offset-2 group-hover:text-white group-hover:decoration-white/60 transition">
-                support@bewithme.live
-              </span>
-            </a>
-            <p className="mt-3">We respond to most requests within 24 hours, Monday through Friday.</p>
-          </section>
-
-          {/* FAQ */}
-          <section>
-            <h2 className="font-sans text-base sm:text-lg font-bold tracking-tight mb-4 text-accent-violet">
-              Common Questions
-            </h2>
-            <div className="space-y-3">
-              <Faq q="How do I cancel my subscription?">
-                On iOS, open Settings → tap your name → Subscriptions → Be With Me Live →
-                Cancel Subscription. On the web, go to your profile → Subscriptions → Cancel.
-                You&apos;ll keep access until the end of your current billing period.
-              </Faq>
-
-              <Faq q="How do I delete my account?">
-                Go to Settings → Privacy → Delete Account. This anonymizes your profile,
-                cancels active subscriptions, and removes your content from public view.
-                Permanent and irreversible.
-              </Faq>
-
-              <Faq q="I was charged but didn't get my threads or subscription.">
-                Apple and Stripe payments can take a few minutes to confirm. If it&apos;s
-                been longer than 15 minutes, email{' '}
-                <a
-                  href="mailto:support@bewithme.live"
-                  className="text-accent-cyan underline decoration-accent-cyan/40 underline-offset-2 transition hover:text-white hover:decoration-white/60 hover:drop-shadow-[0_0_8px_rgba(34,224,214,0.55)]"
-                >
-                  support@bewithme.live
-                </a>{' '}
-                with your transaction ID and we&apos;ll resolve it.
-              </Faq>
-
-              <Faq q="How do I report inappropriate content or a user?">
-                Tap the three-dot menu on any post, stream, or profile and choose Report.
-                Our moderation team reviews reports 24/7. For urgent safety concerns,
-                email us directly.
-              </Faq>
-
-              <Faq q="How do I become a creator and earn money?">
-                Open the app and go to Settings → Become a Creator. Once approved,
-                you can set up subscription tiers, receive virtual gifts, and get
-                paid out via Stripe.
-              </Faq>
-
-              <Faq q="I forgot my password.">
-                Go to{' '}
-                <a
-                  href="/auth/forgot-password"
-                  className="text-accent-cyan underline decoration-accent-cyan/40 underline-offset-2 transition hover:text-white hover:decoration-white/60 hover:drop-shadow-[0_0_8px_rgba(34,224,214,0.55)]"
-                >
-                  bewithme.live/auth/forgot-password
-                </a>{' '}
-                and enter the email associated with your account. We&apos;ll send you
-                a reset link.
-              </Faq>
-
-              <Faq q="What happens to my purchased threads if I cancel?">
-                Threads you&apos;ve purchased remain in your account balance and never
-                expire. You can keep using them to send gifts as long as your account
-                is active.
-              </Faq>
-            </div>
-          </section>
-
-          {/* Other Resources */}
-          <section>
-            <h2 className="font-sans text-base sm:text-lg font-bold tracking-tight mb-4 text-accent-pink">
-              Other Resources
-            </h2>
-            <ul className="space-y-2">
-              <li>
-                <a
-                  href="/terms"
-                  className="inline-flex items-center gap-2 min-h-[44px] text-accent-cyan underline decoration-accent-cyan/40 underline-offset-2 transition hover:text-white hover:decoration-white/60 hover:drop-shadow-[0_0_8px_rgba(34,224,214,0.55)]"
-                >
-                  Terms of Service
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/privacy"
-                  className="inline-flex items-center gap-2 min-h-[44px] text-accent-cyan underline decoration-accent-cyan/40 underline-offset-2 transition hover:text-white hover:decoration-white/60 hover:drop-shadow-[0_0_8px_rgba(34,224,214,0.55)]"
-                >
-                  Privacy Policy
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/safety"
-                  className="inline-flex items-center gap-2 min-h-[44px] text-accent-cyan underline decoration-accent-cyan/40 underline-offset-2 transition hover:text-white hover:decoration-white/60 hover:drop-shadow-[0_0_8px_rgba(34,224,214,0.55)]"
-                >
-                  Community Safety
-                </a>
-              </li>
-            </ul>
-          </section>
-
+        <div className="mt-6 border-t border-hairline">
+          <Row title="Terms" href="/terms" />
+          <Row title="Privacy" href="/privacy" />
+          <Row title="Safety" href="/safety" />
         </div>
       </div>
     </Layout>
   );
 }
 
-function Faq({ q, children }: { q: string; children: React.ReactNode }) {
+function Faq({ q, children }: { q: string; children: ReactNode }) {
   return (
-    <div className="rounded-2xl border border-white/[0.08] bg-white/[0.04] px-4 py-4">
-      <h3 className="font-sans font-semibold text-primary mb-2 text-[15px]">{q}</h3>
-      <div className="text-secondary text-[14px] leading-7">{children}</div>
-    </div>
+    <section className="border-t border-hairline py-4 first:border-t-0">
+      <h3 className="t-name text-primary">{q}</h3>
+      <p className="mt-1 text-body text-secondary">{children}</p>
+    </section>
   );
 }

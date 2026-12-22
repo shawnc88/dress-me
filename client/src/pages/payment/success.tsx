@@ -152,7 +152,7 @@ export default function PaymentSuccess() {
             transition={{ delay: 0.45 }}
             className="font-extrabold tracking-tight text-5xl leading-[1.02] text-white mb-4"
           >
-            You&apos;re <span className="text-celebration">in!</span>
+            You&apos;re <span className="text-celebration">in</span>
           </motion.h1>
 
           {/* Glass summary card */}

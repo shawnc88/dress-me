@@ -9,8 +9,6 @@ import { TOUR_ROWS } from './tours';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const ICONS: Record<TourId, typeof Camera> = { photo: Camera, post: ImagePlus, reel: Film, live: Radio };
-// Home stays clear; the way back into set-up is a quiet button on your own profile.
-const PILL_ROUTES = new Set(['/profile']);
 
 /**
  * "Get set up": the four first steps of a new account (photo, post, reel,
@@ -66,21 +64,8 @@ export function GetStarted() {
     start(id);
   }
 
-  const showPill = PILL_ROUTES.has(router.pathname) && !sheetOpen && !tour;
-
   return (
     <>
-      {showPill && (
-        <button
-          onClick={openSheet}
-          className="q-btn q-btn-quiet no-select !fixed left-3 top-[60px] z-40"
-          style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
-        >
-          Finish setting up
-          <span className="font-normal text-secondary">{TOUR_ROWS.length - doneCount} left</span>
-        </button>
-      )}
-
       <AnimatePresence>
         {sheetOpen && (
           <>

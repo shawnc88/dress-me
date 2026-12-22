@@ -1,9 +1,9 @@
 import { useState, useEffect } from 'react';
-import { useRouter } from 'next/router';
 import { ArrowUp } from 'lucide-react';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { goSignIn } from '@/lib/signIn';
 import { apiFetch } from '@/utils/api';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -24,7 +24,6 @@ interface ReelCommentsProps {
 
 /** What people wrote under a clip, and a field to answer. */
 export function ReelComments({ open, reelId, onClose, onAdded }: ReelCommentsProps) {
-  const router = useRouter();
   const [comments, setComments] = useState<Comment[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [tries, setTries] = useState(0);
@@ -62,8 +61,35 @@ export function ReelComments({ open, reelId, onClose, onAdded }: ReelCommentsPro
     }
   }
 
+  const composer = (
+    <>
+      {error && <p id="comment-error" role="alert" className="pb-2 text-body text-secondary">Comment didn&apos;t send. Try again.</p>}
+      {signedIn ? (
+        <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
+          <label htmlFor="comment" className="sr-only">Your comment</label>
+          <input
+            id="comment"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Say something"
+            autoComplete="off"
+            enterKeyHint="send"
+            maxLength={500}
+            aria-describedby={error ? 'comment-error' : undefined}
+            className="h-12 min-w-0 flex-1 rounded-full bg-ink-950 px-[18px] text-chat text-primary placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-gold-400"
+          />
+          <button type="submit" disabled={!text.trim()} aria-busy={sending || undefined} aria-label={sending ? 'Sending' : 'Send comment'} className="q-btn q-btn-gold !h-12 !w-12 flex-none !p-0">
+            <ArrowUp aria-hidden size={22} strokeWidth={2.2} />
+          </button>
+        </form>
+      ) : (
+        <button type="button" onClick={() => goSignIn()} className="q-btn q-btn-lg q-btn-quiet w-full">Sign in to comment</button>
+      )}
+    </>
+  );
+
   return (
-    <GlassBottomSheet open={open} onClose={onClose} title="Comments" maxHeight="70vh">
+    <GlassBottomSheet open={open} onClose={onClose} title="Comments" maxHeight="70vh" footer={composer}>
       <div className="min-h-[168px]">
         {failed && !comments ? (
           <EmptyLine title="Comments didn't load." action={{ label: 'Try again', onClick: () => setTries((n) => n + 1) }} className="!pt-3" />
@@ -84,31 +110,6 @@ export function ReelComments({ open, reelId, onClose, onAdded }: ReelCommentsPro
               </li>
             ))}
           </ul>
-        )}
-      </div>
-
-      <div className="sticky bottom-0 bg-ink-900 pt-2">
-        {error && <p id="comment-error" role="alert" className="pb-2 text-body text-secondary">Comment didn&apos;t send. Try again.</p>}
-        {signedIn ? (
-          <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
-            <label htmlFor="comment" className="sr-only">Your comment</label>
-            <input
-              id="comment"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Say something"
-              autoComplete="off"
-              enterKeyHint="send"
-              maxLength={500}
-              aria-describedby={error ? 'comment-error' : undefined}
-              className="h-12 min-w-0 flex-1 rounded-full bg-ink-950 px-[18px] text-chat text-primary placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-gold-400"
-            />
-            <button type="submit" disabled={!text.trim()} aria-busy={sending || undefined} aria-label={sending ? 'Sending' : 'Send comment'} className="q-btn q-btn-gold !h-12 !w-12 flex-none !p-0">
-              <ArrowUp aria-hidden size={22} strokeWidth={2.2} />
-            </button>
-          </form>
-        ) : (
-          <button type="button" onClick={() => router.push('/auth/login')} className="q-btn q-btn-lg q-btn-quiet w-full">Sign in to comment</button>
         )}
       </div>
     </GlassBottomSheet>

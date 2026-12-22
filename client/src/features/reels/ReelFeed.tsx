@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useRouter } from 'next/router';
 import { ChevronLeft } from 'lucide-react';
+import { goSignIn } from '@/lib/signIn';
 import { isHouseAccount } from '@/lib/shows';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { goBack } from '@/lib/back';
@@ -11,7 +11,6 @@ import { ReelComments } from './ReelComments';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; showBack?: boolean }) {
-  const router = useRouter();
   const [reels, setReels] = useState<ReelData[]>(seedReel ? [seedReel] : []);
   const [activeIndex, setActiveIndex] = useState(0);
   // Trails activeIndex until the scroll has come to rest, so cards and video
@@ -39,7 +38,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
       .catch(() => {});
   }, []);
   function toggleFollow(creatorId: string) {
-    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
     const next = !followed[creatorId];
     setFollowed((f) => ({ ...f, [creatorId]: next }));
     apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId }) })
@@ -160,7 +159,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
 
   if (reels.length === 0) {
     return (
-      <div className="min-h-[100dvh] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 64px)' }}>
+      <div className="under-notch min-h-[100dvh] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 64px)' }}>
         <Back />
         {loaded && <EmptyLine title="Nothing to watch yet" detail="New clips come here." action={{ label: 'Go to Home', href: '/' }} />}
       </div>
@@ -173,7 +172,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
 
       <div
         ref={containerRef}
-        className="scrollbar-hide h-[100dvh] snap-y snap-mandatory overflow-y-scroll overscroll-none bg-ground"
+        className="scrollbar-hide fixed inset-0 snap-y snap-mandatory overflow-y-scroll overscroll-none bg-ground"
       >
         {reels.map((reel, i) => {
           // Build the reel on screen and its neighbours; the window moves once
@@ -183,7 +182,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
             <div
               key={reel.id}
               data-index={i}
-              className="h-[100dvh] w-full snap-start snap-always flex-shrink-0"
+              className="h-full w-full snap-start snap-always flex-shrink-0"
             >
               {shouldRender ? (
                 <ReelCard

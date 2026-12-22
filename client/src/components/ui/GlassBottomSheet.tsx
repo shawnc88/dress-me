@@ -1,12 +1,15 @@
 import { ReactNode, useEffect, useId, useRef } from 'react';
 import { motion, AnimatePresence, useDragControls, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 
 interface GlassBottomSheetProps {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
+  /** Stays at the bottom while the content scrolls above it: a field, a main button. */
+  footer?: ReactNode;
   /** CSS height limit; the content scrolls inside it. */
   maxHeight?: string;
 }
@@ -14,11 +17,12 @@ interface GlassBottomSheetProps {
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
 /** The app's one sheet. Closes on Escape, the backdrop, the X or a swipe down. Open one at a time. */
-export function GlassBottomSheet({ open, onClose, title, children, maxHeight = '60vh' }: GlassBottomSheetProps) {
+export function GlassBottomSheet({ open, onClose, title, children, footer, maxHeight = '60vh' }: GlassBottomSheetProps) {
   const panel = useRef<HTMLDivElement>(null);
   const drag = useDragControls();
   const still = useReducedMotion();
   const titleId = useId();
+  const v = useVisibleHeight();
   const close = useRef(onClose);
   close.current = onClose;
 
@@ -47,6 +51,7 @@ export function GlassBottomSheet({ open, onClose, title, children, maxHeight = '
     };
   }, [open]);
 
+  const foot = v.keyboard ? 12 : 'calc(env(safe-area-inset-bottom, 0px) + 20px)';
   const away = still ? { opacity: 0 } : { y: '100%' };
   return (
     <AnimatePresence>
@@ -80,7 +85,9 @@ export function GlassBottomSheet({ open, onClose, title, children, maxHeight = '
             dragElastic={{ top: 0, bottom: 1 }}
             onDragEnd={(_, i) => { if (i.offset.y > 90 || i.velocity.y > 600) onClose(); }}
             className="fixed inset-x-0 bottom-0 z-[60] mx-auto flex max-w-[630px] flex-col overflow-hidden rounded-t-[20px] bg-ink-900 text-primary outline-none"
-            style={{ maxHeight }}
+            style={v.keyboard
+              ? { maxHeight: v.height - 12, bottom: Math.max(0, v.full - v.offsetTop - v.height) }
+              : { maxHeight }}
           >
             {/* Swipe from here down to close; the content below scrolls on its own. */}
             <div onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('button')) drag.start(e); }} className="flex-none touch-none">
@@ -94,9 +101,10 @@ export function GlassBottomSheet({ open, onClose, title, children, maxHeight = '
                 </div>
               )}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)' }}>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1" style={{ paddingBottom: footer ? 0 : foot }}>
               {children}
             </div>
+            {footer && <div className="flex-none px-4 pt-2" style={{ paddingBottom: foot }}>{footer}</div>}
           </motion.div>
         </>
       )}

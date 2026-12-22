@@ -56,17 +56,16 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext }: AfterSh
   useEffect(() => {
     let live = true;
     if (!creatorId) return;
-    apiFetch(`/api/creators/${creatorId}/post-stream-summary?streamId=${streamId}`)
+    apiFetch(`/api/creators/growth/${creatorId}/post-stream-summary?streamId=${streamId}`)
       .then((d) => d.summary)
-      .catch(() => apiFetch(`/api/creators/${creatorId}/generate-summary`, { method: 'POST', body: JSON.stringify({ streamId }) }).then((d) => d.summary))
+      .catch(() => apiFetch(`/api/creators/growth/${creatorId}/generate-summary`, { method: 'POST', body: JSON.stringify({ streamId }) }).then((d) => d.summary))
       .then((s) => { if (live && s) setSum(s); })
       .catch(() => {});
     return () => { live = false; };
   }, [streamId, creatorId]);
 
   const raw = show?.raw;
-  // Watching it back works only while the show is marked ended.
-  const recorded = !!raw?.replayUrl && raw.status === 'ENDED';
+  const recorded = !!raw?.replayUrl && (raw.status === 'ENDED' || raw.status === 'ARCHIVED');
   const playbackId = raw?.replayUrl ? /stream\.mux\.com\/([^./?]+)/.exec(raw.replayUrl)?.[1] : null;
   const still = recorded && playbackId ? `https://image.mux.com/${playbackId}/thumbnail.jpg?time=2&width=860&height=860&fit_mode=crop` : null;
   const [noStill, setNoStill] = useState(false);

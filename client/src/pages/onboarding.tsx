@@ -6,7 +6,7 @@ import { Check, ChevronLeft } from 'lucide-react';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { firstName, isHouseAccount } from '@/lib/shows';
-import { fetchWithTimeout } from '@/utils/api';
+import { authHeaders, fetchWithTimeout } from '@/utils/api';
 import { track } from '@/lib/analytics';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -36,7 +36,7 @@ export default function Onboarding() {
     setFailed(false);
     try { localStorage.setItem('bwm_interests', JSON.stringify(picked)); } catch {}
     try {
-      const res = await fetchWithTimeout(`${API_URL}/api/creators/suggested?categories=${encodeURIComponent(picked.join(','))}`);
+      const res = await fetchWithTimeout(`${API_URL}/api/creators/suggested?categories=${encodeURIComponent(picked.join(','))}`, { headers: authHeaders() });
       if (!res.ok) throw new Error('suggested');
       const data = await res.json();
       const list: any[] = data?.creators || [];

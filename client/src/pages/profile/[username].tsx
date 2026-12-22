@@ -1,4 +1,5 @@
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
+import { goSignIn } from '@/lib/signIn';
 import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
@@ -22,7 +23,7 @@ import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { ReplayGlyph } from '@/components/plus/PlusGlyphs';
 import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid';
 import { useReminder } from '@/hooks/useReminder';
-import { fetchWithTimeout } from '@/utils/api';
+import { authHeaders, fetchWithTimeout } from '@/utils/api';
 import type { GetServerSideProps } from 'next';
 import dynamic from 'next/dynamic';
 import type { StoryGroup } from '@/features/stories/StoryViewer';
@@ -116,7 +117,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
     setStories(null);
     if (!creatorId) return;
     let on = true;
-    fetchWithTimeout(`${API_URL}/api/stories`)
+    fetchWithTimeout(`${API_URL}/api/stories`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (on) setStories(d?.storyGroups?.find((g: StoryGroup) => g.creatorId === creatorId) ?? null); })
       .catch(() => {});
@@ -160,7 +161,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
     // and bound the request so a cold backend can't hang the spinner forever.
     let cancelled = false;
 
-    fetchWithTimeout(`${API_URL}/api/users/profile/${username}`)
+    fetchWithTimeout(`${API_URL}/api/users/profile/${encodeURIComponent(String(username))}`, { headers: authHeaders() })
       .then(r => { if (r.status === 404) throw new Error('User not found'); if (!r.ok) { setOffline(true); throw new Error('Could not load profile'); } return r.json(); })
       .then(data => {
         if (cancelled) return;
@@ -201,7 +202,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   function handleFollow() {
     if (!user?.creatorProfile) return;
     const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
+    if (!token) { goSignIn(); return; }
     setFollowing(prev => !prev);
     fetch(`${API_URL}/api/feed/follow`, {
       method: 'POST',
@@ -258,7 +259,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         <button
           type="button"
           onClick={() => {
-            if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+            if (!localStorage.getItem('token')) { goSignIn(); return; }
             setShowReport(true);
           }}
           className="top-action"
@@ -286,6 +287,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           <div className="absolute top-10 left-1/3 w-44 h-44 bg-[#22E0D6]/[0.10] rounded-full blur-3xl pointer-events-none" />
           {/* Multicolor hairline at the crest */}
           <div className="absolute top-0 left-0 right-0 h-px opacity-60 pointer-events-none" style={{ background: 'linear-gradient(100deg, #FFD98E 0%, #F5A83C 24%, #FF6A3D 50%, #E14FA0 76%, #7C5CFF 100%)' }} />
+
+          {/* Before the content, so it fades the cover and not the buttons. */}
+          <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
 
           <div className="relative px-4 pt-10 text-center">
             <div className="relative inline-block mb-4">
@@ -453,7 +457,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                 aria-busy={openingChat || undefined}
                 onClick={async () => {
                   const token = localStorage.getItem('token');
-                  if (!token) { router.push('/auth/login'); return; }
+                  if (!token) { goSignIn(); return; }
                   if (openingChat) return;
                   // Show the tap landed straight away; the chat opens when the
                   // server answers, and a slow answer falls back to the inbox.
@@ -481,7 +485,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               {giftable && (
                 <button
                   onClick={() => {
-                    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+                    if (!localStorage.getItem('token')) { goSignIn(); return; }
                     if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
                     setShowGift(true);
                   }}
@@ -498,8 +502,6 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               />
             </div>
           </div>
-
-          <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
         </div>
       </div>
 
@@ -554,7 +556,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             creatorName={user.displayName}
             refreshKey={giftWallKey}
             onGift={() => {
-              if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+              if (!localStorage.getItem('token')) { goSignIn(); return; }
               if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
               setShowGift(true);
             }}
@@ -692,7 +694,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             <div className="relative">
               <VipValueCard
                 onSubscribe={() => {
-                  if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+                  if (!localStorage.getItem('token')) { goSignIn(); return; }
                   setShowSubscribe(true);
                 }}
                 creatorName={user.displayName}

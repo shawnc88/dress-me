@@ -19,7 +19,7 @@ export function EarningsBreakdown({ streamId, creatorId }: { streamId: string; c
   useEffect(() => {
     let live = true;
     setData(null); setFailed(false);
-    apiFetch(`/api/creators/${creatorId}/earnings-breakdown?streamId=${streamId}`)
+    apiFetch(`/api/creators/growth/${creatorId}/earnings-breakdown?streamId=${streamId}`)
       .then((r) => { if (live) setData(r.breakdown); })
       .catch(() => { if (live) setFailed(true); });
     return () => { live = false; };

@@ -59,6 +59,11 @@ export function NotificationBanner() {
       seenRef.current.add(n.id);
       // A ring has its own full-screen call screen (CallHost), not a banner.
       if (n.type === 'incoming_call') return;
+      // On camera: nothing slides over the controls, and no chime reaches the mic.
+      const at = pathRef.current;
+      if (at.startsWith('/dashboard/go-live')) return;
+      // In a room a gift is already on the screen.
+      if (n.type === 'gift_received' && /^\/(stream|suite)\//.test(at)) return;
       const isMessage = n.type === 'new_message';
       if (isMessage) playMessageChime();
       // Already reading that conversation: the message appears in the thread.
@@ -136,7 +141,7 @@ export function NotificationBanner() {
 
   return (
     <AnimatePresence>
-      {current && (
+      {current && !router.pathname.startsWith('/dashboard/go-live') && (
         <motion.div
           key={current.id}
           initial={{ y: -140, opacity: 0 }}

@@ -76,9 +76,9 @@ export default function Login() {
         </p>
         <p className="mt-3 text-center text-[13px] leading-[18px] text-secondary">
           By continuing you agree to our{' '}
-          <Link href="/terms" target="_blank" className="underline underline-offset-2">Terms of Use (EULA)</Link>{' '}
+          <Link href="/terms" target="_blank" className="underline underline-offset-2 relative before:absolute before:-inset-x-1 before:-inset-y-3.5 before:content-['']">Terms of Use (EULA)</Link>{' '}
           and{' '}
-          <Link href="/privacy" target="_blank" className="underline underline-offset-2">Privacy Policy</Link>.
+          <Link href="/privacy" target="_blank" className="underline underline-offset-2 relative before:absolute before:-inset-x-1 before:-inset-y-3.5 before:content-['']">Privacy Policy</Link>.
         </p>
       </AuthScreen>
     </>

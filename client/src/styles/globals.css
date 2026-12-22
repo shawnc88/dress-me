@@ -482,6 +482,10 @@ a, button, input, select, textarea, [role="button"] {
   .q-btn[aria-busy='true'] { pointer-events: none; }
 
   /* Top-bar icon action: 44px target, no chrome. */
+  /* A page whose own top runs under the notch: takes back the body's inset, so
+     what is inside it adds the inset once. */
+  .under-notch { margin-top: calc(-1 * env(safe-area-inset-top, 0px)); }
+
   .top-action {
     @apply w-11 h-11 flex items-center justify-center rounded-full;
     color: rgb(var(--fg));
@@ -493,7 +497,7 @@ a, button, input, select, textarea, [role="button"] {
   .t-show, .t-moment, .t-title-input, .t-h1, .t-h2 { font-family: var(--font-display), 'Bricolage Grotesque', Inter, system-ui, sans-serif; }
   .t-show {           /* start times; sized by <FitText> or the parent */
     font-weight: 800; font-stretch: 75%; font-variation-settings: 'wdth' 75, 'opsz' 96;
-    letter-spacing: -.03em; line-height: .78; font-variant-numeric: tabular-nums;
+    letter-spacing: -.012em; line-height: .78; font-variant-numeric: tabular-nums;
   }
   .t-moment {         /* "Shawn is live", a big gift */
     font-size: 72px; line-height: 62px;

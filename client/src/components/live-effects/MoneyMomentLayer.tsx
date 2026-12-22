@@ -19,7 +19,11 @@ interface MoneyToast {
   giftName: string;
 }
 
-export function MoneyMomentLayer({ streamId }: { streamId?: string }) {
+export function MoneyMomentLayer({ streamId, hold = false }: {
+  streamId?: string;
+  /** A big gift is on the screen: the milestone waits until it has gone. */
+  hold?: boolean;
+}) {
   const [toasts, setToasts] = useState<MoneyToast[]>([]);
   const [bigMoment, setBigMoment] = useState<'first-gift' | 'first-dollar' | null>(null);
   // Effects Lab: "first gift ever" / "first dollar" fire through the stage
@@ -29,9 +33,13 @@ export function MoneyMomentLayer({ streamId }: { streamId?: string }) {
     if (!labMoment) return;
     haptic('heavy');
     setBigMoment(labMoment.kind);
-    const t = setTimeout(() => setBigMoment((m) => (m === labMoment.kind ? null : m)), 5000);
-    return () => clearTimeout(t);
   }, [labMoment]);
+  // Five seconds on the screen, counted from when it can be seen.
+  useEffect(() => {
+    if (!bigMoment || hold) return;
+    const t = setTimeout(() => setBigMoment(null), 5000);
+    return () => clearTimeout(t);
+  }, [bigMoment, hold]);
 
   useEffect(() => {
     if (!streamId) return;
@@ -55,25 +63,27 @@ export function MoneyMomentLayer({ streamId }: { streamId?: string }) {
       // Creator-only surface — viewers already get the gift spectacle.
       if (!data.creatorUserId || data.creatorUserId !== me.id) return;
 
-      const toast: MoneyToast = {
-        id: Date.now() + Math.random(),
-        usd: creatorUsd(data.threads),
-        sender: data.sender,
-        giftName: giftWords(data.giftType, Math.max(1, Number(data.quantity) || 1)),
-      };
-      setToasts((prev) => [...prev.slice(-2), toast]);
-      setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== toast.id)), 4200);
+      const usd = creatorUsd(data.threads);
+      // Less than a cent is not worth saying as money; the chat shows the gift.
+      if (usd !== creatorUsd(0)) {
+        const toast: MoneyToast = {
+          id: Date.now() + Math.random(),
+          usd,
+          sender: data.sender,
+          giftName: giftWords(data.giftType, Math.max(1, Number(data.quantity) || 1)),
+        };
+        setToasts((prev) => [...prev.slice(-2), toast]);
+        setTimeout(() => setToasts((prev) => prev.filter((t) => t.id !== toast.id)), 4200);
+      }
 
       if (data.firstGiftForCreator) {
         haptic('heavy');
         setBigMoment('first-gift');
         track('first_gift_received', { threads: data.threads });
-        setTimeout(() => setBigMoment((m) => (m === 'first-gift' ? null : m)), 5000);
       } else if (data.firstDollarForCreator) {
         haptic('heavy');
         setBigMoment('first-dollar');
         track('first_dollar_earned', {});
-        setTimeout(() => setBigMoment((m) => (m === 'first-dollar' ? null : m)), 5000);
       }
     };
 
@@ -92,9 +102,9 @@ export function MoneyMomentLayer({ streamId }: { streamId?: string }) {
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.16 }}
-              className="rounded-full bg-ink-900 px-4 py-2 text-body text-secondary"
+              className="flex max-w-[calc(100vw-32px)] gap-1 whitespace-nowrap rounded-full bg-ink-900 px-4 py-2 text-body text-secondary"
             >
-              <span className="font-[650] tabular-nums text-[rgb(var(--acc-green))]">+{t.usd}</span> {t.sender} sent {t.giftName}
+              <span className="font-[650] tabular-nums text-[rgb(var(--acc-green))]">+{t.usd}</span><span className="min-w-0 truncate">{t.sender}</span><span className="flex-none">sent {t.giftName}</span>
             </motion.p>
           ))}
         </AnimatePresence>
@@ -102,7 +112,7 @@ export function MoneyMomentLayer({ streamId }: { streamId?: string }) {
 
       {/* Once in a creator's life, and still not over their own face. */}
       <AnimatePresence>
-        {bigMoment && (
+        {bigMoment && !hold && (
           <motion.div
             key={bigMoment}
             role="status"

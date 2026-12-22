@@ -99,9 +99,9 @@ export default function Signup() {
               </label>
               <p id="agree-text" className="min-w-0 flex-1 pt-3 text-body text-secondary">
                 I agree to the{' '}
-                <Link href="/terms" target="_blank" className="text-primary underline underline-offset-2">Terms of Use (EULA)</Link>{' '}
+                <Link href="/terms" target="_blank" className="text-primary underline underline-offset-2 relative before:absolute before:-inset-x-1 before:-inset-y-3.5 before:content-['']">Terms of Use (EULA)</Link>{' '}
                 and{' '}
-                <Link href="/privacy" target="_blank" className="text-primary underline underline-offset-2">Privacy Policy</Link>.
+                <Link href="/privacy" target="_blank" className="text-primary underline underline-offset-2 relative before:absolute before:-inset-x-1 before:-inset-y-3.5 before:content-['']">Privacy Policy</Link>.
                 There is zero tolerance for objectionable content or abusive behavior, and I can report or block anyone at any time.
               </p>
             </div>

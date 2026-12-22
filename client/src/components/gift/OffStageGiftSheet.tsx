@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { BuyCoinsModal, packFor } from '@/components/payment/BuyCoinsModal';
 import { Face } from '@/components/ui/Face';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { goSignIn } from '@/lib/signIn';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { GIFTS, giftWords, type GiftDef } from '@/lib/liveEffects/catalog';
 import { approxFanUsd } from '@/lib/money';
@@ -121,7 +122,7 @@ export default function OffStageGiftSheet({
     lastSendRef.current = now;
 
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-    if (!token) { router.push('/auth/login'); return; }
+    if (!token) { goSignIn(); return; }
 
     setSending(true);
     setError('');

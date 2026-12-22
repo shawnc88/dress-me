@@ -17,6 +17,7 @@ import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
 import { useBackNavigation } from '@/lib/back';
 import { useStoredReminder } from '@/hooks/useReminder';
+import { useReturnAfterSignIn } from '@/lib/signIn';
 import '@/styles/globals.css';
 
 // App-wide overlays. None of them draws anything at first paint (a banner that
@@ -36,6 +37,9 @@ const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 const bricolage = Bricolage_Grotesque({
   subsets: ['latin'],
   axes: ['opsz', 'wdth'],
+  // The stand-in face Next adds has no heavy weight, and it would be used for every
+  // name this font has no letters for. Without it those fall to the phone's own font.
+  adjustFontFallback: false,
   variable: '--font-display',
 });
 
@@ -82,6 +86,8 @@ export default function App({ Component, pageProps }: AppProps) {
   useBackNavigation();
   // Finish a "Remind me" that was tapped before signing in
   useStoredReminder();
+  // Signed in from a room, a clip or a profile: go back there
+  useReturnAfterSignIn();
 
   // ─── Plus paywall, mounted once above the page swap ───
   // Any surface anywhere opens it with openPlusPaywall(source) from lib/plus,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Router from 'next/router';
 import { apiFetch } from '@/utils/api';
+import { forgetReturn } from '@/lib/signIn';
 import { haptic } from '@/utils/native';
 
 /**
@@ -57,6 +58,7 @@ export function useReminder(showId: string | undefined) {
     if (!showId || lock.current) return;
     if (!localStorage.getItem('token')) {
       try { sessionStorage.setItem(KEY, JSON.stringify({ showId, back: Router.asPath, at: Date.now() })); } catch {}
+      forgetReturn(); // this wish carries its own way back
       Router.push('/auth/login');
       return;
     }

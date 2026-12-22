@@ -53,7 +53,7 @@ export function Layout({ children, title, action, footer }: LayoutProps) {
           {title ? (
             <h1 className="t-h2 mr-auto min-w-0 truncate text-primary">{title}</h1>
           ) : root ? (
-            <Link href="/" className="t-h2 no-select mr-auto min-w-0 truncate text-primary" aria-label="Be With Me, home">Be With Me</Link>
+            <Link href="/" className="t-h2 no-select mr-auto flex min-h-[44px] min-w-0 items-center text-primary" aria-label="Be With Me, home"><span className="truncate">Be With Me</span></Link>
           ) : (
             <span className="mr-auto" />
           )}

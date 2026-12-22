@@ -10,6 +10,7 @@ import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
+import { goSignIn } from '@/lib/signIn';
 import { fetchShows, fetchWasLive, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
@@ -197,7 +198,7 @@ export default function Home() {
       .catch(() => {});
   }, []);
   const toggleFollow = useCallback((creatorId: string) => {
-    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
     const next = !followedRef.current[creatorId];
     setFollowed((prev) => ({ ...prev, [creatorId]: next }));
     apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId }) })
@@ -226,7 +227,7 @@ export default function Home() {
   const likedRef = useRef(liked); likedRef.current = liked;
   const toggleLike = useCallback((item: FeedItem, only?: 'like') => {
     if (item.kind !== 'clip' && item.kind !== 'photo') return;
-    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
     const was = !!likedRef.current[item.id];
     if (only && was) return; // a double tap likes, it never takes a like back
     setLiked((prev) => ({ ...prev, [item.id]: !was }));
@@ -909,7 +910,7 @@ export default function Home() {
             hashtags={sheetItem.hashtags}
             music={sheetItem.musicTitle}
             onGift={sheetItem.kind === 'clip' && sheetItem.userId && sheetItem.userId !== me?.id ? () => {
-              if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+              if (!localStorage.getItem('token')) { goSignIn(); return; }
               setSheet({ kind: 'gift', item: sheetItem });
             } : undefined}
             onReport={() => setSheet({ kind: 'report', item: sheetItem })}
@@ -1029,10 +1030,13 @@ interface FeedCardProps {
 const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, liked, following, own, extraComments, act, next, strip, onCloseStrip }: FeedCardProps) {
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
-  // Sideways footage is shown whole on the ground colour, never cropped or blurred.
+  // A sideways clip or photo is shown whole on the ground colour, never cropped
+  // or blurred. Shows fill the frame: they go out 1280x720 with the person in the middle.
+  const show = item.kind === 'live' || item.kind === 'waslive';
   const [wide, setWide] = useState(item.kind === 'photo');
   const [stillGone, setStillGone] = useState(!item.still);
-  const measure = (w: number, h: number) => { if (w && h && item.kind !== 'photo') setWide(w > h); };
+  // A photo close to the frame's own shape fills it; squarer ones are kept whole.
+  const measure = (w: number, h: number) => { if (w && h && !show) setWide(item.kind === 'photo' ? w / h > 0.7 : w > h); };
   const playable = !!(item.playbackId || item.videoUrl);
   const fit = wide ? 'object-contain' : 'object-cover';
 
@@ -1112,7 +1116,6 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
         show={item.show}
         active={active}
         media={media}
-        contain={wide}
         blank={stillGone && (failed || !playable)}
         sound={sound}
         next={next}

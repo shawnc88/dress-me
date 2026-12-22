@@ -69,7 +69,7 @@ export function parentOf(pathname: string): string {
 }
 
 /** Screens where a sideways drag already means something else. */
-const NO_SWIPE = new Set(['/stream/[id]', '/suite/[streamId]', '/create', '/create-reel', '/onboarding']);
+const NO_SWIPE = new Set(['/stream/[id]', '/suite/[streamId]', '/create', '/create-reel', '/onboarding', '/dashboard/go-live']);
 
 /**
  * Mounted once in _app. Keeps the visited-screens list, and inside the phone

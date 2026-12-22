@@ -534,7 +534,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                   onClick={() => { setPackChoice(i); haptic('light'); }}
                   className="flex min-h-[60px] w-full items-center gap-3 border-t border-hairline text-left first:border-t-0 active:opacity-60"
                 >
-                  <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${fusedPack!.id === p.id ? 'bg-gold-400 text-[color:var(--on-gold)]' : 'bg-ink-800'}`}>
+                  <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${fusedPack!.id === p.id ? 'bg-gold-400 text-[color:var(--on-gold)]' : 'border-2 border-[rgb(var(--fg)/.4)]'}`}>
                     {fusedPack!.id === p.id && <Check className="h-4 w-4" strokeWidth={3} />}
                   </span>
                   <span className="min-w-0 flex-1">

@@ -21,17 +21,33 @@ export function useViewerPresence(streamId: string | undefined) {
     if (!streamId) return;
     let sessionId: string | null = null;
     let gone = false;
-    const leave = () => { if (sessionId) post(`${streamId}/leave`, { sessionId }, true).catch(() => {}); };
+    let told = false; // one stream_joined per visit
+    // Leaving is final for a session: coming back starts a new one.
+    const leave = () => {
+      if (sessionId) post(`${streamId}/leave`, { sessionId }, true).catch(() => {});
+      sessionId = null;
+    };
+    const join = () => {
+      gone = false;
+      post(`${streamId}/join`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data?.sessionId) return;
+          leave(); // never two at once
+          sessionId = data.sessionId;
+          if (gone) { leave(); return; } // left before the answer came back
+          if (!told) { told = true; track('stream_joined', { streamId }); }
+        })
+        .catch(() => {});
+    };
+    join();
 
-    post(`${streamId}/join`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!data?.sessionId) return;
-        sessionId = data.sessionId;
-        if (gone) { leave(); return; } // left before the answer came back
-        track('stream_joined', { streamId });
-      })
-      .catch(() => {});
+    // Closing the tab or the app never unmounts the page. A page kept in
+    // memory can come back, and then it joins again.
+    const onHide = () => { gone = true; leave(); };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) join(); };
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
 
     // Heartbeat: the server drops anyone it has not heard from for 45 s.
     const ping = () => { if (sessionId) post(`${streamId}/ping`, { sessionId }).catch(() => {}); };
@@ -54,6 +70,8 @@ export function useViewerPresence(streamId: string | undefined) {
       clearInterval(pingTimer);
       clearInterval(countTimer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
       leave();
     };
   }, [streamId]);

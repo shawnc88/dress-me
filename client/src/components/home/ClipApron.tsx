@@ -104,7 +104,7 @@ export function ClipApron({
         <Face name={face} src={avatarUrl} size={36} />
       </button>
       <div className="min-w-0 flex-1">
-        <button type="button" onClick={open} tabIndex={-1} className="t-name block max-w-full truncate !text-[16px] text-primary active:opacity-60">{name}</button>
+        <button type="button" onClick={open} tabIndex={-1} className="t-name relative block max-w-full !text-[16px] text-primary before:absolute before:-top-3 before:bottom-0 before:inset-x-0 before:content-[''] active:opacity-60"><span className="block truncate">{name}</span></button>
         <div className="flex items-center gap-2">
           {/* Beside the caption, not the name: a name is never cut short to make room for a button. */}
           {onFollow && !following && (
@@ -119,7 +119,7 @@ export function ClipApron({
           )}
           <div className="min-w-0 flex-1">
             {notice ?? (line && (
-              <button type="button" onClick={onMore} className="block w-full truncate text-left text-body text-secondary active:opacity-60">{line}</button>
+              <button type="button" onClick={onMore} className="relative block w-full text-left text-body text-secondary before:absolute before:-bottom-3 before:top-0 before:inset-x-0 before:content-[''] active:opacity-60"><span className="block truncate">{line}</span></button>
             ))}
           </div>
         </div>

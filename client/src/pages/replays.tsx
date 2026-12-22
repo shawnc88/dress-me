@@ -71,7 +71,7 @@ export default function ReplaysPage() {
             <p className="t-name text-primary">Recordings are part of Plus</p>
             <p className="text-body text-secondary">Watch everything they did in the last two weeks.</p>
             {plusPurchasable && (
-              <button type="button" onClick={() => openPlusPaywall('replay')} className="q-btn q-btn-lg q-btn-gold mt-4 w-full">Join Plus, $7.99 a month</button>
+              <button type="button" onClick={() => openPlusPaywall('replay')} className="q-btn q-btn-lg q-btn-gold mt-4 w-full">Join Plus</button>
             )}
           </div>
         )}

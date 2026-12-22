@@ -140,7 +140,7 @@ export function ShowPoster({
   ) : (
     <div className="flex items-end gap-2.5">
       <FitText max={max} min={small ? 48 : 56} className="flex-1">
-        <span className="t-show flex items-baseline">
+        <span className="t-show flex items-baseline pr-[.03em]">
           <span>{state === 'soon' && left < 3600 ? (
             <Digits left={String(Math.floor(left / 60))} right={String(left % 60).padStart(2, '0')} />
           ) : (
@@ -186,7 +186,7 @@ export function ShowPoster({
     >
       {picture ? (
         // With a picture the clock stands at its foot, on the scrim.
-        <div className={`relative flex flex-col justify-end ${small ? 'h-[200px] p-3' : 'h-[420px] p-4'}`}>
+        <div className={`relative flex flex-col justify-end ${small ? 'h-[200px] p-3' : 'h-[clamp(300px,50dvh,420px)] p-4'}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={picture} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
           {topGap > 0 && <div className="scrim-top" />}

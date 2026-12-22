@@ -99,6 +99,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
   const yes = useYes(bookedId);
   const { share, note } = useShare(() => shareShow(show));
   const [sheet, setSheet] = useState<'more' | 'end' | 'camera' | null>(null);
+  const [bigGift, setBigGift] = useState(false);
   const [since, setSince] = useState(0);
   useEffect(() => { if (live) setSince((s) => s || Date.now()); }, [live]);
 
@@ -151,8 +152,8 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
         media={
           <>
             {pub.picture}
-            {!pub.picture && (
-              <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-body text-secondary">{pub.pictureNote ?? 'Connecting'}</p>
+            {!pub.picture && pub.pictureNote && (
+              <p className="absolute inset-0 flex items-center justify-center px-8 text-center text-body text-secondary">{pub.pictureNote}</p>
             )}
           </>
         }
@@ -160,7 +161,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
           <>
             <div className="flex min-h-[44px] items-center text-[#fff]">
               <div className="flex min-w-0 flex-1 items-center gap-2">
-                {live ? <><LiveTag />{since > 0 && <OnAir since={since} />}</> : <span className="text-body font-semibold">Starting</span>}
+                {live && <><LiveTag />{since > 0 && <OnAir since={since} />}</>}
               </div>
               <button type="button" onClick={pub.toggleMic} disabled={!pub.micReady} aria-pressed={pub.micOff} aria-label={pub.micOff ? 'Turn mic on' : 'Turn mic off'} className={`${btn} disabled:opacity-50`}>
                 {pub.micOff ? <MicOff className="h-6 w-6" strokeWidth={1.9} /> : <Mic className="h-6 w-6" strokeWidth={1.9} />}
@@ -173,7 +174,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
               </button>
               <button type="button" onClick={() => setSheet('end')} className="q-btn q-btn-sm q-btn-video ml-1.5">End</button>
             </div>
-            {live && <GiftMoment streamId={id} compact={typing} originFor={(u) => 42 + 64 * Math.max(0, room.people.findIndex((p) => p.username === u))} />}
+            {live && <GiftMoment streamId={id} compact={typing} onActive={setBigGift} originFor={(u) => 42 + 64 * Math.max(0, room.people.findIndex((p) => p.username === u))} />}
           </>
         }
         onPicture={(alert || status) && (
@@ -239,7 +240,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
       {live && (
         <div className="pointer-events-none fixed inset-0 z-[11] mx-auto max-w-[430px]">
           <HeartTapOverlay streamId={id} />
-          <MoneyMomentLayer streamId={id} />
+          <MoneyMomentLayer streamId={id} hold={bigGift} />
         </div>
       )}
 

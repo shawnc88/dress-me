@@ -165,7 +165,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
                 onClick={() => { setSelected(i); haptic('light'); track('coin_package_click', { packageId: p.id, threads: coinsOf(p) }); }}
                 className="flex min-h-[60px] w-full items-center gap-3 border-t border-hairline text-left first:border-t-0 active:opacity-60"
               >
-                <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${on ? 'bg-gold-400 text-[color:var(--on-gold)]' : 'bg-ink-800'}`}>
+                <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${on ? 'bg-gold-400 text-[color:var(--on-gold)]' : 'border-2 border-[rgb(var(--fg)/.4)]'}`}>
                   {on && <Check className="h-4 w-4" strokeWidth={3} />}
                 </span>
                 <span className="t-name min-w-0 flex-1 tabular-nums text-primary">{currencyAmount(coinsOf(p))}</span>

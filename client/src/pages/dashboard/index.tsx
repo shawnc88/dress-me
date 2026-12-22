@@ -84,7 +84,7 @@ export default function Dashboard() {
     </button>
   );
   const frame = (children: React.ReactNode) => (
-    <main className="mx-auto min-h-screen max-w-[430px] bg-ground text-primary" style={{ paddingBottom: 'calc(var(--tabbar-h) + 24px)' }}>
+    <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground text-primary" style={{ paddingBottom: 'calc(var(--tabbar-h) + 24px)' }}>
       <Head><title>Your shows - Be With Me</title></Head>
       {children}
     </main>

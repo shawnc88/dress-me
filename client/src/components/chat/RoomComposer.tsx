@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useId, useState } from 'react';
-import { useRouter } from 'next/router';
 import { ArrowUp, Gift, Heart } from 'lucide-react';
 import { useAuthStore } from '@/store/authStore';
+import { goSignIn } from '@/lib/signIn';
 import { firstName } from '@/lib/shows';
 import { haptic } from '@/utils/native';
 import { getSocket } from '@/utils/socket';
@@ -23,7 +23,6 @@ interface RoomComposerProps {
  * Sends over the connection <RoomChat> opened, so that must be mounted too.
  */
 export function RoomComposer({ streamId, hostName, onHeart, onGift, disabledReason, isHost }: RoomComposerProps) {
-  const router = useRouter();
   const id = useId();
   const storeToken = useAuthStore((s) => s.token);
   const [signedIn, setSignedIn] = useState(true);
@@ -53,7 +52,7 @@ export function RoomComposer({ streamId, hostName, onHeart, onGift, disabledReas
         {disabledReason ? (
           <p className={`${field} flex items-center text-tertiary`}><span className="truncate">{disabledReason}</span></p>
         ) : !signedIn ? (
-          <button type="button" onClick={() => router.push('/auth/login')} className={`${field} truncate text-tertiary`}>Sign in to chat</button>
+          <button type="button" onClick={() => goSignIn()} className={`${field} truncate text-tertiary`}>Sign in to chat</button>
         ) : (
           <>
             <label htmlFor={id} className="sr-only">{label}</label>

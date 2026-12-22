@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
+import { authHeaders } from '@/utils/api';
 import { Layout } from '@/components/layout/Layout';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
@@ -219,7 +220,7 @@ export default function GiftMembershipPage() {
 
     // The creator's name for the card, from the one public profile endpoint.
     if (forUser) {
-      fetch(`${API_URL}/api/users/profile/${encodeURIComponent(forUser)}`)
+      fetch(`${API_URL}/api/users/profile/${encodeURIComponent(forUser)}`, { headers: authHeaders() })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
           if (!d?.user) return;
