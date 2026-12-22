@@ -1,9 +1,11 @@
 import Head from 'next/head';
 import { useRouter } from 'next/router';
-import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { CATEGORIES } from '@/lib/categories';
-import { Check, Sparkles } from 'lucide-react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
+import { CATEGORIES, categoryById } from '@/lib/categories';
+import { Check, ChevronLeft } from 'lucide-react';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { Face } from '@/components/ui/Face';
+import { firstName, isHouseAccount } from '@/lib/shows';
 import { fetchWithTimeout } from '@/utils/api';
 import { track } from '@/lib/analytics';
 
@@ -21,6 +23,9 @@ export default function Onboarding() {
   const [followedIds, setFollowedIds] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(false);
   const [enabling, setEnabling] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { scroller.current?.scrollTo(0, 0); }, [step]);
 
   useEffect(() => {
     if (!localStorage.getItem('token')) router.replace('/auth/signup');
@@ -28,12 +33,16 @@ export default function Onboarding() {
 
   async function loadCreators() {
     setLoading(true);
+    setFailed(false);
     try { localStorage.setItem('bwm_interests', JSON.stringify(picked)); } catch {}
     try {
       const res = await fetchWithTimeout(`${API_URL}/api/creators/suggested?categories=${encodeURIComponent(picked.join(','))}`);
-      const data = res.ok ? await res.json() : null;
-      setCreators(data?.creators || []);
-    } catch {}
+      if (!res.ok) throw new Error('suggested');
+      const data = await res.json();
+      const list: any[] = data?.creators || [];
+      // House channels go below real people.
+      setCreators([...list].sort((a, b) => Number(isHouseAccount(a.user?.username)) - Number(isHouseAccount(b.user?.username))));
+    } catch { setFailed(true); }
     setLoading(false);
     setStep('creators');
   }
@@ -47,12 +56,12 @@ export default function Onboarding() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ creatorId }),
-    }).catch(() => setFollowedIds(prev => ({ ...prev, [creatorId]: !next })));
+    }).then((r) => { if (!r.ok) throw new Error('follow'); }).catch(() => setFollowedIds(prev => ({ ...prev, [creatorId]: !next })));
   }
 
   const followCount = Object.values(followedIds).filter(Boolean).length;
   const firstFollowedName =
-    creators.find(c => followedIds[c.id])?.user?.displayName || 'your creators';
+    creators.find(c => followedIds[c.id])?.user?.displayName || 'someone you follow';
 
   // Ask for push AT the moment the value is obvious — right after following.
   // Native iOS: request + register now (the boot-time hook missed this fresh
@@ -84,138 +93,134 @@ export default function Onboarding() {
     router.replace('/');
   }
 
+  function finishFollowing() {
+    if (followCount > 0) { setStep('notifications'); return; }
+    track('onboarding_completed', { followed: 0 });
+    router.replace('/');
+  }
+
+  // Skip is always there, and always leaves.
+  function skip() {
+    if (step === 'creators') track('onboarding_completed', { followed: followCount });
+    if (step === 'notifications') track('onboarding_completed', { followed: followCount, notifications: false });
+    router.replace('/');
+  }
+
+  const TITLES = {
+    interests: 'What do you like?',
+    creators: 'People to follow',
+    notifications: followCount === 1 ? `Know when ${firstName(firstFollowedName)} is live` : 'Know when they go live',
+  };
+  let footer: ReactNode;
+  if (step === 'interests') {
+    footer = (
+      <button type="button" onClick={loadCreators} disabled={picked.length === 0 || loading} aria-busy={loading || undefined} className="q-btn q-btn-gold q-btn-lg w-full">
+        {loading ? 'Loading' : picked.length ? 'Continue' : 'Pick one or more'}
+      </button>
+    );
+  } else if (step === 'creators') {
+    footer = (
+      <button type="button" onClick={finishFollowing} className="q-btn q-btn-gold q-btn-lg w-full">
+        {followCount > 0 ? 'Continue' : 'Go to the app'}
+      </button>
+    );
+  } else {
+    footer = (
+      <button type="button" onClick={enableNotifications} disabled={enabling} aria-busy={enabling || undefined} className="q-btn q-btn-gold q-btn-lg w-full">
+        {enabling ? 'Turning on' : 'Turn on notifications'}
+      </button>
+    );
+  }
+
   return (
     <>
       <Head><title>Welcome - Be With Me</title></Head>
-      <div className="fixed inset-0 celebration-canvas grain bg-ink-950 flex flex-col safe-area-pt safe-area-pb overflow-y-auto">
-        <div className="max-w-[630px] w-full mx-auto px-6 py-10 flex-1 flex flex-col">
+      <div className="fixed inset-0 flex flex-col bg-ground text-primary" style={{ paddingTop: 'env(safe-area-inset-top, 0px)', paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}>
+        <header className="mx-auto flex h-[52px] w-full max-w-[630px] flex-none items-center justify-between px-1">
+          {step === 'interests' ? <span /> : (
+            <button type="button" onClick={() => setStep(step === 'creators' ? 'interests' : 'creators')} className="top-action" aria-label="Back">
+              <ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} />
+            </button>
+          )}
+          <button type="button" onClick={skip} className="min-h-[44px] px-3 text-chat font-semibold text-secondary transition-opacity duration-[90ms] active:opacity-60">Skip</button>
+        </header>
 
-          {step === 'interests' && (
-            <>
-              <p className="text-[11px] uppercase tracking-[0.4em] text-accent-cyan/90 mb-3">Welcome</p>
-              <h1 className="text-3xl font-extrabold tracking-tight text-white mb-2">
-                What do you want to <span className="text-celebration">see live</span>?
-              </h1>
-              <p className="text-secondary text-sm mb-8">Pick a few — we&apos;ll build your feed around them.</p>
-              <div className="flex flex-wrap gap-2.5 mb-10">
-                {CATEGORIES.map(c => {
+        <main ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto max-w-[630px] px-4 pb-6 pt-2">
+            <h1 className="t-h1">{TITLES[step]}</h1>
+
+            {step === 'interests' && (
+              <div role="group" aria-label="Interests" className="mt-3">
+                {CATEGORIES.filter((c) => c.id !== 'general').map((c) => {
                   const on = picked.includes(c.id);
                   return (
                     <button
                       key={c.id}
-                      onClick={() => setPicked(p => on ? p.filter(x => x !== c.id) : [...p, c.id])}
-                      className={`min-h-[46px] px-4 py-2.5 rounded-full text-sm font-semibold border transition-all no-select ${
-                        on ? 'bg-brand-500/25 border-brand-400/60 text-white shadow-glow' : 'bg-white/[0.05] border-white/10 text-secondary'
-                      }`}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => setPicked((p) => (on ? p.filter((x) => x !== c.id) : [...p, c.id]))}
+                      className="flex min-h-[56px] w-full items-center justify-between gap-3 border-t border-hairline text-left transition-opacity duration-[90ms] first:border-t-0 active:opacity-60"
                     >
-                      {c.icon} {c.label} {on && '✓'}
+                      <span className={`t-h2 ${on ? 'text-primary' : 'text-secondary'}`}>{c.label}</span>
+                      <span aria-hidden className={`flex h-7 w-7 flex-none items-center justify-center rounded-full ${on ? 'bg-gold-400 text-on-gold' : 'shadow-[inset_0_0_0_1.5px_var(--text-tertiary)]'}`}>
+                        {on && <Check className="h-4 w-4" strokeWidth={3} />}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-              <div className="mt-auto space-y-3">
-                <button
-                  onClick={loadCreators}
-                  disabled={picked.length === 0 || loading}
-                  className="w-full min-h-[52px] py-3.5 rounded-full gradient-celebration text-white text-base font-bold shadow-glow hover:brightness-110 disabled:opacity-40 transition-all no-select"
-                >
-                  {loading ? 'Loading…' : picked.length ? `Continue (${picked.length} picked)` : 'Pick at least one'}
-                </button>
-                <button onClick={() => router.replace('/')} className="w-full min-h-[44px] text-tertiary text-sm font-medium hover:text-primary transition-colors">
-                  Skip for now
-                </button>
-              </div>
-            </>
-          )}
+            )}
 
-          {step === 'creators' && (
-            <>
-              <p className="text-[11px] uppercase tracking-[0.4em] text-accent-cyan/90 mb-3">Almost there</p>
-              <h1 className="text-3xl font-extrabold tracking-tight text-white mb-2">
-                Follow a few <span className="text-celebration">creators</span>
-              </h1>
-              <p className="text-secondary text-sm mb-7">You&apos;ll get notified when they go live.</p>
-              <div className="space-y-2.5 mb-8">
-                {creators.length === 0 && (
-                  <p className="text-tertiary text-sm text-center py-8">No creators to suggest yet — explore the feed and follow who you vibe with.</p>
-                )}
-                {creators.map(c => (
-                  <div key={c.id} className="flex items-center gap-3 glass-card !rounded-2xl px-3.5 py-3">
-                    <div className="w-11 h-11 rounded-full overflow-hidden bg-surface-dark border border-white/10 flex-shrink-0">
-                      {c.user?.avatarUrl ? (
-                        <img src={c.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-brand-500/25 to-accent-violet/25 flex items-center justify-center text-white font-bold">
-                          {(c.user?.displayName || '?').charAt(0)}
-                        </div>
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-white text-sm font-semibold truncate">{c.user?.displayName}</p>
-                      <p className="text-tertiary text-xs truncate">@{c.user?.username}{c.category ? ` · ${c.category}` : ''}</p>
-                    </div>
-                    <button
-                      onClick={() => toggleFollow(c.id)}
-                      className={`min-h-[40px] px-4 rounded-full text-[13px] font-bold border transition-all no-select ${
-                        followedIds[c.id]
-                          ? 'bg-accent-green/15 border-accent-green/40 text-accent-green'
-                          : 'bg-brand-500 border-brand-500 text-white shadow-glow'
-                      }`}
-                    >
-                      {followedIds[c.id] ? <span className="flex items-center gap-1"><Check className="w-3.5 h-3.5" /> Following</span> : 'Follow'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-auto">
-                <button
-                  onClick={() => {
-                    if (followCount > 0) { setStep('notifications'); return; }
-                    track('onboarding_completed', { followed: 0 });
-                    router.replace('/');
-                  }}
-                  className="w-full min-h-[52px] py-3.5 rounded-full gradient-celebration text-white text-base font-bold shadow-glow hover:brightness-110 transition-all no-select flex items-center justify-center gap-2"
-                >
-                  <Sparkles className="w-4 h-4" />
-                  {followCount > 0 ? `Let's go (following ${followCount})` : 'Take me to the feed'}
-                </button>
-              </div>
-            </>
-          )}
+            {step === 'creators' && (
+              failed ? (
+                <EmptyLine title="Can't load people." detail="Check your connection and try again." action={{ label: loading ? 'Loading' : 'Try again', onClick: loadCreators }} />
+              ) : creators.length === 0 ? (
+                <EmptyLine title="Nobody to suggest yet." detail="You can find people in Search." />
+              ) : (
+                <>
+                  <p className="mt-2 text-chat text-secondary">You&apos;ll hear when they go live.</p>
+                  <ul className="mt-3">
+                    {creators.map((c) => {
+                      const on = !!followedIds[c.id];
+                      const what = categoryById(c.category)?.label;
+                      return (
+                        <li key={c.id} className="flex min-h-[72px] items-center gap-3 border-t border-hairline first:border-t-0">
+                          <Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={52} />
+                          <span className="min-w-0 flex-1">
+                            <span className="t-name block truncate">{c.user?.displayName}</span>
+                            <span className="block truncate text-body text-secondary">{what || `@${c.user?.username}`}</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleFollow(c.id)}
+                            aria-pressed={on}
+                            aria-label={`Follow ${c.user?.displayName}`}
+                            className={`q-btn flex-none ${on ? 'text-secondary' : 'q-btn-quiet'}`}
+                          >
+                            {on ? 'Following' : 'Follow'}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )
+            )}
 
-          {step === 'notifications' && (
-            <>
-              <p className="text-[11px] uppercase tracking-[0.4em] text-accent-cyan/90 mb-3">One last thing</p>
-              <h1 className="text-3xl font-extrabold tracking-tight text-white mb-2">
-                Know the moment they go <span className="text-celebration">live</span>
-              </h1>
-              <p className="text-secondary text-sm mb-8 leading-relaxed">
-                Turn on notifications so you never miss {firstFollowedName} going live. That&apos;s the whole point — no spam, ever.
-              </p>
-              <div className="flex-1 flex items-center justify-center" aria-hidden>
-                <div className="relative w-28 h-28">
-                  <div className="absolute inset-0 rounded-full gradient-celebration opacity-25 blur-2xl animate-glow-breathe" />
-                  <div className="absolute inset-0 rounded-full border border-white/15 flex items-center justify-center text-5xl">🔔</div>
+            {step === 'notifications' && (
+              <>
+                <p className="mt-2 max-w-[36ch] text-chat text-secondary">We&apos;ll tell you when someone you follow goes live, and before a show you asked about.</p>
+                <div className="mt-6 flex -space-x-2">
+                  {creators.filter((c) => followedIds[c.id]).slice(0, 6).map((c) => (
+                    <span key={c.id} className="rounded-full border-2 border-[var(--bg-base)]"><Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={52} /></span>
+                  ))}
                 </div>
-              </div>
-              <div className="mt-auto space-y-3">
-                <button
-                  onClick={enableNotifications}
-                  disabled={enabling}
-                  className="w-full min-h-[52px] py-3.5 rounded-full gradient-celebration text-white text-base font-bold shadow-glow hover:brightness-110 disabled:opacity-60 transition-all no-select"
-                >
-                  {enabling ? 'One sec…' : 'Turn on notifications'}
-                </button>
-                <button
-                  onClick={() => { track('onboarding_completed', { followed: followCount, notifications: false }); router.replace('/'); }}
-                  className="w-full min-h-[44px] text-tertiary text-sm font-medium hover:text-primary transition-colors"
-                >
-                  Maybe later
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+              </>
+            )}
+          </div>
+        </main>
+
+        <div className="mx-auto w-full max-w-[630px] flex-none px-4 pb-4 pt-3">{footer}</div>
       </div>
     </>
   );
