@@ -7,7 +7,17 @@ import { getStreamEarningsBreakdown } from '../services/earningsEngine';
 
 export const creatorGrowthRouter = Router();
 
-// GET /api/creators/:id/growth-metrics — Creator growth dashboard
+/** A show's figures go to the creator named in the path, and only when it is their show. */
+async function assertOwnShow(req: Request, streamId: string): Promise<void> {
+  const show = await prisma.stream.findUnique({
+    where: { id: streamId },
+    select: { creatorId: true, creator: { select: { userId: true } } },
+  });
+  if (!show || show.creatorId !== req.params.id) throw new AppError(404, 'Stream not found');
+  if (show.creator.userId !== req.user!.userId && req.user!.role !== 'ADMIN') throw new AppError(403, 'Not authorized');
+}
+
+// GET /api/creators/growth/:id/growth-metrics — Creator growth dashboard
 creatorGrowthRouter.get('/:id/growth-metrics', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const creator = await prisma.creatorProfile.findUnique({
@@ -27,12 +37,13 @@ creatorGrowthRouter.get('/:id/growth-metrics', authenticate, async (req: Request
   }
 });
 
-// GET /api/creators/:id/post-stream-summary — Summary for a specific stream
+// GET /api/creators/growth/:id/post-stream-summary — Summary for a specific stream
 creatorGrowthRouter.get('/:id/post-stream-summary', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const streamId = req.query.streamId as string;
     if (!streamId) throw new AppError(400, 'streamId required');
 
+    await assertOwnShow(req, streamId);
     const summary = await prisma.postStreamSummary.findUnique({
       where: { streamId },
     });
@@ -53,7 +64,7 @@ creatorGrowthRouter.get('/:id/post-stream-summary', authenticate, async (req: Re
   }
 });
 
-// POST /api/creators/:id/generate-summary — Trigger summary generation (after stream ends)
+// POST /api/creators/growth/:id/generate-summary — Trigger summary generation (after stream ends)
 creatorGrowthRouter.post(
   '/:id/generate-summary',
   authenticate,
@@ -63,6 +74,7 @@ creatorGrowthRouter.post(
       const { streamId } = req.body;
       if (!streamId) throw new AppError(400, 'streamId required');
 
+      await assertOwnShow(req, streamId);
       await generatePostStreamSummary(streamId);
       await updateCreatorDailyMetrics(req.params.id);
 
@@ -74,7 +86,7 @@ creatorGrowthRouter.post(
   }
 );
 
-// GET /api/creators/:id/earnings-breakdown — Earnings Moment Engine
+// GET /api/creators/growth/:id/earnings-breakdown — Earnings Moment Engine
 creatorGrowthRouter.get('/:id/earnings-breakdown', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const streamId = req.query.streamId as string;
@@ -87,6 +99,7 @@ creatorGrowthRouter.get('/:id/earnings-breakdown', authenticate, async (req: Req
       throw new AppError(403, 'Not authorized');
     }
 
+    await assertOwnShow(req, streamId);
     const breakdown = await getStreamEarningsBreakdown(streamId);
     if (!breakdown) throw new AppError(404, 'Stream not found');
 
@@ -96,7 +109,7 @@ creatorGrowthRouter.get('/:id/earnings-breakdown', authenticate, async (req: Req
   }
 });
 
-// POST /api/creators/:id/update-daily — Update daily growth metrics
+// POST /api/creators/growth/:id/update-daily — Update daily growth metrics
 creatorGrowthRouter.post(
   '/:id/update-daily',
   authenticate,

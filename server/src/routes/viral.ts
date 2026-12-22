@@ -1,7 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { authenticate, optionalAuth } from '../middleware/auth';
+import { getBlockedUserIds } from '../utils/moderation';
 import { lockKey, type Tx } from '../services/paymentLedger';
 import crypto from 'crypto';
 
@@ -197,8 +198,10 @@ viralRouter.get('/stats', authenticate, async (req: Request, res: Response, next
   }
 });
 
-// GET /api/viral/leaderboard — Gift leaderboard for a stream
-viralRouter.get('/leaderboard/:streamId', async (req: Request, res: Response, next: NextFunction) => {
+// GET /api/viral/leaderboard — Gift leaderboard for a stream. `total` is the
+// room's score for everyone; who sent it is for signed-in viewers, and leaves
+// out hidden accounts and anyone blocked either way.
+viralRouter.get('/leaderboard/:streamId', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     // Ranked by SCORE = Σ threads × scoreMultiplier, so Double Impact Hour
     // shows up exactly where fans compete. `threads`/`totalThreads` stay the
@@ -216,8 +219,11 @@ viralRouter.get('/leaderboard/:streamId', async (req: Request, res: Response, ne
       row.count += 1;
       totals.set(g.senderId, row);
     }
+    const total = [...totals.values()].reduce((n, t) => n + t.score, 0);
+    const blocked = await getBlockedUserIds(req.user?.userId);
     const gifts = [...totals.entries()]
       .map(([senderId, row]) => ({ senderId, ...row }))
+      .filter((g) => req.user && !blocked.has(g.senderId))
       .sort((a, b) => b.score - a.score)
       .slice(0, 10);
 
@@ -240,7 +246,7 @@ viralRouter.get('/leaderboard/:streamId', async (req: Request, res: Response, ne
         giftCount: g.count,
       }));
 
-    res.json({ leaderboard });
+    res.json({ leaderboard, total });
   } catch (err) {
     next(err);
   }

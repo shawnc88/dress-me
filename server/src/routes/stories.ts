@@ -1,51 +1,16 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
-import { getHiddenCreatorIds } from '../utils/moderation';
+import { getActiveStoryGroups } from '../services/stories';
 
 export const storyRouter = Router();
 
 // GET /api/stories — Get all active stories grouped by creator
-storyRouter.get('/', async (_req: Request, res: Response, next: NextFunction) => {
+storyRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const now = new Date();
-
-    // Get all unexpired stories. Curated-out accounts (hiddenFromPublic)
-    // never appear in a public list, and the story rail is the top of home.
-    const hiddenCreatorIds = await getHiddenCreatorIds();
-    const stories = await prisma.story.findMany({
-      where: {
-        expiresAt: { gt: now },
-        ...(hiddenCreatorIds.size > 0 ? { creatorId: { notIn: [...hiddenCreatorIds] } } : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    // Get unique creator IDs
-    const creatorIds = [...new Set(stories.map(s => s.creatorId))];
-
-    // Fetch creator profiles with user info
-    const creators = await prisma.creatorProfile.findMany({
-      where: { id: { in: creatorIds } },
-      include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
-    });
-
-    const creatorMap = new Map(creators.map(c => [c.id, c]));
-
-    // Group stories by creator
-    const grouped = creatorIds.map(cid => {
-      const creator = creatorMap.get(cid);
-      if (!creator) return null;
-      return {
-        creatorId: cid,
-        user: creator.user,
-        stories: stories.filter(s => s.creatorId === cid),
-      };
-    }).filter(Boolean);
-
-    res.json({ storyGroups: grouped });
+    res.json({ storyGroups: await getActiveStoryGroups(req.user?.userId) });
   } catch (err) {
     next(err);
   }

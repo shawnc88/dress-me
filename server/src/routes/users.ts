@@ -3,6 +3,8 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma, rawPrisma, avatarColumnFor, loadStoredImage } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { getBlockedUserIds } from '../utils/moderation';
+import { countWatching } from '../services/presence';
 import { FREE_REPLAY_DAYS } from './replays';
 import { AppError } from '../middleware/error';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
@@ -73,7 +75,7 @@ userRouter.get('/me/checklist', authenticate, async (req: Request, res: Response
       prisma.post.count({ where: { userId } }),
       creatorId ? prisma.reel.count({ where: { creatorId } }) : 0,
       // Scheduling a show is not going live: count only streams that started.
-      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED'] } } }) : 0,
+      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED', 'ARCHIVED'] } } }) : 0,
     ]);
     res.json({
       isCreator: user.role === 'CREATOR' || user.role === 'ADMIN',
@@ -169,12 +171,15 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     if (!user) throw new AppError(404, 'User not found');
 
     const isCreator = user.role === 'CREATOR' || user.role === 'ADMIN';
-    const creatorId = user.creatorProfile?.id;
+    // Blocked either way: the page still opens, so there is somewhere to
+    // unblock from, but nothing they post, stream or plan is on it.
+    const blocked = (await getBlockedUserIds(req.user?.userId)).has(user.id);
+    const creatorId = blocked ? undefined : user.creatorProfile?.id;
 
     // Fetch counts in parallel
     const [followerCount, reels, posts, liveStream, totalLikes] = await Promise.all([
-      creatorId
-        ? prisma.userFollow.count({ where: { creatorId } })
+      user.creatorProfile
+        ? prisma.userFollow.count({ where: { creatorId: user.creatorProfile.id } })
         : 0,
       creatorId
         ? prisma.reel.findMany({
@@ -187,7 +192,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       prisma.post.findMany({
         where: { userId: user.id },
         orderBy: { createdAt: 'desc' },
-        take: 30,
+        take: blocked ? 0 : 30,
         select: { id: true, imageUrl: true, caption: true },
       }),
       creatorId
@@ -227,7 +232,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     const endedShows = creatorId
       ? await prisma.stream.findMany({
           // Members-only shows never lend their stills to a public page.
-          where: { creatorId, status: 'ENDED', streamType: 'PUBLIC', replayUrl: { not: null } },
+          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null } },
           orderBy: { endedAt: 'desc' },
           take: 18,
           select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },
@@ -257,7 +262,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
         // totalEarnings is read above for the owner-only `earnings` field;
         // it must never ride along in the public creatorProfile.
         creatorProfile: user.creatorProfile
-          ? { id: user.creatorProfile.id, category: user.creatorProfile.category, isLive: user.creatorProfile.isLive, isOnboarded: user.creatorProfile.isOnboarded, socialLinks: user.creatorProfile.socialLinks }
+          ? { id: user.creatorProfile.id, category: user.creatorProfile.category, isLive: !!liveStream, isOnboarded: user.creatorProfile.isOnboarded, socialLinks: user.creatorProfile.socialLinks }
           : null,
         isCreator,
         followerCount,
@@ -267,7 +272,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       },
       reels,
       posts,
-      liveStream,
+      liveStream: liveStream && { ...liveStream, viewerCount: await countWatching(liveStream.id, user.id) },
       nextShow,
     });
   } catch (err) {

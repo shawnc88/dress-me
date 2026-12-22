@@ -1,18 +1,32 @@
 import { prisma } from '../utils/prisma';
+import { AppError } from '../middleware/error';
+import { getBlockedUserIds } from '../utils/moderation';
 import { getActiveFanSubGrant } from './fanGrants';
 import { generatePlaybackToken, isSigningConfigured } from './streaming/mux';
 
-const MEMBERS_ONLY = ['PREMIUM', 'ELITE', 'PRIVATE'];
+type Viewer = { userId: string; role?: string } | undefined;
 
 /**
- * Who may watch a room. The one rule for every place that hands out playback:
- * the room itself and the live preview in the drop-down.
+ * 404 when the creator has blocked this viewer, or the viewer blocked them.
+ * The owner and staff always get through; a signed-out visitor has no blocks.
+ */
+export async function assertNotBlocked(viewer: Viewer, creatorUserId: string): Promise<void> {
+  if (!viewer || viewer.role === 'ADMIN' || viewer.userId === creatorUserId) return;
+  if ((await getBlockedUserIds(viewer.userId)).has(creatorUserId)) {
+    throw new AppError(404, 'Stream not found');
+  }
+}
+
+/**
+ * Who may watch: everyone for PUBLIC; members, the creator and staff otherwise.
+ * The one rule for the room, its chat and people, the recording, and the live
+ * preview in the drop-down. Blocks are assertNotBlocked's job: ask that first.
  */
 export async function canWatchStream(
   stream: { streamType: string; creatorId: string; creator: { userId: string } },
-  user: { userId: string; role: string } | undefined,
+  user: Viewer,
 ): Promise<boolean> {
-  if (!MEMBERS_ONLY.includes(stream.streamType)) return true;
+  if (stream.streamType === 'PUBLIC') return true;
   if (!user) return false;
   // Creators always get into their own room, and owners into every room.
   if (stream.creator.userId === user.userId || user.role === 'ADMIN') return true;
