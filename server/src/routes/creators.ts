@@ -8,6 +8,7 @@ import { scheduleWelcome } from '../services/welcome';
 import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
+import { alertOwners } from '../services/ownerAlerts';
 import { getDoubleImpactWindow } from '../services/plus';
 import { threadsToCents } from '../utils/revenue';
 import rateLimit from 'express-rate-limit';
@@ -99,6 +100,14 @@ creatorRouter.post('/onboard', authenticate, async (req: Request, res: Response,
       `${updated.user.displayName || updated.user.username} finished creator setup (${updated.category}).`,
       `Profile: ${env.CLIENT_URL || 'https://bewithme.live'}/profile/${updated.user.username}`,
     ]);
+    void alertOwners({
+      type: 'owner_creator',
+      title: `New creator: ${updated.user.displayName || updated.user.username}`,
+      body: `@${updated.user.username} finished creator setup and can go live now.`,
+      path: `/profile/${updated.user.username}`,
+      action: 'See their profile',
+      aboutUserId: userId,
+    });
 
     scheduleWelcome(userId);
 

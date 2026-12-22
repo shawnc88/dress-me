@@ -19,6 +19,7 @@ import { BackButton } from '@/components/ui/BackButton';
 import Link from 'next/link';
 import { useState } from 'react';
 import { getAttribution, track } from '@/lib/analytics';
+import { GIFT_HOLD_DAYS } from '@/lib/money';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const CALL_URL = process.env.NEXT_PUBLIC_FOUNDING_CALL_URL;
@@ -54,7 +55,7 @@ const OFFER = [
 const PROOF = [
   ['The app is live', 'Be With Me Live is on the App Store, and the web app runs everywhere else. Eight submissions to get there.'],
   ['The front door has a shelf', 'Featured creators are placed by hand from the admin shelf — a real surface, not a promise.'],
-  ['A human pays you', 'Payouts are sent by hand via Wise or Payoneer. You request, a person sends it. $10 minimum, waived for founding creators.'],
+  ['A human pays you', `Payouts are sent by hand via Wise or Payoneer. Gifts clear for ${GIFT_HOLD_DAYS} days first, then you request and a person sends it. $10 minimum.`],
 ];
 
 const FIELDS = [

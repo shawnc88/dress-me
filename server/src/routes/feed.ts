@@ -1,31 +1,16 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { authenticate, optionalAuth } from '../middleware/auth';
 import { generateFeed } from '../services/feed/algorithm';
 import { notifyNewFollower as notifyNewFollowerInApp } from '../services/notifications';
 
 export const feedRouter = Router();
 
 // GET /api/feed — Algorithmic feed
-feedRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
+feedRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     // Optional auth — feed works for anonymous users too
-    let userId: string | null = null;
-    const authHeader = req.headers.authorization;
-    if (authHeader?.startsWith('Bearer ')) {
-      try {
-        const jwt = await import('jsonwebtoken');
-        const decoded = jwt.default.verify(
-          authHeader.slice(7),
-          process.env.JWT_SECRET || 'dev-secret',
-        ) as { userId: string };
-        userId = decoded.userId;
-      } catch {
-        // Invalid token is fine — just show anonymous feed
-      }
-    }
-
-    const feed = await generateFeed(userId);
+    const feed = await generateFeed(req.user?.userId ?? null);
     res.json({ feed });
   } catch (err) {
     next(err);

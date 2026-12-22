@@ -5,6 +5,10 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { createNotification } from './notifications';
 import { creatorNetCents } from '../utils/revenue';
+import { AppError } from '../middleware/error';
+import { plusLock, settleEntitlements } from './entitlements';
+import { accountIsGone, creditCreatorEarning, lockKey, type Tx } from './paymentLedger';
+import { sessionIsPaid, sessionPaymentKey } from './stripeShapes';
 import {
   PLUS_DROP_THREADS,
   grantPlusDrop,
@@ -218,6 +222,24 @@ export interface CreatePlusGrantInput {
   provider: 'STRIPE' | 'APPLE_IAP';
   /** Stripe Checkout session id, or `apple_<transactionId>`. The idempotency key. */
   paymentRef?: string | null;
+  /** What a refund is matched on. Defaults to paymentRef, which is already the key for Apple. */
+  paymentKey?: string | null;
+  amountCents?: number;
+  /** Apple: 'Production' | 'Sandbox'. */
+  environment?: string;
+}
+
+/** A payment buys one gift for one buyer; anyone else presenting it gets nothing. */
+function assertSameBuyer(existing: { granterId: string }, granterId: string) {
+  if (existing.granterId !== granterId) {
+    throw new AppError(409, 'This purchase was already used on another account.')
+      .withCode('PAYMENT_ALREADY_USED');
+  }
+}
+
+/** Store the gift, applying a refund that was reported before it existed. */
+async function settleNewGrant(tx: Tx, paymentKey: string | null, amountCents?: number) {
+  if (paymentKey) await settleEntitlements(tx, paymentKey, amountCents ?? 0);
 }
 
 export async function createPlusGrant(input: CreatePlusGrantInput) {
@@ -228,37 +250,51 @@ export async function createPlusGrant(input: CreatePlusGrantInput) {
       where: { stripeSessionId: input.paymentRef },
     });
     if (existing) {
+      assertSameBuyer(existing, input.granterId);
       logger.info(`PlusGrant already created for ${input.paymentRef} — no-op`);
       return existing;
     }
   }
 
   const months = input.months;
+  const paymentKey = input.paymentKey ?? input.paymentRef ?? null;
   const expiresAt = new Date(Date.now() + PLUS_GIFT_EXPIRY_DAYS * DAY_MS);
 
   let grant;
   try {
-    grant = await prisma.plusGrant.create({
-      data: {
-        granterId: input.granterId,
-        recipientUserId: input.recipientUserId || null,
-        claimCode: await freshClaimCode(),
-        months,
-        monthsRemaining: months,
-        provider: input.provider,
-        status: 'PENDING',
-        message: input.message || null,
-        hideGranter: !!input.hideGranter,
-        stripeSessionId: input.paymentRef || null,
-        expiresAt,
-      },
+    const claimCode = await freshClaimCode();
+    grant = await prisma.$transaction(async (tx) => {
+      if (paymentKey) await lockKey(tx, `payment:${paymentKey}`);
+      const created = await tx.plusGrant.create({
+        data: {
+          granterId: input.granterId,
+          recipientUserId: input.recipientUserId || null,
+          claimCode,
+          months,
+          monthsRemaining: months,
+          provider: input.provider,
+          status: 'PENDING',
+          message: input.message || null,
+          hideGranter: !!input.hideGranter,
+          stripeSessionId: input.paymentRef || null,
+          paymentKey,
+          amountCents: input.amountCents,
+          environment: input.environment,
+          expiresAt,
+        },
+      });
+      await settleNewGrant(tx, paymentKey, input.amountCents);
+      return tx.plusGrant.findUniqueOrThrow({ where: { id: created.id } });
     });
   } catch (err: any) {
     if (err?.code === 'P2002' && input.paymentRef) {
       const existing = await prisma.plusGrant.findUnique({
         where: { stripeSessionId: input.paymentRef },
       });
-      if (existing) return existing;
+      if (existing) {
+        assertSameBuyer(existing, input.granterId);
+        return existing;
+      }
     }
     throw err;
   }
@@ -269,7 +305,7 @@ export async function createPlusGrant(input: CreatePlusGrantInput) {
 
   // Hand it over. With no recipient (the iOS consumable rail) the buyer
   // shares the code themselves, so there is nobody to notify.
-  if (grant.recipientUserId) {
+  if (grant.recipientUserId && grant.status === 'PENDING') {
     const granter = await prisma.user
       .findUnique({ where: { id: grant.granterId }, select: { displayName: true, username: true } })
       .catch(() => null);
@@ -315,6 +351,13 @@ export class GrantError extends Error {
   }
 }
 
+/** The payment argument for a gift's drops; gifts from before payment keys have none. */
+function grantPayment(grant: { paymentKey?: string | null; amountCents?: number | null; environment?: string | null }) {
+  return grant.paymentKey
+    ? ([{ key: grant.paymentKey, totalCents: grant.amountCents ?? 0, environment: grant.environment }] as const)
+    : ([] as const);
+}
+
 export async function claimPlusGrant(claimCode: string, userId: string): Promise<ClaimResult> {
   const grant = await prisma.plusGrant.findUnique({ where: { claimCode } });
   if (!grant) throw new GrantError(404, 'That gift code doesn’t exist.', 'GRANT_NOT_FOUND');
@@ -335,30 +378,53 @@ export async function claimPlusGrant(claimCode: string, userId: string): Promise
   }
 
   const now = new Date();
-  const existing = await prisma.subscription.findUnique({ where: { userId } });
+  const { until, alreadyPlus } = await prisma.$transaction(async (tx) => {
+    // Payment before Plus, the same order a refund takes them in.
+    if (grant.paymentKey) await lockKey(tx, `payment:${grant.paymentKey}`);
+    await lockKey(tx, plusLock(userId));
 
-  // An existing live Plus EXTENDS — it never resets. Stacking months onto
-  // periodEnd is what the spec promises ("Your Plus now runs to May 13").
-  const alreadyPlus = plusIsLive(existing as any, now);
-  const base =
-    alreadyPlus && existing?.currentPeriodEnd && existing.currentPeriodEnd.getTime() > now.getTime()
-      ? existing.currentPeriodEnd
-      : now;
-  const until = new Date(base.getTime() + grant.months * MONTH_MS);
+    // The conditional write, not the read above, is what lets one tap win: a
+    // second claim, a refund or the expiry sweep leaves nothing to match.
+    const { count } = await tx.plusGrant.updateMany({
+      where: { id: grant.id, status: 'PENDING', expiresAt: { gt: now } },
+      data: {
+        status: 'CLAIMED',
+        claimedAt: now,
+        // Remember WHO claimed it: the drop clock credits this balance every
+        // 30 days, and an untargeted gift has no recipient until now.
+        recipientUserId: grant.recipientUserId || userId,
+        monthsRemaining: Math.max(0, grant.months - 1),
+        nextDropAt: grant.months > 1 ? new Date(now.getTime() + MONTH_MS) : null,
+      },
+    });
+    if (count === 0) {
+      throw new GrantError(409, 'This gift has already been unwrapped or refunded.', 'ALREADY_CLAIMED');
+    }
 
-  const subData = {
-    tier: 'PLUS' as const,
-    status: 'ACTIVE' as const,
-    currentPeriodEnd: until,
-    // A grant does not auto-renew; saying so keeps "ends on" honest and stops
-    // the Stripe/Apple cancel paths being offered for a gifted month.
-    cancelAtPeriodEnd: true,
-    billingInterval: null,
-    source: 'GIFT',
-    grantedById: grant.granterId,
-  };
+    const existing = await tx.subscription.findUnique({ where: { userId } });
 
-  await prisma.$transaction(async (tx) => {
+    // An existing live Plus EXTENDS — it never resets. Stacking months onto
+    // periodEnd is what the spec promises ("Your Plus now runs to May 13").
+    const alreadyPlus = plusIsLive(existing as any, now);
+    const base =
+      alreadyPlus && existing?.currentPeriodEnd && existing.currentPeriodEnd.getTime() > now.getTime()
+        ? existing.currentPeriodEnd
+        : now;
+    const until = new Date(base.getTime() + grant.months * MONTH_MS);
+
+    const subData = {
+      tier: 'PLUS' as const,
+      status: 'ACTIVE' as const,
+      currentPeriodEnd: until,
+      // A grant does not auto-renew; saying so keeps "ends on" honest and stops
+      // the Stripe/Apple cancel paths being offered for a gifted month.
+      cancelAtPeriodEnd: true,
+      billingInterval: null,
+      source: 'GIFT',
+      grantedById: grant.granterId,
+      revokedAt: null,
+    };
+
     if (existing) {
       await tx.subscription.update({
         where: { userId },
@@ -374,27 +440,27 @@ export async function claimPlusGrant(claimCode: string, userId: string): Promise
         data: { userId, ...subData, provider: 'GRANT' },
       });
     }
-
-    await tx.plusGrant.update({
-      where: { id: grant.id },
-      data: {
-        status: 'CLAIMED',
-        claimedAt: now,
-        // Remember WHO claimed it: the drop clock credits this balance every
-        // 30 days, and an untargeted gift has no recipient until now.
-        recipientUserId: grant.recipientUserId || userId,
-        monthsRemaining: Math.max(0, grant.months - 1),
-        nextDropAt: grant.months > 1 ? new Date(now.getTime() + MONTH_MS) : null,
-      },
-    });
+    return { until, alreadyPlus };
   });
 
   invalidatePlus(userId);
 
   // The first drop lands immediately — the unwrap screen promises "500
   // Threads landed". Idempotent on (userId, periodKey).
-  const drop = await grantPlusDrop(userId, `grant:${grant.claimCode}:1`, 'plus_grant').catch((err) => {
+  const drop = await grantPlusDrop(
+    userId,
+    `grant:${grant.claimCode}:1`,
+    'plus_grant',
+    ...grantPayment(grant),
+  ).catch(async (err) => {
     logger.error(`Plus grant first drop failed (${grant.id}): ${err?.message || err}`);
+    // The code is spent, so hand month one to the daily sweep instead.
+    await prisma.plusGrant
+      .updateMany({
+        where: { id: grant.id, status: 'CLAIMED' },
+        data: { monthsRemaining: grant.months, nextDropAt: now },
+      })
+      .catch(() => {});
     return { granted: false, duplicate: false, threads: 0, balance: 0 };
   });
 
@@ -459,6 +525,8 @@ export interface CreateFanSubGrantInput {
   grossCents: number;
   provider: 'STRIPE' | 'APPLE_IAP';
   paymentRef?: string | null;
+  /** What a refund is matched on. Defaults to paymentRef. */
+  paymentKey?: string | null;
 }
 
 export async function createFanSubGrant(input: CreateFanSubGrantInput) {
@@ -467,6 +535,7 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
       where: { stripeSessionId: input.paymentRef },
     });
     if (existing) {
+      assertSameBuyer(existing, input.granterId);
       logger.info(`FanSubGrant already created for ${input.paymentRef} — no-op`);
       return existing;
     }
@@ -510,10 +579,12 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
   // gifted seat is paid up front, so splitting the credit by month would
   // claim money that already landed had not.
   const creatorNet = creatorNetCents(input.grossCents, input.provider);
+  const paymentKey = input.paymentKey ?? input.paymentRef ?? null;
 
   let grant;
   try {
     grant = await prisma.$transaction(async (tx) => {
+      if (paymentKey) await lockKey(tx, `payment:${paymentKey}`);
       const created = await tx.fanSubGrant.create({
         data: {
           granterId: input.granterId,
@@ -525,23 +596,35 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
           currentPeriodEnd,
           status: 'ACTIVE',
           stripeSessionId: input.paymentRef || null,
+          paymentKey,
+          amountCents: input.grossCents,
         },
       });
-      await tx.creatorProfile.update({
-        where: { id: input.creatorId },
-        data: { totalEarnings: { increment: creatorNet } },
+      await creditCreatorEarning(tx, {
+        sourceKey: `seat_${input.paymentRef ?? created.id}`,
+        creatorId: input.creatorId,
+        userId: input.granterId,
+        provider: input.provider,
+        kind: 'seat_gift',
+        amountCents: creatorNet,
+        paymentKey,
       });
-      return created;
+      await settleNewGrant(tx, paymentKey, input.grossCents);
+      return tx.fanSubGrant.findUniqueOrThrow({ where: { id: created.id } });
     });
   } catch (err: any) {
     if (err?.code === 'P2002' && input.paymentRef) {
       const existing = await prisma.fanSubGrant.findUnique({
         where: { stripeSessionId: input.paymentRef },
       });
-      if (existing) return existing;
+      if (existing) {
+        assertSameBuyer(existing, input.granterId);
+        return existing;
+      }
     }
     throw err;
   }
+  if (grant.status === 'REFUNDED') return grant;
 
   logger.info(
     `FanSubGrant created: ${grant.id} ${input.tierName} ${input.months}mo creator=${input.creatorId} recipient=${input.recipientUserId} creatorNet=${creatorNet}`,
@@ -604,10 +687,15 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
 
 /** @returns true when the event WAS a gift event (caller stops). */
 export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolean> {
-  if (event.type !== 'checkout.session.completed') return false;
+  if (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded') {
+    return false;
+  }
   const session = event.data.object as Stripe.Checkout.Session;
   const kind = session.metadata?.kind;
   if (kind !== 'plus_gift' && kind !== 'seat_gift') return false;
+
+  // Delayed payment methods complete first and pay later.
+  if (!sessionIsPaid(session)) return true;
 
   const meta = session.metadata || {};
 
@@ -618,14 +706,19 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
       logger.error(`plus_gift session ${session.id} has bad metadata — dropping`);
       return true;
     }
+    // With nobody left to receive it, it stays unclaimed and the sweep refunds it.
+    const recipientGone = !!meta.recipientUserId && (await accountIsGone(prisma, meta.recipientUserId));
+    if (recipientGone) logger.error(`plus_gift session ${session.id}: recipient no longer exists`);
     await createPlusGrant({
       granterId,
-      recipientUserId: meta.recipientUserId || null,
+      recipientUserId: recipientGone ? null : meta.recipientUserId || null,
       months,
       message: meta.message || null,
       hideGranter: meta.hideGranter === 'true',
       provider: 'STRIPE',
       paymentRef: session.id,
+      paymentKey: sessionPaymentKey(session),
+      amountCents: session.amount_total ?? undefined,
     });
     return true;
   }
@@ -637,6 +730,11 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
     logger.error(`seat_gift session ${session.id} has bad metadata — dropping`);
     return true;
   }
+  const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } });
+  if (!creator || (await accountIsGone(prisma, creator.userId)) || (await accountIsGone(prisma, recipientUserId))) {
+    // Nothing to retry for: the webhook logs this and acknowledges the event.
+    throw new AppError(410, `seat_gift session ${session.id} is paid but its creator or recipient is gone: refund it in Stripe`);
+  }
   await createFanSubGrant({
     granterId,
     recipientUserId,
@@ -647,6 +745,7 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
     grossCents: session.amount_total ?? (Number(meta.priceCents) || 0),
     provider: 'STRIPE',
     paymentRef: session.id,
+    paymentKey: sessionPaymentKey(session),
   });
   return true;
 }
@@ -697,6 +796,7 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
         grant.recipientUserId!,
         `grant:${grant.claimCode}:${index}`,
         'plus_grant',
+        ...grantPayment(grant),
       ).catch((err) => {
         logger.error(`Grant drop failed (${grant.id}): ${err?.message || err}`);
         return null;
@@ -705,8 +805,8 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
       if (drop.granted) result.grantDrops++;
 
       const remaining = Math.max(0, grant.monthsRemaining - 1);
-      await prisma.plusGrant.update({
-        where: { id: grant.id },
+      await prisma.plusGrant.updateMany({
+        where: { id: grant.id, monthsRemaining: grant.monthsRemaining },
         data: {
           monthsRemaining: remaining,
           // Advance from the SCHEDULED time, not from now, so a late sweep
@@ -732,14 +832,20 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
         provider: { in: ['STRIPE', 'APPLE_IAP'] },
         OR: [{ lastDropAt: null }, { lastDropAt: { lte: cutoff } }],
       },
-      select: { userId: true, provider: true, currentPeriodEnd: true },
+      select: { userId: true, provider: true, currentPeriodEnd: true, lastPaymentKey: true, environment: true },
       take: 500,
     });
     for (const sub of yearly) {
       // Never pay a member whose year already lapsed.
       if (sub.currentPeriodEnd && sub.currentPeriodEnd.getTime() < now.getTime()) continue;
       const key = `yearly:${(sub.provider || 'stripe').toLowerCase()}:${monthKey(now)}`;
-      const drop = await grantPlusDrop(sub.userId, key, 'plus_yearly_monthly').catch((err) => {
+      // No total here: a partial refund of the year is applied by its own event.
+      const drop = await grantPlusDrop(
+        sub.userId,
+        key,
+        'plus_yearly_monthly',
+        sub.lastPaymentKey ? { key: sub.lastPaymentKey, environment: sub.environment } : undefined,
+      ).catch((err) => {
         logger.error(`Yearly drop failed (${sub.userId}): ${err?.message || err}`);
         return null;
       });
@@ -756,6 +862,12 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
       take: 200,
     });
     for (const grant of stale) {
+      // Take it off the table before refunding, so nobody unwraps it meanwhile.
+      const { count } = await prisma.plusGrant.updateMany({
+        where: { id: grant.id, status: 'PENDING' },
+        data: { status: 'EXPIRED' },
+      });
+      if (count === 0) continue;
       let refunded = false;
       if (stripe && grant.stripeSessionId && !grant.stripeSessionId.startsWith('apple_')) {
         try {
@@ -763,7 +875,10 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
           const paymentIntent =
             typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
           if (paymentIntent) {
-            await stripe.refunds.create({ payment_intent: paymentIntent });
+            await stripe.refunds.create(
+              { payment_intent: paymentIntent },
+              { idempotencyKey: `plus_gift_expired_${grant.id}` },
+            );
             refunded = true;
             logger.info(`PlusGrant ${grant.id} refunded (unclaimed after ${PLUS_GIFT_EXPIRY_DAYS}d)`);
           }
@@ -772,10 +887,9 @@ export async function runPlusGrantSweep(stripe: Stripe | null = null): Promise<S
         }
       }
 
-      await prisma.plusGrant.update({
-        where: { id: grant.id },
-        data: { status: refunded ? 'REFUNDED' : 'EXPIRED' },
-      });
+      if (refunded) {
+        await prisma.plusGrant.update({ where: { id: grant.id }, data: { status: 'REFUNDED' } });
+      }
       if (refunded) result.refunded++;
       else result.expired++;
 

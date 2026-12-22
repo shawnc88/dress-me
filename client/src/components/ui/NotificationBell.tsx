@@ -82,6 +82,10 @@ export function NotificationBell() {
       case 'new_message': return <MessageCircle className="w-4 h-4 text-gold-400" />;
       case 'new_follower': return <UserPlus className="w-4 h-4 text-green-400" />;
       case 'stream_live': return <Radio className="w-4 h-4 text-red-400" />;
+      case 'owner_live':
+      case 'owner_show_soon': return <Radio className="w-4 h-4 text-red-400" />;
+      case 'owner_signup':
+      case 'owner_creator': return <UserPlus className="w-4 h-4 text-green-400" />;
       case 'gift_received': return <Gift className="w-4 h-4 text-amber-400" />;
       // Plus (lane B4): the monthly drop is Threads, a gifted membership is a gift.
       case 'PLUS_DROP': return <span className="text-gold-400"><ThreadGlyph size={16} /></span>;
@@ -103,6 +107,7 @@ export function NotificationBell() {
     }
     if (n.type === 'PLUS_DROP') return '/profile';
     const d = n.data || {};
+    if (n.type.startsWith('owner_')) return typeof d.url === 'string' && d.url.startsWith('/') ? d.url : null;
     if (n.type === 'new_message') return d.conversationId ? `/messages/${d.conversationId}` : '/messages';
     if (n.type === 'stream_live' && d.streamId) return `/stream/${d.streamId}`;
     if ((n.type === 'post_like' || n.type === 'new_comment') && d.reelId) return `/reels/${d.reelId}`;

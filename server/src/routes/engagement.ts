@@ -512,7 +512,7 @@ engagementRouter.get('/earnings-summary', authenticate, async (req: Request, res
       _count: true,
     });
 
-    // Off-live gifts hold OFFLIVE_HOLD_DAYS before they're withdrawable.
+    // Gifts hold LIVE_HOLD_DAYS / OFFLIVE_HOLD_DAYS before they're withdrawable.
     const nowForHold = new Date();
     const [heldAgg, nextHold] = await Promise.all([
       prisma.gift.aggregate({

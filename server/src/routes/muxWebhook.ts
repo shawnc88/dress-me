@@ -8,6 +8,7 @@ import { rollRecurringShow } from '../services/recurrence';
 import { applyCreatorBoost } from './growth';
 import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
+import { alertOwners } from '../services/ownerAlerts';
 
 export const muxWebhookRouter = Router();
 
@@ -105,7 +106,7 @@ async function processEvent(event: any) {
             id: true,
             title: true,
             creatorId: true,
-            creator: { select: { user: { select: { displayName: true, username: true } } } },
+            creator: { select: { userId: true, user: { select: { displayName: true, username: true } } } },
           },
         });
         if (stream) {
@@ -136,6 +137,14 @@ async function processEvent(event: any) {
             `@${stream.creator?.user?.username ?? 'unknown'} just went live: ${stream.title || 'Live now'}`,
             `Join the room: ${watchUrl}`,
           ]);
+          void alertOwners({
+            type: 'owner_live',
+            title: `${creatorName} is live now`,
+            body: `${stream.title || 'Live now'}. Tap to go in and say hi.`,
+            path: `/stream/${stream.id}`,
+            action: 'Enter the room',
+            aboutUserId: stream.creator?.userId,
+          });
         }
       }
       break;

@@ -1,6 +1,7 @@
 import { prisma } from '../utils/prisma';
 import { sendPushToUser } from './pushNotifications';
 import { logger } from '../utils/logger';
+import { alertOwners } from './ownerAlerts';
 
 // ─── Check if notification should be sent ───────────────────────
 
@@ -100,7 +101,9 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
   }
 
   // Never notify the broadcaster, or anyone on either side of a block.
-  const skip = new Set<string>();
+  // Owners get their own alert for every room (ownerAlerts), so not this one.
+  const owners = await prisma.user.findMany({ where: { role: 'ADMIN' }, select: { id: true } });
+  const skip = new Set<string>(owners.map(o => o.id));
   if (creatorUserId) {
     skip.add(creatorUserId);
     const blocks = await prisma.userBlock.findMany({
@@ -146,9 +149,17 @@ export async function notifyShowsStartingSoon() {
   for (const s of upcoming) {
     const creator = await prisma.creatorProfile.findUnique({
       where: { id: s.creatorId },
-      select: { user: { select: { displayName: true } } },
+      select: { userId: true, user: { select: { displayName: true, role: true } } },
     });
     const name = creator?.user?.displayName || 'Your creator';
+    void alertOwners({
+      type: 'owner_show_soon',
+      title: `${name} is due to go live in 15 minutes`,
+      body: `${s.title}. You will get another alert when they start.`,
+      path: `/class/${s.id}`,
+      action: 'See the show',
+      aboutUserId: creator?.userId,
+    });
     const [follows, rsvps] = await Promise.all([
       prisma.userFollow.findMany({ where: { creatorId: s.creatorId }, select: { followerId: true } }),
       prisma.streamRsvp.findMany({ where: { streamId: s.id }, select: { userId: true } }),
@@ -157,7 +168,7 @@ export async function notifyShowsStartingSoon() {
     let sent = 0;
     for (const uid of recipients) {
       if (await shouldSend(uid, 'creator_live')) {
-        const title = `${name} is live in 15 minutes`;
+        const title = `${name} is due to go live in 15 minutes`;
         const body = s.title;
         const url = `/class/${s.id}`; // landing works logged-out + flips to Join at go-live
         await sendPushToUser(uid, { title, body, url });

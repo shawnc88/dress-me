@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { currencyAmount } from '@/lib/currency';
 import { GlassBottomSheet } from './GlassBottomSheet';
 import { Share2 } from 'lucide-react';
@@ -16,37 +16,32 @@ interface ShareSheetProps {
 export function ShareSheet({ open, onClose, streamId, creatorName, title }: ShareSheetProps) {
   const [copied, setCopied] = useState(false);
   const [referralLink, setReferralLink] = useState<string | null>(null);
-  const [generating, setGenerating] = useState(false);
+  const [earns, setEarns] = useState(false);
+
+  function directLink() {
+    return streamId ? `${window.location.origin}/stream/${streamId}` : window.location.origin;
+  }
 
   async function generateLink() {
     const token = localStorage.getItem('token');
     if (!token) {
       // For non-logged-in users, share the direct stream link
-      const link = streamId
-        ? `${window.location.origin}/stream/${streamId}`
-        : window.location.origin;
-      setReferralLink(link);
+      setReferralLink(directLink());
       return;
     }
 
-    setGenerating(true);
     try {
       const res = await fetch(`${API_URL}/api/viral/referral`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ streamId: streamId || undefined }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setReferralLink(data.link);
-      }
+      if (!res.ok) throw new Error('No invite link');
+      const data = await res.json();
+      setReferralLink(data.link);
+      setEarns(data.canEarn !== false);
     } catch {
-      const link = streamId
-        ? `${window.location.origin}/stream/${streamId}`
-        : window.location.origin;
-      setReferralLink(link);
-    } finally {
-      setGenerating(false);
+      setReferralLink(directLink());
     }
   }
 
@@ -58,7 +53,7 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
   }
 
   async function nativeShare() {
-    const link = referralLink || (streamId ? `${window.location.origin}/stream/${streamId}` : window.location.origin);
+    const link = referralLink || directLink();
     const text = creatorName
       ? `Watch ${creatorName} live on Be With Me! ${title || ''}`
       : 'Come hang out live on Be With Me!';
@@ -75,9 +70,12 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
   }
 
   // Generate link on open
-  if (open && !referralLink && !generating) {
+  useEffect(() => {
+    if (!open) return;
+    setReferralLink(null);
+    setEarns(false);
     generateLink();
-  }
+  }, [open, streamId]);
 
   return (
     <GlassBottomSheet open={open} onClose={() => { onClose(); setReferralLink(null); setCopied(false); }} title="Share">
@@ -97,9 +95,12 @@ export function ShareSheet({ open, onClose, streamId, creatorName, title }: Shar
         </button>
       </div>
 
-      <p className="mt-4 text-label font-normal text-tertiary">
-        When a friend joins from your link, you get {currencyAmount(50)}.
-      </p>
+      {/* Only when this link can actually earn. */}
+      {earns && (
+        <p className="mt-4 text-label font-normal text-tertiary">
+          When a new friend joins from your link, you get {currencyAmount(50)}.
+        </p>
+      )}
     </GlassBottomSheet>
   );
 }

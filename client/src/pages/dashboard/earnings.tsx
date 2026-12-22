@@ -8,7 +8,7 @@ import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { StatRow, type Stat } from '@/components/ui/LiveStreamMetrics';
 import { Row } from '@/components/ui/Row';
 import { currencyAmount } from '@/lib/currency';
-import { creatorUsd } from '@/lib/money';
+import { creatorUsd, GIFT_HOLD_DAYS } from '@/lib/money';
 import { apiFetch } from '@/utils/api';
 
 interface ShowMoney { streamId: string; title: string; giftCount: number; netCents: number; startedAt: string | null }
@@ -21,8 +21,13 @@ interface Payouts {
   savedHandle: string | null;
   balance: number;
   payoutRate: number;
+  /** Gifts wait out a hold before they can be withdrawn. Optional: an older
+   *  server may not send these. */
   heldThreads?: number;
   nextClearAt?: string | null;
+  holdDays?: number;
+  /** Every payout ever marked paid; `requests` is only the recent ones. */
+  paidOutCents?: number;
 }
 
 // Shawn sets this in Vercel the day he commits to a run date. Until then the
@@ -74,10 +79,11 @@ export default function EarningsPage() {
   const p = payouts && payouts !== 'failed' ? payouts : null;
   // The server caps a payout at balance − held, so "Available" shows the same
   // number the button will actually honour.
-  const held = p?.heldThreads ?? 0;
+  const held = Math.min(p?.heldThreads ?? 0, p?.balance ?? 0);
+  const holdDays = p?.holdDays ?? GIFT_HOLD_DAYS;
   const available = p ? Math.max(0, p.balance - held) / (p.payoutRate || 210) : 0;
   const pending = p?.requests.find((r) => r.status === 'PENDING');
-  const paidCents = (p?.requests ?? []).filter((r) => r.status === 'PAID').reduce((n, r) => n + r.amountCents, 0);
+  const paidCents = p?.paidOutCents ?? (p?.requests ?? []).filter((r) => r.status === 'PAID').reduce((n, r) => n + r.amountCents, 0);
   const enough = available >= MINIMUM;
   const hint = METHODS.find((m) => m.id === method)?.hint || '';
 
@@ -133,7 +139,7 @@ export default function EarningsPage() {
                 </>
               )}
               {held > 0 && (
-                <p className="mt-2 text-body text-secondary">{creatorUsd(held)} more is on hold{p.nextClearAt ? `. The next part is ready ${day(p.nextClearAt)}` : ''}.</p>
+                <p className="mt-2 text-body text-secondary">{creatorUsd(held)} is pending{p.nextClearAt ? `. The next gifts clear ${day(p.nextClearAt)}` : ''}.</p>
               )}
             </>
           )}
@@ -145,7 +151,7 @@ export default function EarningsPage() {
           <section aria-label="Get paid" className="mt-7">
             <h2 className="t-h2">Get paid</h2>
             <p className="mt-1 text-body text-secondary">
-              {FIRST_PAYOUT_DATE ? `The next payouts go out ${FIRST_PAYOUT_DATE}. ` : ''}We send payouts by hand.
+              {FIRST_PAYOUT_DATE ? `The next payouts go out ${FIRST_PAYOUT_DATE}. ` : ''}We send payouts by hand, through Wise, Payoneer or your bank.
             </p>
             <div role="group" aria-label="How" className="mt-4 flex gap-2">
               {METHODS.map((m) => (
@@ -195,7 +201,7 @@ export default function EarningsPage() {
           </section>
         )}
 
-        <p className="pt-7 text-body text-secondary">{currencyAmount(210)} are $1.00 to you, with no fee. Gifts sent while you are not live are ready to pay out after 14 days.</p>
+        <p className="pt-7 text-body text-secondary">{currencyAmount(210)} are $1.00 to you, with no fee. New gifts show as pending first and become available {holdDays} days after they&apos;re sent. The minimum payout is $10.</p>
       </div>
 
       <GlassBottomSheet open={!!open} onClose={() => setOpen(null)} title={open?.title || 'This show'} maxHeight="80vh">

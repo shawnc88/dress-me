@@ -75,7 +75,7 @@ export function setupSuiteSocket(io: SocketServer) {
 
     // Creator broadcasts invite sent — verify caller is CREATOR role
     socket.on('invite-sent', async (data: { suiteId: string; userIds: string[]; streamId: string }) => {
-      if (user.role !== 'CREATOR') return; // silently ignore non-creators
+      if (user.role !== 'CREATOR' && user.role !== 'ADMIN') return; // silently ignore non-creators
 
       // Verify this creator owns the suite
       const suite = await prisma.suiteSession.findUnique({ where: { id: data.suiteId } });
@@ -116,7 +116,7 @@ export function setupSuiteSocket(io: SocketServer) {
 
     // Suite ended — verify caller is creator
     socket.on('suite-ended', async (data: { suiteId: string }) => {
-      if (user.role !== 'CREATOR') return;
+      if (user.role !== 'CREATOR' && user.role !== 'ADMIN') return;
 
       const suite = await prisma.suiteSession.findUnique({ where: { id: data.suiteId } });
       if (!suite) return;

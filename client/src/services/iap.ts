@@ -29,9 +29,8 @@ interface StoreKitTransaction {
   /** Bundle ID of the app that owns this transaction — required for server verification. */
   bundleId?: string;
   /**
-   * The raw JWS (signedTransactionInfo) from StoreKit 2. Present on modern
-   * Capacitor StoreKit plugins. When absent, the backend accepts the parsed
-   * transaction object instead (see /api/fan-subscriptions/restore).
+   * The raw JWS (signedTransactionInfo) from StoreKit 2. The only thing the
+   * server accepts: the parsed fields beside it prove nothing.
    */
   signedTransactionInfo?: string;
 }
@@ -100,11 +99,12 @@ export const THREAD_PRODUCT_IDS = [
 ] as const;
 
 // Map Apple consumable product IDs to coin counts (must match backend APPLE_THREAD_PRODUCTS)
+// Display only: the server decides what is credited.
 export const THREAD_PRODUCT_MAP: Record<string, number> = {
   bwm_threads_500: 500,
   bwm_threads_1200: 1200,
-  bwm_threads_3500: 3500,
-  bwm_threads_8000: 8000,
+  bwm_threads_3500: 3125,
+  bwm_threads_8000: 6250,
   // Legacy consumables (removed from sale; IDs undercounted the granted amount)
   threads_500: 500,
   threads_1050: 1200,
@@ -241,6 +241,7 @@ let lastLoadedProducts: StoreKitProduct[] = [];
  */
 export async function loadProducts(): Promise<StoreKitProduct[]> {
   if (!StoreKit) return [];
+  void retryPendingTransactions();
   try {
     const result = await StoreKit.getProducts({ productIds: [...PRODUCT_IDS] });
     lastLoadedProducts = result.products || [];
@@ -292,11 +293,16 @@ export async function purchaseProduct(
     throw new Error(msg?.error?.message || 'Failed to prepare IAP purchase');
   }
 
+  rememberBuyer(appAccountToken, creatorId);
   const result = await StoreKit.purchase({
     productId,
     appAccountToken,
   });
 
+  // Settle here rather than in the caller, so a failure reaches the buyer.
+  if (result.status === 'success' && result.transaction) {
+    await submitTransaction(result.transaction, creatorId);
+  }
   return result;
 }
 
@@ -344,8 +350,8 @@ export async function ensurePlusProductLoaded(
  *      (appAccountToken → userId, productId) and returns the token,
  *   2. StoreKit.purchase with that token,
  *   3. hand the signed transaction to the server so Plus turns on now instead
- *      of whenever Apple's webhook arrives (the webhook is still the source
- *      of truth, so a failed verify is logged, never fatal).
+ *      of whenever Apple's webhook arrives. If that fails this throws with a
+ *      message for the buyer, and the transaction is kept for a retry.
  */
 export async function purchasePlus(
   productId: string = PLUS_MONTHLY_PRODUCT_ID,
@@ -372,14 +378,11 @@ export async function purchasePlus(
   // send one, so StoreKit still gets a well-formed value.
   const appAccountToken: string = prep?.appAccountToken || generateRandomUUID();
 
+  rememberBuyer(appAccountToken);
   const result = await StoreKit.purchase({ productId, appAccountToken });
 
   if (result.status === 'success' && result.transaction) {
-    try {
-      await verifyPlusTransaction(result.transaction);
-    } catch (err) {
-      console.error('Failed to verify Plus purchase (Apple webhook will catch up):', err);
-    }
+    await verifyPlusTransaction(result.transaction);
   }
 
   return result;
@@ -391,34 +394,29 @@ export async function purchasePlus(
  * `bwm_plus_*` product ids to the PLUS tier, so no creatorId is sent.
  */
 export async function verifyPlusTransaction(tx: StoreKitTransaction): Promise<void> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-  if (!token) throw new Error('Not authenticated');
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-
-  const res = await fetch(`${API_URL}/api/fan-subscriptions/restore`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({
-      signedTransactions: [{ signedTransaction: tx.signedTransactionInfo ?? tx }],
-    }),
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({} as any));
-    throw new Error(data?.error?.message || 'Plus verification failed');
-  }
+  await submitTransaction(tx);
 }
 
 /**
- * Restore a previously-bought Plus subscription. Returns true when a Plus
- * transaction was found and accepted by the server.
+ * Restore a previously-bought Plus subscription. True only when the server
+ * accepted one; false when this Apple ID has none; throws when one was found
+ * but could not be turned on, so the caller shows why.
  */
 export async function restorePlus(): Promise<boolean> {
   const transactions = await restorePurchases();
   const plusTx = transactions.filter(t => (PLUS_PRODUCT_IDS as readonly string[]).includes(t.productId));
   if (plusTx.length === 0) return false;
+  let restored = false;
+  let failure: unknown;
   for (const tx of plusTx) {
-    await verifyPlusTransaction(tx);
+    try {
+      await verifyPlusTransaction(tx);
+      restored = true;
+    } catch (err) {
+      failure = err;
+    }
   }
+  if (!restored) throw failure;
   return true;
 }
 
@@ -440,11 +438,14 @@ export async function purchaseThreads(
   // identify the user, not the appAccountToken. Send a random UUID so Apple
   // still receives a well-formed token but no mapping lookup is required.
   void userId; // retained in signature for API symmetry with purchaseProduct
-  const result = await StoreKit.purchase({
-    productId,
-    appAccountToken: generateRandomUUID(),
-  });
+  const appAccountToken = generateRandomUUID();
+  rememberBuyer(appAccountToken);
+  const result = await StoreKit.purchase({ productId, appAccountToken });
 
+  // Settle here rather than in the caller, so a failure reaches the buyer.
+  if (result.status === 'success' && result.transaction) {
+    await submitTransaction(result.transaction);
+  }
   return result;
 }
 
@@ -455,35 +456,7 @@ export async function purchaseThreads(
 export async function syncThreadPurchaseToBackend(
   transaction: StoreKitTransaction,
 ): Promise<{ balance: number }> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-  if (!token) throw new Error('Not authenticated');
-
-  const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-
-  const threads = THREAD_PRODUCT_MAP[transaction.productId];
-  if (!threads) throw new Error(`Unknown thread product: ${transaction.productId}`);
-
-  // The server verifies the raw Apple JWS and derives the coin count from the
-  // TRUSTED payload — it requires `signedTransaction`, not the parsed fields.
-  // Sending the old {transactionId,...} shape 400s → the user is charged by
-  // Apple but never credited. StoreKit 2 provides the JWS as signedTransactionInfo.
-  if (!transaction.signedTransactionInfo) {
-    throw new Error('Missing signed transaction from StoreKit — cannot credit purchase');
-  }
-
-  const res = await fetch(`${API_URL}/api/threads/apple-iap`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      signedTransaction: transaction.signedTransactionInfo,
-    }),
-  });
-
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || 'Failed to credit threads');
+  const data = await submitTransaction(transaction);
   return { balance: data.balance };
 }
 
@@ -493,6 +466,8 @@ export async function syncThreadPurchaseToBackend(
  */
 export async function restorePurchases(): Promise<StoreKitTransaction[]> {
   if (!StoreKit) return [];
+  // Coin packs are not in Apple's restore list, so this is their second chance.
+  await retryPendingTransactions();
   const result = await StoreKit.restorePurchases();
   return result.transactions || [];
 }
@@ -515,38 +490,194 @@ export function onTransactionUpdate(callback: (tx: StoreKitTransaction) => void)
 }
 
 /**
- * Sync restored/purchased transactions to our backend.
+ * Sync restored/purchased transactions to our backend. Throws when none could
+ * be turned on.
  */
 export async function syncTransactionsToBackend(
   transactions: StoreKitTransaction[],
   creatorId: string,
 ): Promise<{ count: number }> {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
-  if (!token) throw new Error('Not authenticated');
+  let count = 0;
+  let failure: unknown;
+  for (const tx of transactions) {
+    const isPlus = (PLUS_PRODUCT_IDS as readonly string[]).includes(tx.productId);
+    try {
+      await submitTransaction(tx, isPlus ? undefined : creatorId);
+      count++;
+    } catch (err) {
+      failure = err;
+    }
+  }
+  if (count === 0 && failure) throw failure;
+  return { count };
+}
 
+// ─── Getting a paid transaction to the server ───────────────────────────────
+// The native shell finishes a transaction the moment Apple confirms it, so
+// Apple will not offer it again. Every signed transaction is therefore written
+// to this device BEFORE it is sent, and only removed once the server accepts
+// it or refuses it for good. The server credits each one once, so sending a
+// saved transaction again is always safe.
+
+interface PendingTransaction {
+  signedTransaction: string;
+  productId: string;
+  creatorId?: string;
+}
+
+const PENDING_PREFIX = 'iap_pending:';
+const BUYERS_KEY = 'iap_buyers';
+// Refusals that will not change by asking again. Anything else (offline, 401,
+// 429, 5xx) keeps the transaction.
+const FINAL_STATUSES = [400, 403, 404, 409, 410, 422, 501];
+// This session's answers per account, so a caller that syncs again does not re-send.
+const accepted = new Map<string, any>();
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    return (JSON.parse(localStorage.getItem(key) || 'null') as T) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** The signed-in account, from the token the server will read. */
+function currentUserId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const part = localStorage.getItem('token')!.split('.')[1];
+    return JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/'))).userId || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Note who is buying, so a purchase Apple approves later goes to them. */
+function rememberBuyer(appAccountToken: string, creatorId?: string) {
+  const buyers = readJson<{ token: string; userId: string | null; creatorId?: string }[]>(BUYERS_KEY, []);
+  buyers.push({ token: appAccountToken.toLowerCase(), userId: currentUserId(), creatorId });
+  try {
+    localStorage.setItem(BUYERS_KEY, JSON.stringify(buyers.slice(-30)));
+  } catch {}
+}
+
+function buyerOf(tx: StoreKitTransaction) {
+  const token = tx.appAccountToken?.toLowerCase();
+  return token
+    ? readJson<{ token: string; userId: string | null; creatorId?: string }[]>(BUYERS_KEY, []).find(b => b.token === token)
+    : undefined;
+}
+
+function savePending(userId: string, item: PendingTransaction) {
+  const items = readJson<PendingTransaction[]>(PENDING_PREFIX + userId, []);
+  if (items.some(i => i.signedTransaction === item.signedTransaction)) return;
+  try {
+    localStorage.setItem(PENDING_PREFIX + userId, JSON.stringify([...items, item]));
+  } catch (err) {
+    console.error('Could not save the App Store transaction on this device:', err);
+  }
+}
+
+function removePending(userId: string, signedTransaction: string) {
+  const left = readJson<PendingTransaction[]>(PENDING_PREFIX + userId, [])
+    .filter(i => i.signedTransaction !== signedTransaction);
+  try {
+    if (left.length) localStorage.setItem(PENDING_PREFIX + userId, JSON.stringify(left));
+    else localStorage.removeItem(PENDING_PREFIX + userId);
+  } catch {}
+}
+
+/** Send one saved transaction and settle it. Returns the server's answer. */
+async function sendPending(userId: string, item: PendingTransaction): Promise<any> {
   const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+  const { signedTransaction, productId, creatorId } = item;
+  const isSubscription = !!PRODUCT_TIER_MAP[productId]
+    || (PLUS_PRODUCT_IDS as readonly string[]).includes(productId);
+  const keptMessage = 'Apple took your payment, but we could not add it to your account yet. '
+    + 'It is saved on this phone and we will keep trying, so please do not buy it again.';
 
-  const res = await fetch(`${API_URL}/api/fan-subscriptions/restore`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      signedTransactions: transactions.map(tx => ({
-        // Prefer the raw JWS when the StoreKit plugin exposes it (lets server
-        // do full cert-chain verification). Fall back to the parsed tx object
-        // which the server trusts because it came from an authenticated iOS
-        // client after StoreKit 2's on-device verification.
-        signedTransaction: tx.signedTransactionInfo ?? tx,
-        creatorId,
-      })),
-    }),
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${isSubscription ? '/api/fan-subscriptions/restore' : '/api/threads/apple-iap'}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${localStorage.getItem('token')}`,
+      },
+      body: JSON.stringify(
+        isSubscription ? { signedTransactions: [{ signedTransaction, creatorId }] } : { signedTransaction },
+      ),
+    });
+  } catch {
+    throw new Error(keptMessage);
+  }
+
+  const data = await res.json().catch(() => null);
+  // Restore answers 200 with a count of 0 when it could not use the
+  // transaction. Subscriptions also stay in Apple's own restore list.
+  const refused = isSubscription && res.ok && data && !data.count;
+  if (res.ok && data && !refused) {
+    accepted.set(`${userId}:${signedTransaction}`, data);
+    removePending(userId, signedTransaction);
+    return data;
+  }
+  if (refused || FINAL_STATUSES.includes(res.status)) {
+    removePending(userId, signedTransaction);
+    const reason = data?.error?.message || data?.errors?.[0]?.message;
+    throw new Error(
+      reason || 'We could not add this App Store purchase to your account. Contact support and we will sort it out.',
+    );
+  }
+  throw new Error(keptMessage);
+}
+
+/** Save a transaction, then hand it to the server. Throws a message for the buyer. */
+async function submitTransaction(tx: StoreKitTransaction, creatorId?: string): Promise<any> {
+  const signedTransaction = tx.signedTransactionInfo;
+  if (!signedTransaction) {
+    throw new Error('The App Store did not send proof of this purchase. Tap Restore Purchases, or contact support.');
+  }
+  const userId = currentUserId();
+  if (!userId) throw new Error('Not authenticated');
+  const known = accepted.get(`${userId}:${signedTransaction}`);
+  if (known) return known;
+
+  const item = { signedTransaction, productId: tx.productId, creatorId };
+  savePending(userId, item);
+  return sendPending(userId, item);
+}
+
+let retrying: Promise<void> | null = null;
+
+/** Re-send everything saved for the signed-in account. Never throws. */
+export function retryPendingTransactions(): Promise<void> {
+  const userId = currentUserId();
+  if (!userId || !isIAPAvailable()) return Promise.resolve();
+  retrying ??= (async () => {
+    for (const item of readJson<PendingTransaction[]>(PENDING_PREFIX + userId, [])) {
+      if (currentUserId() !== userId) return;
+      await sendPending(userId, item).catch((err) => console.warn('Saved App Store purchase:', err.message));
+    }
+  })().finally(() => { retrying = null; });
+  return retrying;
+}
+
+// Purchases approved later (Ask to Buy) and renewals arrive here instead of in
+// the purchase call. Save them for whoever bought them, then send.
+if (isIAPAvailable()) {
+  onTransactionUpdate((tx) => {
+    const buyer = buyerOf(tx);
+    const userId = buyer?.userId || currentUserId();
+    if (!userId || !tx.signedTransactionInfo || tx.revocationDate) return;
+    savePending(userId, {
+      signedTransaction: tx.signedTransactionInfo,
+      productId: tx.productId,
+      creatorId: buyer?.creatorId,
+    });
+    void retryPendingTransactions();
   });
-
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || 'Sync failed');
-  return { count: data.count || 0 };
+  void retryPendingTransactions();
+  window.addEventListener('online', () => void retryPendingTransactions());
 }
 
 /**
@@ -573,4 +704,3 @@ function generateRandomUUID(): string {
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-

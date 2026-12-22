@@ -7,6 +7,8 @@
  *     ($0.0083 per Thread). Fan-facing tiles use this; creator surfaces use creatorUsd.
  */
 export const CREATOR_PAYOUT_RATE = 210; // threads per $1 (mirror of server)
+/** Days a gift waits before it can be withdrawn (mirror of server LIVE_HOLD_DAYS / OFFLIVE_HOLD_DAYS). */
+export const GIFT_HOLD_DAYS = 14;
 export const FAN_PACK_RATE_USD_PER_THREAD = 9.99 / 1200;
 
 export function threadsToCreatorCents(threads: number): number {
