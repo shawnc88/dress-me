@@ -1,7 +1,15 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
+import { optionalAuth } from '../middleware/auth';
+import { getBlockedCreatorIds, getBlockedUserIds, getHiddenCreatorIds } from '../utils/moderation';
 
 export const searchRouter = Router();
+
+/** Who this viewer must not be shown: blocked either way, and creators kept out of public lists. */
+async function leftOut(userId: string | undefined) {
+  const [users, blocked, hidden] = await Promise.all([getBlockedUserIds(userId), getBlockedCreatorIds(userId), getHiddenCreatorIds()]);
+  return { userIds: [...users], creatorIds: [...new Set([...blocked, ...hidden])] };
+}
 
 type BaseUser = { id: string; username: string; displayName: string; avatarUrl: string | null; role?: string };
 
@@ -37,15 +45,16 @@ async function withCreatorFacts(users: BaseUser[]) {
 }
 
 // GET /api/search?q=... — Search users, reels, hashtags
-searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
+searchRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const q = (req.query.q as string || '').trim();
+    const out = await leftOut(req.user?.userId);
     if (!q) {
       // Return trending data when no query
       const trendingReels = await prisma.reel.findMany({
         take: 12,
         orderBy: { viewsCount: 'desc' },
-        where: { createdAt: { gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
+        where: { createdAt: { gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) }, creatorId: { notIn: out.creatorIds } },
       });
 
       const topCreators = await prisma.creatorProfile.findMany({
@@ -54,6 +63,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
         // surface them as creators. Hidden accounts are excluded, and a
         // creator shelf tile needs a real portrait (letter avatars read as bots).
         where: {
+          userId: { notIn: out.userIds },
           user: {
             // House channels (bwm.*) are not people to follow; staff accounts neither.
             NOT: [{ username: { startsWith: 'deleted_' } }, { username: { startsWith: 'bwm.' } }],
@@ -100,6 +110,7 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
     // Search users
     const users = await prisma.user.findMany({
       where: {
+        id: { notIn: out.userIds },
         username: { not: { startsWith: 'deleted_' } },
         hiddenFromPublic: false,
         role: { not: 'ADMIN' },
@@ -119,8 +130,9 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
       : await prisma.creatorProfile.findMany({ where: { userId: { in: users.map((u) => u.id) } }, select: { id: true } });
     const reels = await prisma.reel.findMany({
       where: isHashtag
-        ? { hashtags: { has: cleanTag } }
+        ? { hashtags: { has: cleanTag }, creatorId: { notIn: out.creatorIds } }
         : {
+            creatorId: { notIn: out.creatorIds },
             OR: [
               { caption: { contains: q, mode: 'insensitive' } },
               { hashtags: { has: cleanTag } },
@@ -172,9 +184,10 @@ searchRouter.get('/', async (req: Request, res: Response, next: NextFunction) =>
 // Mixed discovery grid: live + upcoming streams first, then trending reels.
 // Category matches the content's own category OR the creator's (legacy rows
 // predate per-content categories and fall back to creator.category).
-searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunction) => {
+searchRouter.get('/explore', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const category = (req.query.category as string || '').trim();
+    const out = await leftOut(req.user?.userId);
 
     // Reel.creatorId is a CreatorProfile id with NO Prisma relation — the
     // category fallback + creator enrichment go through the profile map,
@@ -187,7 +200,9 @@ searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunct
       prisma.stream.findMany({
         where: {
           status: { in: ['LIVE', 'SCHEDULED'] },
-          creator: { user: { hiddenFromPublic: false } },
+          streamType: 'PUBLIC',
+          creatorId: { notIn: out.creatorIds },
+          creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
           ...(category ? { OR: [{ category }, { creator: { category } }] } : {}),
         },
         orderBy: [{ status: 'asc' }, { viewerCount: 'desc' }], // LIVE sorts before SCHEDULED
@@ -200,8 +215,8 @@ searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunct
       }),
       prisma.reel.findMany({
         where: category
-          ? { OR: [{ category }, { creatorId: { in: categoryProfileIds } }] }
-          : {},
+          ? { creatorId: { notIn: out.creatorIds }, OR: [{ category }, { creatorId: { in: categoryProfileIds } }] }
+          : { creatorId: { notIn: out.creatorIds } },
         orderBy: [{ viewsCount: 'desc' }, { createdAt: 'desc' }],
         take: 30,
       }),
@@ -221,7 +236,7 @@ searchRouter.get('/explore', async (req: Request, res: Response, next: NextFunct
     const featuredProfiles = slots.length
       ? await prisma.creatorProfile.findMany({
           where: {
-            id: { in: slots.map((s) => s.creatorId) },
+            id: { in: slots.map((s) => s.creatorId), notIn: out.creatorIds },
             user: { hiddenFromPublic: false, avatarUrl: { not: null } },
           },
           select: {

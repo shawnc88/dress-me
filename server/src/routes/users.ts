@@ -73,7 +73,7 @@ userRouter.get('/me/checklist', authenticate, async (req: Request, res: Response
       prisma.post.count({ where: { userId } }),
       creatorId ? prisma.reel.count({ where: { creatorId } }) : 0,
       // Scheduling a show is not going live: count only streams that started.
-      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED'] } } }) : 0,
+      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED', 'ARCHIVED'] } } }) : 0,
     ]);
     res.json({
       isCreator: user.role === 'CREATOR' || user.role === 'ADMIN',
@@ -227,7 +227,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     const endedShows = creatorId
       ? await prisma.stream.findMany({
           // Members-only shows never lend their stills to a public page.
-          where: { creatorId, status: 'ENDED', streamType: 'PUBLIC', replayUrl: { not: null } },
+          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null } },
           orderBy: { endedAt: 'desc' },
           take: 18,
           select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },

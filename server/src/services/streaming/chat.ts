@@ -7,6 +7,8 @@ import { AuthPayload } from '../../middleware/auth';
 import { moderateContent } from '../ai/moderation';
 import { getViewerFlair } from '../viewerFlair';
 import { getActiveFanSubGrant } from '../fanGrants';
+import { getBlockedUserIds } from '../../utils/moderation';
+import { assertNotBlocked, canWatchStream } from '../../routes/streams';
 
 interface ChatUser {
   userId: string;
@@ -92,6 +94,32 @@ export async function getSubscriptionBadge(userId: string, streamCreatorId?: str
   return badge;
 }
 
+/** The room, if this person may be in it: not blocked either way, and a member where it is members-only. */
+async function openRoom(user: ChatUser, streamId: string): Promise<{ creatorId: string } | null> {
+  try {
+    const stream = await prisma.stream.findUnique({
+      where: { id: streamId },
+      select: { streamType: true, creatorId: true, creator: { select: { userId: true } } },
+    });
+    if (!stream) return null;
+    await assertNotBlocked(user, stream.creator.userId);
+    return (await canWatchStream(user, stream)) ? stream : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A stored gift line reads "Nina sent crown x3 (1500 threads): for you". The
+ * live event carries those parts separately, so history does too.
+ */
+export function readGiftLine(content: string, displayName: string) {
+  const rest = content.startsWith(`${displayName} `) ? content.slice(displayName.length) : content;
+  const m = /\bsent (\S+?)(?: x(\d+))? \((\d+) threads\)(?:: ([\s\S]*))?$/.exec(rest);
+  if (!m) return {};
+  return { giftType: m[1], quantity: Number(m[2] ?? 1), threads: Number(m[3]), content: m[4] ?? '' };
+}
+
 export function setupChatSocket(io: SocketServer) {
   // Auth middleware for socket connections
   io.use(async (socket, next) => {
@@ -124,7 +152,6 @@ export function setupChatSocket(io: SocketServer) {
     const user = (socket as any).user as ChatUser;
     // Track which streams this socket has joined (for cleanup on disconnect)
     const joinedStreams = new Set<string>();
-    let currentStreamCreatorId: string | null = null;
 
     // Every authenticated socket joins its own room. Server-side events aimed
     // at ONE person (the Plus monthly drop, an off-live gift landing on a
@@ -133,44 +160,16 @@ export function setupChatSocket(io: SocketServer) {
 
     logger.debug(`Chat connected: ${user.username}`);
 
-    // Join a stream's chat room
+    // Join a stream's chat room. The people in it come and go by
+    // /api/engagement (join, ping, leave): that is what counts viewers and
+    // announces arrivals, so this only opens the chat.
     socket.on('join-stream', async (streamId: string) => {
-      // Prevent double-join
-      if (joinedStreams.has(streamId)) return;
-
+      if (typeof streamId !== 'string' || joinedStreams.has(streamId)) return;
+      joinedStreams.add(streamId); // before the wait, so a double tap joins once
+      const stream = await openRoom(user, streamId);
+      if (!stream) { joinedStreams.delete(streamId); return; }
+      if (!joinedStreams.has(streamId) || !socket.connected) return; // left meanwhile
       socket.join(`stream:${streamId}`);
-      joinedStreams.add(streamId);
-
-      // Look up stream creator for badge resolution
-      try {
-        const stream = await prisma.stream.findUnique({
-          where: { id: streamId },
-          select: { creatorId: true },
-        });
-        currentStreamCreatorId = stream?.creatorId || null;
-      } catch {}
-
-      // Increment viewer count
-      await prisma.stream.update({
-        where: { id: streamId },
-        data: { viewerCount: { increment: 1 } },
-      }).catch(() => {});
-
-      // Get badge + flair (fan club, wealth level) for the joining user
-      const [badge, flair] = await Promise.all([
-        getSubscriptionBadge(user.userId, currentStreamCreatorId || undefined),
-        getViewerFlair(user.userId, currentStreamCreatorId || undefined),
-      ]);
-
-      socket.to(`stream:${streamId}`).emit('viewer-joined', {
-        username: user.username,
-        displayName: user.displayName,
-        avatarUrl: user.avatarUrl,
-        badge,
-        club: flair.club,
-        level: flair.level,
-        plus: flair.plus, // gold entrance flourish is driven off this
-      });
     });
 
     // Send chat message
@@ -182,6 +181,12 @@ export function setupChatSocket(io: SocketServer) {
         socket.emit('message-blocked', {
           reason: 'Slow down! You\'re sending messages too fast.',
         });
+        return;
+      }
+
+      const stream = await openRoom(user, data.streamId);
+      if (!stream) {
+        socket.emit('message-blocked', { reason: 'This room is not open to you.' });
         return;
       }
 
@@ -204,11 +209,13 @@ export function setupChatSocket(io: SocketServer) {
 
       // Get subscription badge + flair (fan club, wealth level)
       const [badge, flair] = await Promise.all([
-        getSubscriptionBadge(user.userId, currentStreamCreatorId || undefined),
-        getViewerFlair(user.userId, currentStreamCreatorId || undefined),
+        getSubscriptionBadge(user.userId, stream.creatorId),
+        getViewerFlair(user.userId, stream.creatorId),
       ]);
 
-      io.to(`stream:${data.streamId}`).emit('new-message', {
+      // Two people who blocked each other never see each other's messages.
+      const blocked = await getBlockedUserIds(user.userId);
+      io.to(`stream:${data.streamId}`).except([...blocked].map((id) => `user:${id}`)).emit('new-message', {
         id: message.id,
         type: 'text',
         username: user.username,
@@ -232,8 +239,10 @@ export function setupChatSocket(io: SocketServer) {
     socket.on('chat-sync', async (streamId: string) => {
       if (!streamId) return;
       try {
+        if (!(await openRoom(user, streamId))) return;
+        const blocked = await getBlockedUserIds(user.userId);
         const recentMessages = await prisma.chatMessage.findMany({
-          where: { streamId },
+          where: { streamId, isDeleted: false, userId: { notIn: [...blocked] } },
           orderBy: { createdAt: 'desc' },
           take: 50,
           include: {
@@ -249,6 +258,7 @@ export function setupChatSocket(io: SocketServer) {
           avatarUrl: msg.user.avatarUrl,
           role: msg.user.role,
           content: msg.content,
+          ...(msg.type === 'GIFT' ? readGiftLine(msg.content, msg.user.displayName) : {}),
           timestamp: msg.createdAt,
         }));
 
@@ -272,24 +282,12 @@ export function setupChatSocket(io: SocketServer) {
       if (!joinedStreams.has(streamId)) return;
       socket.leave(`stream:${streamId}`);
       joinedStreams.delete(streamId);
-      currentStreamCreatorId = null;
-      await prisma.stream.update({
-        where: { id: streamId },
-        data: { viewerCount: { decrement: 1 } },
-      }).catch(() => {});
     });
 
     // Disconnect — clean up ALL joined streams
     socket.on('disconnect', async () => {
       logger.debug(`Chat disconnected: ${user.username} (was in ${joinedStreams.size} streams)`);
-      for (const streamId of joinedStreams) {
-        await prisma.stream.update({
-          where: { id: streamId },
-          data: { viewerCount: { decrement: 1 } },
-        }).catch(() => {});
-      }
       joinedStreams.clear();
-      currentStreamCreatorId = null;
     });
   });
 }

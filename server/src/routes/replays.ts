@@ -5,7 +5,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
 import { getActiveFanSubGrant } from '../services/fanGrants';
-import { getBlockedCreatorIds } from '../utils/moderation';
+import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { threadsToCents } from '../utils/revenue';
 
 export const replayRouter = Router();
@@ -20,6 +20,8 @@ const REPLAY_WINDOW_DAYS = 14;
 // A show's recording is open to everyone for this long after it ends; past
 // that it is the Plus library.
 export const FREE_REPLAY_DAYS = 14;
+/** A show that ended. Mux's "recording ready" message can move it on to ARCHIVED. */
+const OVER = ['ENDED', 'ARCHIVED'] as const;
 const MAX_PER_CREATOR = 20;
 const PREVIEW_COUNT = 6;
 
@@ -81,7 +83,7 @@ async function loadReplays(
   const streams = await prisma.stream.findMany({
     where: {
       ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since }, streamType: 'PUBLIC' as const }),
-      status: 'ENDED',
+      status: { in: [...OVER] },
       replayUrl: { not: null },
       // Hidden and deleted accounts stay out of every shelf.
       creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
@@ -137,7 +139,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
     const rows = await prisma.stream.findMany({
       where: {
         streamType: 'PUBLIC',
-        status: 'ENDED',
+        status: { in: [...OVER] },
         replayUrl: { not: null },
         startedAt: { not: null },
         endedAt: { gte: new Date(Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000) },
@@ -247,7 +249,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
         },
       },
     });
-    if (!stream || !stream.replayUrl || stream.status !== 'ENDED') {
+    if (!stream || !stream.replayUrl || !OVER.some((s) => s === stream.status)) {
       throw new AppError(404, 'Replay not found');
     }
     if (stream.creator?.user?.hiddenFromPublic) throw new AppError(404, 'Replay not found');
@@ -303,7 +305,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
     const gifterUsers = ranked.length
       ? await prisma.user.findMany({
           where: {
-            id: { in: ranked.map(([id]) => id) },
+            id: { in: ranked.map(([id]) => id), notIn: [...(await getBlockedUserIds(userId))] },
             hiddenFromPublic: false,
             avatarUrl: { not: null },
             username: { not: { startsWith: 'deleted_' } },

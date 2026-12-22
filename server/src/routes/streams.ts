@@ -79,6 +79,44 @@ export async function canWatchStream(
   return !!(await getActiveFanSubGrant(viewer.userId, stream.creatorId));
 }
 
+/** Members-only shows this viewer may enter: their own, and those of creators they are a member of. */
+async function memberOnlyShows(userId: string | undefined) {
+  if (!userId) return [];
+  const [subs, grants] = await Promise.all([
+    prisma.fanSubscription.findMany({ where: { userId, status: 'ACTIVE' }, select: { creatorId: true } }),
+    prisma.fanSubGrant.findMany({
+      where: { recipientUserId: userId, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
+      select: { creatorId: true },
+    }),
+  ]);
+  const ids = [...new Set([...subs, ...grants].map((s) => s.creatorId))];
+  return [{ creator: { userId } }, ...(ids.length ? [{ creatorId: { in: ids } }] : [])];
+}
+
+const stillOnAir = new Map<string, number>();
+
+/**
+ * A show nobody is watching after 2 hours is usually one whose "ended" message
+ * never reached us. Ask Mux first: a host may really be alone on air that long.
+ */
+async function endStaleStreams() {
+  const now = Date.now();
+  const stale = await prisma.stream.findMany({
+    where: { status: 'LIVE', startedAt: { lt: new Date(now - 2 * 60 * 60 * 1000) }, viewerCount: 0 },
+    select: { id: true, muxStreamId: true },
+    take: 20,
+  });
+  for (const s of stale) {
+    if ((stillOnAir.get(s.id) ?? 0) > now) continue;
+    if (s.muxStreamId && isMuxConfigured()) {
+      const onAir = await getMuxStreamStatus(s.muxStreamId).then((m) => m.status === 'active').catch(() => false);
+      if (onAir) { stillOnAir.set(s.id, now + 5 * 60_000); continue; }
+    }
+    stillOnAir.delete(s.id);
+    await prisma.stream.updateMany({ where: { id: s.id, status: 'LIVE' }, data: { status: 'ENDED', endedAt: new Date() } });
+  }
+}
+
 streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { status = 'LIVE', limit = '20', offset = '0' } = req.query;
@@ -86,24 +124,16 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
     // Hide blocked creators' streams instantly (App Store Guideline 1.2).
     const blockedCreatorIds = await getBlockedCreatorIds(req.user?.userId);
 
-    // Auto-expire stale LIVE streams (older than 12 hours with no viewers)
     if (status === 'LIVE') {
-      const staleThreshold = new Date(Date.now() - 2 * 60 * 60 * 1000); // 2 hours
-      await prisma.stream.updateMany({
-        where: {
-          status: 'LIVE',
-          startedAt: { lt: staleThreshold },
-          viewerCount: 0,
-        },
-        data: { status: 'ENDED', endedAt: new Date() },
-      });
+      await endStaleStreams();
     }
 
     const streams = await prisma.stream.findMany({
       where: {
         status: status as any,
-        // A public list: open shows only, from accounts that may be listed.
-        streamType: 'PUBLIC',
+        // Open shows, plus the viewer's own and those of creators they are a
+        // member of. Only from accounts that may be listed.
+        OR: [{ streamType: 'PUBLIC' }, ...(await memberOnlyShows(req.user?.userId))],
         creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
         ...(blockedCreatorIds.size > 0 ? { creatorId: { notIn: [...blockedCreatorIds] } } : {}),
         // The Scheduled shelf only makes sense for streams with a real, upcoming
@@ -432,6 +462,8 @@ streamRouter.post(
       }
 
       const sid = req.params.id;
+      // A booked show can be renamed as it starts.
+      const { title } = z.object({ title: z.string().trim().min(1).max(100).optional() }).parse(req.body ?? {});
       logger.info(`Stream ${sid}: go-live request (mode=${existing.ingestMode})`);
 
       // For browser mode with LiveKit: start RTMP egress to Mux
@@ -481,6 +513,7 @@ streamRouter.post(
         where: { id: sid },
         data: {
           status: 'SCHEDULED',
+          title,
           livekitRoomName: egressId ? sid : undefined,
           ...(egressId ? { livekitEgressId: egressId } : {}),
         },

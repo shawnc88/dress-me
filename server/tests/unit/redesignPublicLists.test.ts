@@ -10,7 +10,7 @@ import type { AddressInfo } from 'net';
 const h = vi.hoisted(() => {
   const db: Record<string, any[]> = {
     user: [], creatorProfile: [], stream: [], userBlock: [], viewerSession: [],
-    streamRsvp: [], chatMessage: [], fanSubscription: [],
+    streamRsvp: [], chatMessage: [], fanSubscription: [], fanSubGrant: [], gift: [],
   };
   const link = (table: string, row: any) => {
     if (!row) return row;
@@ -107,6 +107,7 @@ beforeAll(async () => {
   const { streamRouter } = await import('../../src/routes/streams');
   const { replayRouter } = await import('../../src/routes/replays');
   const { engagementRouter } = await import('../../src/routes/engagement');
+  const { viralRouter } = await import('../../src/routes/viral');
   const app = express();
   app.use(express.json());
   app.locals.io = {
@@ -122,6 +123,7 @@ beforeAll(async () => {
   app.use('/api/streams', streamRouter);
   app.use('/api/replays', replayRouter);
   app.use('/api/engagement', engagementRouter);
+  app.use('/api/viral', viralRouter);
   app.use((err: any, _q: any, res: any, _n: any) => res.status(err.statusCode || err.status || 500).json({ error: err.message }));
   await new Promise<void>((r) => { server = app.listen(0, () => r()); });
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -174,6 +176,38 @@ describe('GET /api/streams', () => {
   }
 });
 
+describe('members-only shows in the list', () => {
+  const live = async (as: string | null) => ids((await call('/api/streams?status=LIVE', as)).body.streams).filter((id) => id.startsWith('ok_'));
+  it('are listed for the owner, a member and someone gifted a seat, and nobody else', async () => {
+    const all = ['ok_live', 'ok_live_ELITE', 'ok_live_PREMIUM', 'ok_live_PRIVATE'];
+    h.db.fanSubscription.push({ userId: 'dee', creatorId: 'c_ok', status: 'ACTIVE' }, { userId: 'fan', creatorId: 'c_ok', status: 'EXPIRED' });
+    h.db.fanSubGrant.push({ recipientUserId: 'rude', creatorId: 'c_ok', status: 'ACTIVE', currentPeriodEnd: ago(-3600) });
+    for (const who of ['ok', 'dee', 'rude']) expect(await live(who), who).toEqual(all);
+    for (const who of ['fan', null]) expect(await live(who)).toEqual(['ok_live']);
+  });
+});
+
+describe('a show nobody ended', () => {
+  it('is closed after 2 hours with nobody in it', async () => {
+    const show = h.db.stream.find((s) => s.id === 'ok_live');
+    show.startedAt = ago(3 * 3600);
+    await call('/api/streams?status=LIVE');
+    expect(show.status).toBe('ENDED');
+    expect(h.db.stream.find((s) => s.id === 'blk_live').status).toBe('LIVE');
+  });
+});
+
+describe('gift leaderboard of a show', () => {
+  it('gives everyone the total, and names to signed-in viewers only', async () => {
+    for (const [senderId, threads] of [['dee', 10], ['rude', 50], ['ghost', 5]] as const)
+      h.db.gift.push({ streamId: 'ok_live', senderId, threads, scoreMultiplier: 1 });
+    expect((await call('/api/viral/leaderboard/ok_live')).body).toEqual({ leaderboard: [], total: 65 });
+    const seen = (await call('/api/viral/leaderboard/ok_live', 'fan')).body;
+    expect(seen.total).toBe(65);
+    expect(seen.leaderboard.map((l: any) => l.user.username)).toEqual(['dee']);
+  });
+});
+
 describe('one show', () => {
   it('is 404 for a blocked viewer, on every read', async () => {
     for (const c of ['blk', 'blkr'])
@@ -202,6 +236,10 @@ describe('GET /api/replays/recent', () => {
     expect(ids(out.body.replays)).toEqual(['blk_rec', 'blkr_rec', 'ok_rec']);
     expect(out.body.replays[0]).toMatchObject({ seconds: 3600, playbackId: expect.any(String) });
     expect(JSON.stringify(out.body)).not.toContain('SECRET');
+  });
+  it('keeps a recording whose show moved on to ARCHIVED', async () => {
+    h.db.stream.find((s) => s.id === 'ok_rec').status = 'ARCHIVED';
+    expect(ids((await call('/api/replays/recent')).body.replays)).toContain('ok_rec');
   });
   it('leaves out blocks both ways', async () => {
     expect(ids((await call('/api/replays/recent', 'fan')).body.replays)).toEqual(['ok_rec']);
