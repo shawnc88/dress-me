@@ -2,20 +2,14 @@ import type { AppProps } from 'next/app';
 import Head from 'next/head';
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/router';
+import dynamic from 'next/dynamic';
 import { Inter, Bricolage_Grotesque } from 'next/font/google';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { BottomTabBar } from '@/components/layout/BottomTabBar';
-import { GetStarted } from '@/components/guide/GetStarted';
-import { GuidePointer } from '@/components/guide/GuidePointer';
-import { NotificationBanner } from '@/components/ui/NotificationBanner';
-import { CallHost } from '@/components/calls/CallHost';
 import { useNativePush } from '@/hooks/useNativePush';
 import { useFreshBuild } from '@/hooks/useFreshBuild';
 import { usePauseWhenHidden } from '@/hooks/usePauseWhenHidden';
-import { PlusPaywallSheet } from '@/components/plus/PlusPaywallSheet';
-import { PlusDropMoment } from '@/components/plus/PlusDropMoment';
 import type { PlusSource } from '@/lib/plus';
-import { InstallPrompt } from '@/components/ui/InstallPrompt';
 import { initNativePlugins } from '@/utils/native';
 import { registerServiceWorker } from '@/utils/pwa';
 import { SplashScreen } from '@capacitor/splash-screen';
@@ -23,6 +17,17 @@ import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
 import { useBackNavigation } from '@/lib/back';
 import '@/styles/globals.css';
+
+// App-wide overlays. None of them draws anything at first paint (a banner that
+// drops in, a call that rings, a paywall that opens on a tap), so their code
+// downloads right after the page is up instead of holding up every screen.
+const GetStarted = dynamic(() => import('@/components/guide/GetStarted').then((m) => m.GetStarted), { ssr: false });
+const GuidePointer = dynamic(() => import('@/components/guide/GuidePointer').then((m) => m.GuidePointer), { ssr: false });
+const NotificationBanner = dynamic(() => import('@/components/ui/NotificationBanner').then((m) => m.NotificationBanner), { ssr: false });
+const CallHost = dynamic(() => import('@/components/calls/CallHost').then((m) => m.CallHost), { ssr: false });
+const PlusPaywallSheet = dynamic(() => import('@/components/plus/PlusPaywallSheet').then((m) => m.PlusPaywallSheet), { ssr: false });
+const PlusDropMoment = dynamic(() => import('@/components/plus/PlusDropMoment').then((m) => m.PlusDropMoment), { ssr: false });
+const InstallPrompt = dynamic(() => import('@/components/ui/InstallPrompt').then((m) => m.InstallPrompt), { ssr: false });
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
 // The app's single display face. Variable, so one file covers the Plus

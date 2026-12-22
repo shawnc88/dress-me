@@ -1,5 +1,13 @@
 import { Html, Head, Main, NextScript } from 'next/document';
 
+// The first screen always talks to the API and to Mux. Opening those
+// connections while the page itself is still downloading saves the handshake
+// (several round trips on a phone network) off the first feed request.
+function originOf(url: string | undefined): string | null {
+  try { return url ? new URL(url).origin : null; } catch { return null; }
+}
+const API_ORIGIN = originOf(process.env.NEXT_PUBLIC_API_URL);
+
 export default function Document() {
   return (
     <Html lang="en" className="dark" style={{ colorScheme: 'dark' }}>
@@ -18,6 +26,10 @@ export default function Document() {
         <link rel="manifest" href="/manifest.webmanifest" />
         <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
         <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+
+        {API_ORIGIN && <link rel="preconnect" href={API_ORIGIN} crossOrigin="anonymous" />}
+        <link rel="preconnect" href="https://image.mux.com" />
+        <link rel="preconnect" href="https://stream.mux.com" crossOrigin="anonymous" />
 
         {/* Prevent iOS text size adjustment */}
         <meta name="x-apple-disable-message-reformatting" />
