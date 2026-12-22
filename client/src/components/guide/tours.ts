@@ -14,25 +14,25 @@ export interface TourStep {
 
 export const TOURS: Record<TourId, TourStep[]> = {
   photo: [
-    { target: 'tab-profile', text: 'Tap your profile' },
+    { target: 'tab-profile', text: 'Tap You' },
     { target: 'profile-photo', text: 'Tap the circle and pick a photo' },
   ],
   post: [
-    { target: 'tab-create', text: 'Tap the gold +' },
+    { target: 'tab-create', text: 'Tap +' },
     { target: 'mode-post', text: 'Choose POST' },
     { target: 'studio-cta-post', text: 'Tap Write post' },
     { target: 'post-photo', text: 'Tap here and pick a photo' },
     { target: 'post-submit', text: 'Add a caption, then tap Share' },
   ],
   reel: [
-    { target: 'tab-create', text: 'Tap the gold +' },
+    { target: 'tab-create', text: 'Tap +' },
     { target: 'mode-reel', text: 'Choose REEL' },
     { target: 'studio-cta-reel', text: 'Tap Pick a video' },
     { target: 'reel-video', text: 'Tap here and pick a video' },
     { target: 'reel-submit', text: 'Tap Post Reel' },
   ],
   live: [
-    { target: 'tab-create', text: 'Tap the gold +' },
+    { target: 'tab-create', text: 'Tap +' },
     { target: 'mode-live', text: 'Choose LIVE' },
     { target: 'studio-cta-live', text: 'Tap Set up camera' },
     { target: 'live-title', text: 'Give your live a name' },

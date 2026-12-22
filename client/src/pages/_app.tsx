@@ -16,6 +16,7 @@ import { SplashScreen } from '@capacitor/splash-screen';
 import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
 import { useBackNavigation } from '@/lib/back';
+import { useStoredReminder } from '@/hooks/useReminder';
 import '@/styles/globals.css';
 
 // App-wide overlays. None of them draws anything at first paint (a banner that
@@ -39,11 +40,11 @@ const bricolage = Bricolage_Grotesque({
 });
 
 // The bottom tab bar lives HERE — once, above the page swap — so switching
-// tabs never unmounts it (no flicker/jump, and the active pill animates
-// between tabs). Route templates that are immersive/flow surfaces hide it.
+// tabs never unmounts it (no flicker or jump). Route templates that are immersive/flow surfaces hide it.
 const TAB_BAR_HIDDEN = new Set([
   '/auth/login',
   '/auth/signup',
+  '/onboarding',
   '/stream/[id]',
   '/suite/[streamId]',
   '/admin',
@@ -66,8 +67,6 @@ const TAB_BAR_HIDDEN = new Set([
   '/404',
   '/500',
 ]);
-// Full-bleed dark surfaces get the higher-contrast floating variant.
-const TAB_BAR_FLOATING = new Set(['/', '/reels', '/reels/[id]']);
 
 export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
@@ -79,7 +78,8 @@ export default function App({ Component, pageProps }: AppProps) {
   usePauseWhenHidden();
   // One list of visited screens, so every back button has somewhere to go
   useBackNavigation();
-  // Tap, swoosh and pop sounds on buttons and tabs
+  // Finish a "Remind me" that was tapped before signing in
+  useStoredReminder();
 
   // ─── Plus paywall, mounted once above the page swap ───
   // Any surface anywhere opens it with openPlusPaywall(source) from lib/plus,
@@ -153,11 +153,11 @@ export default function App({ Component, pageProps }: AppProps) {
           {/* Person-to-person calls: rings on any screen, draws the call full screen. */}
           <CallHost />
           {!TAB_BAR_HIDDEN.has(router.pathname) && (
-            <BottomTabBar floating={TAB_BAR_FLOATING.has(router.pathname)} />
+            <BottomTabBar />
           )}
           {/* PWA install nudge — only fires on Android/desktop Chrome (never
-              iOS/Capacitor), and stays off immersive surfaces with the bar. */}
-          {!TAB_BAR_HIDDEN.has(router.pathname) && <InstallPrompt />}
+              iOS/Capacitor), never on Home, and stays off immersive surfaces. */}
+          {router.pathname !== '/' && !TAB_BAR_HIDDEN.has(router.pathname) && <InstallPrompt />}
           {/* First-steps checklist and the arrow that walks people through each one. */}
           <GetStarted />
           <GuidePointer />

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Flame } from 'lucide-react';
+import { currencyAmount } from '@/lib/currency';
 import { apiFetch } from '@/utils/api';
 
 export function StreakBanner() {
@@ -48,19 +48,18 @@ export function StreakBanner() {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: 16 }}
           role="status"
-          className="fixed bottom-[76px] left-0 right-0 z-40 flex justify-center px-4 safe-area-pb pointer-events-none"
+          className="fixed bottom-[calc(var(--tabbar-h)+12px)] left-0 right-0 z-40 flex justify-center px-4 pointer-events-none"
         >
           {/* A small toast above the tab bar: the old full-width banner sat on
               top of the search box and the top of every page. */}
           <button
             onClick={() => setVisible(false)}
-            className="pointer-events-auto flex items-center gap-2 pl-3 pr-4 min-h-[40px] rounded-full bg-[#1D1B26] border border-gold-400/40 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+            className="q-btn q-btn-quiet pointer-events-auto"
           >
-            <Flame className="w-4 h-4 text-gold-400" />
-            <span className="text-white text-[13px] font-semibold">
+            <span>
               {streakData.currentStreak} day streak
             </span>
-            <span className="text-gold-400 text-[13px] font-semibold">+{streakData.reward} Threads</span>
+            <span className="font-normal text-secondary">+{currencyAmount(streakData.reward)}</span>
           </button>
         </motion.div>
       )}

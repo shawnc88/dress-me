@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Sparkles, X } from 'lucide-react';
+import { X } from 'lucide-react';
 
 /**
  * CoachMark — one-time creator guidance. A quiet glass card with a 1–2
@@ -25,19 +25,19 @@ export function CoachMark({ id, children }: { id: string; children: ReactNode })
     <AnimatePresence>
       {show && (
         <motion.div
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-          className="mb-4 rounded-2xl border border-gold-400/25 bg-gold-400/[0.07] backdrop-blur-xl px-4 py-3 flex items-start gap-2.5"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.12 }}
+          className="mb-4 rounded-2xl bg-ink-900 py-1.5 pl-4 pr-1.5 flex items-start gap-2"
         >
-          <Sparkles className="w-4 h-4 text-gold-400 flex-shrink-0 mt-0.5" />
-          <p className="text-primary text-[13px] leading-relaxed flex-1">{children}</p>
+          <p className="text-body text-secondary flex-1 py-3">{children}</p>
           <button
             onClick={dismiss}
             aria-label="Dismiss tip"
-            className="w-8 h-8 -mr-1 -mt-1 rounded-full flex items-center justify-center flex-shrink-0 text-tertiary hover:text-primary"
+            className="top-action flex-none"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="h-5 w-5" strokeWidth={1.9} />
           </button>
         </motion.div>
       )}

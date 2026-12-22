@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Bell, Heart, MessageCircle, UserPlus, Radio, Gift, Check, X } from 'lucide-react';
+import { Bell, Heart, MessageCircle, UserPlus, Radio, Gift } from 'lucide-react';
 import { useRouter } from 'next/router';
+import { EmptyLine } from '@/components/ui/EmptyLine';
 import { apiFetch } from '@/utils/api';
 import { ThreadGlyph } from '@/components/gift/primitives';
 
@@ -136,17 +137,12 @@ export function NotificationBell() {
       <button
         onClick={() => setOpen(!open)}
         className="top-action relative"
-        aria-label="Notifications"
+        aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+        aria-expanded={open}
       >
-        <Bell className="w-[23px] h-[23px]" strokeWidth={1.8} />
+        <Bell className="w-[23px] h-[23px]" strokeWidth={1.9} />
         {unreadCount > 0 && (
-          <motion.span
-            initial={{ scale: 0 }}
-            animate={{ scale: 1 }}
-            className="absolute top-1 right-0.5 min-w-[18px] h-[18px] rounded-full bg-live text-paper text-[11px] font-bold flex items-center justify-center px-1"
-          >
-            {unreadCount > 99 ? '99+' : unreadCount}
-          </motion.span>
+          <span aria-hidden className="absolute right-[9px] top-[9px] h-2 w-2 rounded-full bg-gold-400" />
         )}
       </button>
 
@@ -154,18 +150,18 @@ export function NotificationBell() {
       <AnimatePresence>
         {open && (
           <motion.div
-            initial={{ opacity: 0, y: -10, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -10, scale: 0.95 }}
-            transition={{ duration: 0.15 }}
-            className="fixed left-3 right-3 top-[60px] mx-auto max-w-[420px] max-h-[70vh] overflow-hidden rounded-2xl bg-[#17161F] border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.75)] z-[70] flex flex-col"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.12 }}
+            className="fixed left-3 right-3 top-[60px] mx-auto max-w-[420px] max-h-[70vh] overflow-hidden rounded-2xl bg-ink-900 border border-hairline z-[70] flex flex-col"
           >
             {/* Header */}
-            <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Notifications</h3>
+            <div className="px-4 py-2 min-h-[52px] border-b border-hairline flex items-center justify-between">
+              <h3 className="t-name text-primary">Notifications</h3>
               {unreadCount > 0 && (
-                <button onClick={markAllRead} className="text-[13px] text-gold-400 font-semibold flex items-center gap-1 min-h-[32px]">
-                  <Check className="w-3.5 h-3.5" /> Mark all read
+                <button onClick={markAllRead} className="min-h-[44px] text-body font-semibold text-secondary">
+                  Mark all read
                 </button>
               )}
             </div>
@@ -174,13 +170,10 @@ export function NotificationBell() {
             <div className="flex-1 overflow-y-auto">
               {loading && notifications.length === 0 ? (
                 <div className="flex items-center justify-center py-12">
-                  <div className="w-5 h-5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
+                  <p className="text-body text-secondary">Loading</p>
                 </div>
               ) : notifications.length === 0 ? (
-                <div className="py-12 text-center">
-                  <Bell className="w-8 h-8 text-white/40 mx-auto mb-2" />
-                  <p className="text-white/70 text-sm">No notifications yet</p>
-                </div>
+                <EmptyLine className="px-4" title="Nothing new" detail="Follows, gifts and shows starting will appear here." />
               ) : (
                 notifications.map((n) => (
                   <button
@@ -190,19 +183,17 @@ export function NotificationBell() {
                       const href = hrefFor(n);
                       if (href) { setOpen(false); router.push(href); }
                     }}
-                    className={`w-full text-left px-4 py-3 flex gap-3 hover:bg-white/5 transition-colors border-b border-white/[0.07] min-h-[56px] ${
-                      !n.isRead ? 'bg-brand-500/5' : ''
-                    }`}
+                    className={`w-full text-left px-4 py-3 flex gap-3 hover:bg-white/5 transition-colors border-b border-hairline min-h-[56px] `}
                   >
                     <div className="mt-0.5 flex-shrink-0">{getIcon(n.type)}</div>
                     <div className="min-w-0 flex-1">
-                      <p className={`text-[14px] leading-snug ${!n.isRead ? 'text-white font-medium' : 'text-white/70'}`}>
+                      <p className={`text-body ${!n.isRead ? 'text-primary' : 'text-secondary'}`}>
                         {n.title && n.body && n.title !== n.body && <span className="font-bold text-white">{n.title}: </span>}
                         {bodyFor(n)}
                       </p>
-                      <p className="text-[12px] text-white/50 mt-1">{timeAgo(n.createdAt)}</p>
+                      <p className="mt-0.5 text-label font-normal text-tertiary">{timeAgo(n.createdAt)}</p>
                     </div>
-                    {!n.isRead && <div className="w-2.5 h-2.5 rounded-full bg-gold-400 mt-1.5 flex-shrink-0" />}
+                    {!n.isRead && <div className="w-2 h-2 rounded-full bg-gold-400 mt-1.5 flex-shrink-0" />}
                   </button>
                 ))
               )}

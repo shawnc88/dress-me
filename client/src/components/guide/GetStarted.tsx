@@ -9,8 +9,8 @@ import { TOUR_ROWS } from './tours';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const ICONS: Record<TourId, typeof Camera> = { photo: Camera, post: ImagePlus, reel: Film, live: Radio };
-// Where the entry pill may appear: screens with room for it under the header.
-const PILL_ROUTES = new Set(['/', '/profile']);
+// Home stays clear; the way back into set-up is a quiet button on your own profile.
+const PILL_ROUTES = new Set(['/profile']);
 
 /**
  * "Get set up": the four first steps of a new account (photo, post, reel,
@@ -73,13 +73,11 @@ export function GetStarted() {
       {showPill && (
         <button
           onClick={openSheet}
-          className={`fixed left-3 ${router.pathname === '/' ? 'top-[188px]' : 'top-[76px]'} z-40 flex items-center gap-2 min-h-[40px] pl-2 pr-3.5 rounded-full bg-[#17161F]/90 border border-gold-400/50 text-white text-[13px] font-bold shadow-[0_6px_20px_rgba(0,0,0,0.45)] active:scale-[0.97] transition-transform no-select`}
+          className="q-btn q-btn-quiet no-select !fixed left-3 top-[60px] z-40"
           style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}
         >
-          <span className="w-6 h-6 rounded-full bg-gold-400 text-black text-[12px] font-extrabold flex items-center justify-center">
-            {TOUR_ROWS.length - doneCount}
-          </span>
           Finish setting up
+          <span className="font-normal text-secondary">{TOUR_ROWS.length - doneCount} left</span>
         </button>
       )}
 
@@ -89,20 +87,20 @@ export function GetStarted() {
             <motion.div
               initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               onClick={closeSheet}
-              className="fixed inset-0 z-[80] bg-black/65"
+              className="fixed inset-0 z-[80] bg-black/50"
             />
             <motion.div
               role="dialog" aria-label="Get set up"
-              initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 30, stiffness: 320 }}
-              className="fixed bottom-0 left-0 right-0 z-[81] mx-auto max-w-[630px] rounded-t-3xl bg-[#17161F] border-t border-white/15 px-5 pt-5 safe-area-pb"
+              initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%', transition: { duration: 0.2 } }}
+              transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+              className="fixed bottom-0 left-0 right-0 z-[81] mx-auto max-w-[630px] rounded-t-[20px] bg-ink-900 px-4 pt-5 safe-area-pb"
             >
               <div className="flex items-start justify-between gap-3 mb-1">
                 <div>
-                  <h2 className="text-[22px] font-extrabold tracking-tight text-white leading-tight">Get set up</h2>
-                  <p className="text-white/65 text-[14px] mt-1">Tap a step and we&apos;ll point to every button.</p>
+                  <h2 className="t-h2 text-primary">Get set up</h2>
+                  <p className="text-body text-secondary mt-1">Tap a step and we&apos;ll point to every button.</p>
                 </div>
-                <button onClick={closeSheet} aria-label="Close" className="w-10 h-10 -mr-2 -mt-1 rounded-full flex items-center justify-center text-white/60 active:opacity-60">
+                <button onClick={closeSheet} aria-label="Close" className="top-action -mr-2 -mt-2.5">
                   <X className="w-5 h-5" />
                 </button>
               </div>
@@ -112,36 +110,34 @@ export function GetStarted() {
                 <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div className="h-full rounded-full bg-gold-400 transition-[width] duration-500" style={{ width: `${(doneCount / TOUR_ROWS.length) * 100}%` }} />
                 </div>
-                <span className="text-white/65 text-[13px] font-semibold tabular-nums">{doneCount} of {TOUR_ROWS.length} done</span>
+                <span className="text-label font-normal text-secondary tabular-nums">{doneCount} of {TOUR_ROWS.length} done</span>
               </div>
 
-              <ul className="pb-5 space-y-2">
+              <ul className="pb-3">
                 {TOUR_ROWS.map((row) => {
                   const done = checklist[row.id];
                   const Icon = ICONS[row.id];
                   const needsCreator = !!row.creatorOnly && !checklist.isCreator;
                   return (
-                    <li key={row.id}>
+                    <li key={row.id} className="border-t border-hairline first:border-t-0">
                       <button
                         disabled={done}
                         onClick={() => begin(row.id, row.creatorOnly)}
-                        className={`w-full flex items-center gap-3.5 min-h-[64px] px-3.5 py-3 rounded-2xl text-left transition-colors no-select ${
-                          done ? 'bg-white/[0.03]' : 'bg-white/[0.07] active:bg-white/[0.12]'
-                        }`}
+                        className={`w-full flex items-center gap-3 min-h-[64px] py-2.5 text-left no-select ${done ? '' : 'active:opacity-60'}`}
                       >
                         <span className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 ${
-                          done ? 'bg-gold-400 text-black' : 'bg-white/[0.08] text-white'
+                          done ? 'text-secondary' : 'bg-ink-800 text-primary'
                         }`}>
                           {done ? <Check className="w-5 h-5" strokeWidth={3} /> : <Icon className="w-5 h-5" />}
                         </span>
                         <span className="flex-1 min-w-0">
-                          <span className={`block text-[16px] font-bold leading-tight ${done ? 'text-white/45 line-through' : 'text-white'}`}>{row.title}</span>
-                          <span className="block text-[13px] text-white/55 mt-0.5">
+                          <span className={`block t-name ${done ? 'text-tertiary' : 'text-primary'}`}>{row.title}</span>
+                          <span className="block text-body text-secondary">
                             {done ? 'Done' : needsCreator ? 'Creators only. Set up takes a minute.' : row.why}
                           </span>
                         </span>
                         {!done && (
-                          <span className="flex items-center gap-0.5 text-gold-400 text-[14px] font-bold flex-shrink-0">
+                          <span className="flex items-center gap-0.5 text-body font-semibold text-primary flex-shrink-0">
                             {needsCreator ? 'Set up' : 'Show me'} <ChevronRight className="w-4 h-4" />
                           </span>
                         )}

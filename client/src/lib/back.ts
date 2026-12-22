@@ -44,7 +44,7 @@ export function goBack(fallback: string = '/') {
 }
 
 /** Screens that are a tab of their own: nothing to go back to. */
-const ROOTS = new Set(['/', '/reels', '/streams', '/profile', '/studio']);
+const ROOTS = new Set(['/', '/search', '/messages', '/profile', '/studio']);
 
 export function isRootScreen(pathname: string): boolean {
   return ROOTS.has(pathname);
@@ -61,9 +61,8 @@ export function parentOf(pathname: string): string {
   if (pathname === '/dashboard' || pathname === '/replays' || pathname === '/gift/plus') return '/profile';
   if (pathname === '/messages/[id]') return '/messages';
   if (pathname === '/class/[id]') return '/classes';
-  if (pathname === '/reels/[id]') return '/reels';
   if (pathname === '/replay/[id]') return '/replays';
-  if (pathname === '/stream/[id]' || pathname === '/suite/[streamId]') return '/streams';
+  if (pathname === '/stream/[id]' || pathname === '/suite/[streamId]') return '/?tab=live';
   if (pathname === '/create' || pathname === '/create-reel') return '/studio';
   return '/';
 }

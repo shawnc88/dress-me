@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { connectSocket, getSocket } from '@/utils/socket';
+import { connectSocket } from '@/utils/socket';
 
 export interface ViewerJoinEvent {
   streamId: string;
@@ -28,6 +28,7 @@ export interface ViewerJoinEvent {
  * - `recentJoins`: rolling list (most recent first, capped at `max`)
  * - `latestJoin`: the most recent event (useful for toast animations)
  *
+ * For who is in the room right now, use useRoomPeople instead.
  * Only visible to whoever has joined the stream's chat room — typically the
  * creator on go-live plus anyone watching.
  */
@@ -64,17 +65,10 @@ export function useViewerJoins(streamId: string | undefined, max = 10) {
       setRecentJoins((prev) => [event, ...prev].slice(0, max));
     }
 
-    function onLeave(_payload: { streamId: string; userId: string; at: string }) {
-      // No UI for leaves right now — hook stub so server emits don't noop into void.
-      // Reserved for future viewer-count drift fixes.
-    }
-
     socket.on('viewer:joined', onJoin);
-    socket.on('viewer:left', onLeave);
 
     return () => {
       socket.off('viewer:joined', onJoin);
-      socket.off('viewer:left', onLeave);
     };
   }, [streamId, max]);
 

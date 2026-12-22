@@ -79,32 +79,39 @@
   .plus-metal-card {
     --background: 0 0% 2.7%;
     --foreground: 0 0% 97%;
-    --fg: 255 255 255;
-    --acc-cyan: 34 224 214;
-    --acc-teal: 31 217 164;
-    --acc-green: 61 224 122;
-    --acc-lime: 182 240 60;
-    --acc-yellow: 255 216 77;
-    --acc-amber: 255 176 32;
-    --acc-sky: 56 214 255;
-    --wash: 1;
-    --deep-shadow: 0.85;
-    --ink-950: 7 6 14;
-    --ink-900: 13 11 24;
-    --ink-800: 22 18 39;
-    --ink-700: 30 25 53;
-    --ink-600: 42 35 68;
-    --gold-200: 255 233 190;
-    --gold-300: 255 217 142;
+    --fg: 247 245 250;            /* text-1 */
+    /* The old accent hues are neutral now; only money and gold keep a colour. */
+    --acc-cyan: 247 245 250;
+    --acc-teal: 247 245 250;
+    --acc-lime: 247 245 250;
+    --acc-yellow: 247 245 250;
+    --acc-sky: 247 245 250;
+    --acc-amber: 245 192 68;
+    --acc-green: 61 224 122;      /* money only */
+    --wash: 0;                    /* no ambient colour washes */
+    --deep-shadow: 0;
+    --ink-950: 7 6 14;            /* ground: page, apron, tab bar */
+    --ink-900: 20 17 31;          /* raised: plain poster, fields, sheets */
+    --ink-800: 33 29 48;          /* control: quiet buttons, received messages */
+    --ink-700: 44 39 62;          /* pressed control */
+    --ink-600: 58 52 80;
+    --gold-200: 245 192 68;
+    --gold-300: 245 192 68;
+    --on-gold: #1C1303;
+    --live-fill: #D9182B;
+    --live-dot: #FF3040;
+    --live-text: #FF5A66;
+    --tabbar-h: calc(50px + env(safe-area-inset-bottom, 0px));
+    --ease: cubic-bezier(.2, .8, .2, 1);
     --bg-base: rgb(var(--ink-950));
     --bg-raised: rgb(var(--ink-900));
     --bg-sunken: rgb(var(--ink-800));
-    --bg-glass: rgb(255 255 255 / 0.05);
-    --border-hairline: rgb(255 255 255 / 0.08);
-    --text-primary: rgb(255 255 255 / 0.95);
-    --text-secondary: rgb(255 255 255 / 0.70);
-    --text-tertiary: rgb(255 255 255 / 0.55);
-    --text-decorative: rgb(255 255 255 / 0.30);
+    --bg-glass: rgb(var(--ink-900));
+    --border-hairline: rgb(255 255 255 / .11);
+    --text-primary: rgb(var(--fg));
+    --text-secondary: rgb(var(--fg) / .72);
+    --text-tertiary: rgb(var(--fg) / .58);   /* metadata, 13px or larger */
+    --text-decorative: rgb(var(--fg) / .58); /* used on real text, so it must be readable */
     color: var(--text-primary);
   }
 
@@ -141,7 +148,8 @@
   }
 
   *:focus-visible {
-    @apply outline-2 outline-offset-2 outline-brand-500;
+    outline: 2px solid #F5C044;
+    outline-offset: 2px;
   }
 
   /* Premium text rendering */
@@ -155,71 +163,55 @@
 @layer components {
   /* ---- Buttons ---- */
 
-  .btn-primary {
-    @apply bg-brand-500 text-white px-6 py-3 rounded-3xl font-semibold
-           hover:bg-brand-600 transition-all duration-200
-           focus:outline-none focus:ring-2 focus:ring-brand-500/50 focus:ring-offset-2
-           active:scale-95;
-  }
-
-  .btn-secondary {
-    @apply bg-glass-light text-white px-6 py-3 rounded-3xl font-semibold
-           hover:bg-glass-medium backdrop-blur-md transition-all duration-200
-           dark:bg-glass dark:hover:bg-glass-light
-           active:scale-95;
-  }
-
-  .btn-ghost {
-    @apply bg-transparent text-gray-600 px-3 py-2 rounded-3xl font-medium
-           hover:bg-gray-100 dark:text-gray-400 dark:hover:bg-glass
-           transition-all duration-200 active:scale-95;
-  }
-
   .btn-danger {
     @apply bg-live text-white px-6 py-3 rounded-3xl font-semibold
            hover:brightness-110 transition-all duration-200
            focus:outline-none focus:ring-2 focus:ring-live/50 active:scale-95;
   }
 
-  .btn-glow {
-    @apply bg-brand-500 text-white px-6 py-3 rounded-3xl font-semibold
-           shadow-glow hover:shadow-glow-lg transition-all duration-300
-           active:scale-95;
-  }
-
   /* ---- Cards ---- */
 
-  .card {
-    @apply bg-white dark:bg-charcoal rounded-3xl border border-gray-200
-           dark:border-white/5 shadow-sm;
-  }
-
-  .card-glass {
-    @apply bg-white/5 backdrop-blur-xl rounded-3xl border border-white/10
-           shadow-glass;
-  }
-
-  .card-elevated {
-    @apply bg-white dark:bg-charcoal rounded-3xl border border-gray-100
-           dark:border-white/5 shadow-lg dark:shadow-glass;
+  .card,
+  .card-glass,
+  .card-elevated,
+  .glass,
+  .glass-card,
+  .glass-couture {
+    background: rgb(var(--ink-900));
+    border: 0;
+    border-radius: 16px;
+    box-shadow: none;
   }
 
   /* ---- Inputs ---- */
 
-  .input-field {
-    @apply w-full px-4 py-3 rounded-2xl border border-gray-300 bg-white
-           text-gray-900 placeholder-gray-400
-           dark:border-white/10 dark:bg-white/5 dark:text-gray-100 dark:placeholder-gray-500
-           transition-all duration-200
-           focus:outline-none focus:ring-2 focus:ring-brand-500/50 focus:border-transparent;
+  .input-field,
+  .input-couture {
+    @apply w-full px-4 py-3;
+    min-height: 48px;
+    font-size: 16px; /* below 16px iPhones zoom the page on focus */
+    line-height: 22px;
+    color: rgb(var(--fg));
+    background: rgb(var(--ink-900));
+    border: 0;
+    border-radius: 14px;
   }
+  .input-field::placeholder,
+  .input-couture::placeholder { color: var(--text-tertiary); opacity: 1; }
+  .input-field:focus,
+  .input-couture:focus { outline: 2px solid #F5C044; outline-offset: 0; }
 
   /* ---- Badges ---- */
 
   .badge-live {
-    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs
-           font-bold bg-live text-white uppercase tracking-wide
-           shadow-glow-live animate-pulse-live;
+    @apply inline-flex items-center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #fff;
+    background: var(--live-fill);
   }
 
   .badge-tier {
@@ -227,15 +219,15 @@
   }
 
   .badge-basic {
-    @apply badge-tier bg-white/10 text-gray-300 backdrop-blur-sm;
+    @apply badge-tier bg-white/10 text-gray-300;
   }
 
   .badge-premium {
-    @apply badge-tier bg-brand-500/20 text-brand-300 backdrop-blur-sm border border-brand-500/20;
+    @apply badge-tier bg-brand-500/20 text-brand-300 border border-brand-500/20;
   }
 
   .badge-elite {
-    @apply badge-tier bg-amber-500/20 text-amber-300 backdrop-blur-sm border border-amber-500/20;
+    @apply badge-tier bg-amber-500/20 text-amber-300 border border-amber-500/20;
   }
 
   .badge-status-live {
@@ -261,15 +253,8 @@
   /* ---- Skeletons ---- */
 
   .skeleton {
-    @apply relative overflow-hidden rounded-2xl bg-gray-200 dark:bg-white/5;
-    background-image: linear-gradient(
-      90deg,
-      transparent 0%,
-      rgb(var(--fg) / 0.08) 50%,
-      transparent 100%
-    );
-    background-size: 200% 100%;
-    animation: shimmer 2s linear infinite;
+    @apply relative overflow-hidden rounded-2xl;
+    background: rgb(var(--ink-900));
   }
 
   .skeleton-text {
@@ -284,76 +269,52 @@
     @apply skeleton h-48 w-full rounded-3xl;
   }
 
-  /* ---- Glass surfaces ---- */
-
-  .glass {
-    @apply bg-white/5 backdrop-blur-xl
-           border border-white/10 rounded-3xl;
-  }
-
-  .glass-card {
-    @apply bg-white/5 backdrop-blur-2xl
-           border border-white/[0.08] rounded-3xl
-           shadow-glass;
-  }
-
   .glass-nav {
-    @apply bg-surface-dark/80 backdrop-blur-2xl
-           border-b border-white/5;
+    background: rgb(var(--ink-950));
+    border-bottom: 1px solid var(--border-hairline);
   }
 
   /* ---- Gradients ---- */
 
-  .gradient-brand {
-    @apply bg-gradient-to-r from-brand-500 via-brand-400 to-violet-deep;
+  .gradient-brand,
+  .gradient-premium,
+  .gradient-celebration {
+    background: rgb(var(--ink-800));
+    color: rgb(var(--fg));
   }
 
   .gradient-dark {
     background: linear-gradient(180deg, transparent 0%, rgba(7,6,14,0.9) 100%);
   }
 
-  .gradient-premium {
-    background: linear-gradient(135deg, #F5C044 0%, #FF6A3D 50%, #7C5CFF 100%);
+  .text-gradient,
+  .text-gradient-gold,
+  .text-celebration,
+  .text-couture-gold {
+    color: rgb(var(--fg));
+  }
+  .text-plus-gold { color: #F5C044; }
+
+  .neon-hairline,
+  .gold-hairline {
+    border: 1px solid var(--border-hairline);
+    background-color: rgb(var(--ink-900));
   }
 
-  .text-gradient {
-    @apply bg-gradient-to-r from-brand-500 via-brand-400 to-violet-deep bg-clip-text text-transparent;
+  .celebration-canvas,
+  .nightfall-canvas {
+    background: rgb(var(--ink-950));
   }
+  /* Kept so existing markup keeps its stacking; the light sweeps are gone. */
+  .glimmer,
+  .glisten { position: relative; isolation: isolate; }
 
-  .text-gradient-gold {
-    @apply bg-gradient-to-r from-amber-400 via-rose-gold to-amber-300 bg-clip-text text-transparent;
-  }
-
-  /* ─── Gold-hour celebration (the sunset over the night market) ─── */
-
-  /* Signature gradient — hero moments, level-ups, big wins. Molten gold
-     melting through ember into rose and out to the indigo night. */
-  .gradient-celebration {
-    background: linear-gradient(100deg,
-      #FFD98E 0%, #F5A83C 24%, #FF6A3D 50%, #E14FA0 76%, #7C5CFF 100%);
-  }
-
-  /* Animated shimmer text — special moments read as molten metal */
-  .text-celebration {
-    background: linear-gradient(100deg,
-      #FFD98E 0%, #F5C044 22%, #FF8A5C 45%, #E14FA0 70%, #7C5CFF 90%, #FFD98E 100%);
-    background-size: 220% auto;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: goldShimmer 6s linear infinite; /* reuse the shimmer keyframe */
-  }
-
-  /* Hairline frame — gold→ember→violet on night glass */
-  .neon-hairline {
-    border: 1px solid transparent;
-    background:
-      linear-gradient(rgb(var(--ink-900)), rgb(var(--ink-900))) padding-box,
-      linear-gradient(120deg, #F5C044, #FF6A3D 45%, #E14FA0 72%, #7C5CFF) border-box;
-  }
-
-  /* Warm radial washes for celebratory surfaces — lamplight on the night */
-  .celebration-canvas {
+  /* ─── Profile only ───
+     The profile keeps its cover wash, film grain and ringed picture exactly
+     as they were. Nothing outside the profile uses these three. */
+  .profile-wash {
+    --wash: 1;
+    --ink-900: 13 11 24;
     background:
       radial-gradient(90% 70% at 12% 0%, rgb(245 192 68 / calc(0.13 * var(--wash))) 0%, transparent 55%),
       radial-gradient(90% 70% at 88% 6%, rgb(255 106 61 / calc(0.12 * var(--wash))) 0%, transparent 55%),
@@ -361,104 +322,22 @@
       radial-gradient(80% 60% at 30% 90%, rgb(225 79 160 / calc(0.08 * var(--wash))) 0%, transparent 60%),
       linear-gradient(180deg, rgb(var(--ink-900) / var(--wash)) 0%, rgb(var(--ink-950)) 100%);
   }
-
-  /* ─── Shimmer / Glisten — living neon surfaces ───
-     .glimmer = a light sweep that fires the moment you touch/press the element.
-     .glisten = an occasional ambient sparkle sweep (stagger animation-delay to
-                make a group feel like it's randomly catching the light).
-     Both are decorative ::after sweeps: pointer-events-none, clipped to the
-     element's radius, screen-blended so they read as light on the neon color,
-     and fully disabled under reduced-motion. Put them on rounded, overflow-clip
-     surfaces (glass cards, tab pills, buttons, bars). */
-  .glimmer,
-  .glisten {
-    position: relative;
-    isolation: isolate;
-  }
-  .glimmer::after,
-  .glisten::before {
+  .profile-grain::before {
     content: '';
     position: absolute;
     inset: 0;
-    border-radius: inherit;
     pointer-events: none;
-    opacity: 0;
-    z-index: 2;
-    mix-blend-mode: screen;
-    -webkit-mask-image: -webkit-radial-gradient(white, black); /* force clip on iOS Safari */
-    transform: translateX(-140%);
+    z-index: 1;
+    opacity: 0.5;
+    mix-blend-mode: soft-light;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
-  .glimmer::after {
-    background: linear-gradient(115deg,
-      transparent 34%,
-      rgb(var(--fg) / 0.28) 46%,
-      rgb(var(--fg) / 0.55) 50%,
-      rgb(var(--fg) / 0.28) 54%,
-      transparent 66%);
-  }
-  /* touch / press → one quick sweep. :active covers tap on mobile + click-hold,
-     and CSS :active propagates to ancestors, so touching any child of a bar
-     shimmers the whole bar. */
-  .glimmer:active::after {
-    animation: glimmerSweep 0.62s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
-  }
-  .glisten::before {
-    background: linear-gradient(115deg,
-      transparent 42%,
-      rgb(var(--fg) / 0.30) 50%,
-      transparent 58%);
-    animation: glistenSweep 9s ease-in-out infinite;
-  }
-
-  /* .tile-sheen = a slow idle gold pass across the selected gift tile. Lives
-     on its own absolutely-positioned, clipped span so the Plus tag that rides
-     the tile's top edge is never clipped. */
-  .tile-sheen {
-    overflow: hidden;
-    isolation: isolate;
-    -webkit-mask-image: -webkit-radial-gradient(white, black);
-  }
-  .tile-sheen::after {
-    content: '';
-    position: absolute;
-    inset: -30%;
-    background: linear-gradient(115deg,
-      transparent 40%,
-      rgba(255, 217, 142, 0.16) 47%,
-      rgba(245, 192, 68, 0.34) 50%,
-      rgba(255, 217, 142, 0.16) 53%,
-      transparent 60%);
-    mix-blend-mode: screen;
-    transform: translateX(-70%);
-    animation: tileSheen 3.4s cubic-bezier(0.2, 0.7, 0.2, 1) infinite;
-  }
-  @keyframes tileSheen {
-    0%   { transform: translateX(-70%); }
-    40%  { transform: translateX(70%); }
-    100% { transform: translateX(70%); }
-  }
-
-  @keyframes glimmerSweep {
-    0%   { transform: translateX(-140%); opacity: 0; }
-    12%  { opacity: 1; }
-    100% { transform: translateX(140%); opacity: 0; }
-  }
-  /* mostly idle, then a brief glint — the long dwell is what makes it feel random */
-  @keyframes glistenSweep {
-    0%, 86%, 100% { transform: translateX(-140%); opacity: 0; }
-    89%           { opacity: 0.9; }
-    97%           { transform: translateX(140%); opacity: 0; }
-  }
-
-  /* ─── Gold Hour surfaces ─── */
-
-  /* Layered night canvas — the base of every dark surface */
-  .nightfall-canvas {
-    background:
-      radial-gradient(120% 90% at 15% -10%, rgb(245 192 68 / calc(0.11 * var(--wash))) 0%, transparent 55%),
-      radial-gradient(120% 90% at 90% 8%, rgb(124 92 255 / calc(0.13 * var(--wash))) 0%, transparent 55%),
-      radial-gradient(140% 120% at 50% 120%, rgb(255 106 61 / calc(0.08 * var(--wash))) 0%, transparent 60%),
-      linear-gradient(180deg, rgb(var(--ink-900) / var(--wash)) 0%, rgb(var(--ink-950)) 100%);
+  .profile-ring {
+    background: linear-gradient(135deg, #F5C044, #FF6A3D, #7C5CFF, #F5C044);
+    background-size: 300% 300%;
+    animation: ringRotate 3s ease infinite;
+    padding: 2.5px;
+    border-radius: 50%;
   }
 
   /* Editorial display heading — the couture voice. The display face is
@@ -469,19 +348,6 @@
     @apply font-display tracking-editorial;
     font-variation-settings: 'wdth' 85, 'opsz' 48;
     line-height: 0.98;
-  }
-
-  /* Molten-gold hairline text (creator names, tier labels).
-     .text-plus-gold is the Plus alias — SAME gradient, so the wordmark, the
-     badge and every gold label in the app read as one metal. */
-  .text-couture-gold,
-  .text-plus-gold {
-    background: linear-gradient(100deg, #FFE9BE 0%, #F5C044 30%, #FFF3D6 50%, #F5C044 70%, #D99B21 100%);
-    background-size: 200% auto;
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    animation: goldShimmer 5s linear infinite;
   }
 
   /* ─── Be With Me PLUS ───
@@ -505,7 +371,6 @@
   .plus-tile {
     background: linear-gradient(135deg, #FFD98E 0%, #F5C044 55%, #EE9E28 100%);
     color: #2A1804;
-    box-shadow: 0 0 0 1px rgba(255, 217, 142, 0.3) inset;
   }
 
   /* The membership card — a metal card, not a glass panel: gold hairline
@@ -531,17 +396,7 @@
     pointer-events: none;
     z-index: 1;
   }
-  .plus-metal-card::after {
-    content: '';
-    position: absolute;
-    top: -40px;
-    right: -30px;
-    width: 170px;
-    height: 170px;
-    border-radius: 50%;
-    background: radial-gradient(circle, rgba(245,192,68,0.22), transparent 70%);
-    pointer-events: none;
-  }
+  .plus-metal-card::after { content: none; }
 
   /* The gold stage rule — drawn under a Plus member's entrance pill, and the
      divider under the Plus wordmark on the manage page. Decorative: it draws
@@ -551,8 +406,7 @@
     width: 210px;
     max-width: 100%;
     border-radius: 2px;
-    background: linear-gradient(90deg, transparent, #FFD98E 20%, #F5C044 50%, #FFD98E 80%, transparent);
-    box-shadow: 0 0 10px rgba(245, 192, 68, 0.7);
+    background: #F5C044;
     transform-origin: center;
     animation: plusRuleDraw 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s both;
   }
@@ -562,81 +416,14 @@
     100% { transform: scaleX(1); opacity: 1; }
   }
 
-  /* Couture glass — deeper, warmer, gold-hairline framed */
-  .glass-couture {
-    background: linear-gradient(180deg, rgb(var(--fg) / 0.06) 0%, rgb(var(--fg) / 0.02) 100%);
-    @apply backdrop-blur-2xl border border-white/10 rounded-4xl;
-    box-shadow: 0 24px 70px -24px rgb(0 0 0 / var(--deep-shadow)), 0 1px 0 0 rgb(var(--fg) / 0.06) inset;
-  }
-
-  /* Hairline gold divider/frame */
-  .gold-hairline {
-    border: 1px solid transparent;
-    background:
-      linear-gradient(rgb(var(--ink-900)), rgb(var(--ink-900))) padding-box,
-      linear-gradient(120deg, rgba(245,192,68,0.55), rgb(var(--fg) / 0.06) 40%, rgba(124,92,255,0.4)) border-box;
-  }
-
-  /* Primary CTA — MOLTEN GOLD with dark text. The signature move: every
-     other app puts white text on a hot gradient; here the money metal is
-     the button and the ink sits on it. Sheen sweep stays. */
-  .btn-couture {
-    @apply relative overflow-hidden rounded-full px-7 py-3.5 font-bold
-           transition-all duration-300 active:scale-[0.97];
-    color: #2A1804;
-    background: linear-gradient(120deg, #FFD98E 0%, #F5C044 48%, #EE9E28 100%);
-    box-shadow: 0 10px 30px -8px rgba(245,176,68,0.55), 0 0 0 1px rgb(var(--fg) / 0.14) inset;
-  }
-  .btn-couture::after {
-    content: '';
-    @apply absolute inset-0 pointer-events-none;
-    background: linear-gradient(100deg, transparent 20%, rgb(var(--fg) / 0.6) 50%, transparent 80%);
-    transform: translateX(-120%) skewX(-18deg);
-    animation: sheenSweep 5s ease-in-out infinite;
-  }
-  .btn-couture:hover {
-    box-shadow: 0 14px 40px -8px rgba(245,176,68,0.7), 0 0 0 1px rgb(var(--fg) / 0.2) inset;
-  }
-
-  /* Ghost couture CTA — rose-gold hairline on glass */
-  .btn-couture-ghost {
-    @apply relative rounded-full px-7 py-3.5 font-semibold text-white/90
-           backdrop-blur-xl transition-all duration-300 active:scale-[0.97]
-           border border-white/15 hover:border-rose-gold/50 hover:text-white;
-    background: rgb(var(--fg) / 0.04);
-  }
-
-  /* Couture input — dark glass, gold focus */
-  .input-couture {
-    @apply w-full rounded-2xl bg-white/[0.04] border border-white/10 px-4 py-3.5
-           text-white placeholder-white/35 transition-all duration-200
-           focus:outline-none focus:border-rose-gold/50 focus:bg-white/[0.06]
-           focus:ring-1 focus:ring-rose-gold/30;
-  }
-
-  /* Fine-grain film texture overlay (adds analog richness over flat black) */
-  .grain::before {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    z-index: 1;
-    opacity: 0.5;
-    mix-blend-mode: soft-light;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  }
-
   /* ---- Live ring (glowing avatar border) ---- */
 
   .ring-live {
-    @apply ring-2 animate-ring-pulse;
-    --tw-ring-color: rgb(255 48 64 / 1); /* live #FF3040 — set directly to avoid circular @apply */
+    box-shadow: 0 0 0 2px var(--live-dot);
   }
 
   .ring-creator {
-    background: linear-gradient(135deg, #F5C044, #FF6A3D, #7C5CFF, #F5C044);
-    background-size: 300% 300%;
-    animation: ringRotate 3s ease infinite;
+    background: rgb(var(--ink-800));
     padding: 2.5px;
     border-radius: 50%;
   }
@@ -786,15 +573,8 @@ a, button, input, select, textarea, [role="button"] {
   /* Stop the motion, but keep the ELEMENT visible — several of these classes
      sit on real content (avatars in .ring-creator, icons inside .animate-float
      containers), so opacity:0 here would hide content for reduced-motion users. */
-  .animate-aurora,
-  .animate-sheen,
-  .animate-gold-shimmer,
-  .animate-glow-breathe,
-  .animate-float,
-  .text-couture-gold,
-  .text-plus-gold,
   .ring-orbit,
-  .ring-creator {
+  .profile-ring {
     animation: none !important;
   }
   /* The stage rule is decorative, but hiding it would leave a gap under the
@@ -803,19 +583,6 @@ a, button, input, select, textarea, [role="button"] {
     animation: none !important;
     transform: none !important;
     opacity: 1 !important;
-  }
-  /* Purely decorative pseudo-elements — safe to hide entirely. */
-  .btn-couture::after,
-  .grain::before,
-  .glimmer::after,
-  .glisten::before,
-  .tile-sheen::after {
-    animation: none !important;
-    opacity: 0 !important;
-  }
-  .text-couture-gold,
-  .text-plus-gold {
-    background-position: 50% 50%;
   }
   html { scroll-behavior: auto; }
   *,
@@ -827,49 +594,148 @@ a, button, input, select, textarea, [role="button"] {
   }
 }
 
-/* ─── Quiet system (2026-12) ──────────────────────────────────────────────
-   One button shape for the whole app. Gold is the single primary action on
-   a screen; everything else is the quiet fill. Red is live, and only live. */
+/* ─── The Stage (2026-12) ─────────────────────────────────────────────────
+   Gold means "do this": one filled gold button per screen. Red means live.
+   Everything else is flat, dark and quiet. */
 @layer components {
-  .q-btn {
-    @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl
-           text-[14px] font-semibold leading-none whitespace-nowrap select-none
-           transition-[background-color,opacity,transform] duration-150 active:scale-[0.98]
-           disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-300;
+  /* ---- Buttons ----
+     <button class="q-btn q-btn-gold q-btn-lg">Remind me</button>
+     size:  (default 44) | q-btn-lg 52 | q-btn-sm 34 seen, 44 tapped | q-btn-icon 44x44
+     look:  q-btn-gold | q-btn-quiet | q-btn-video (on a picture) | q-btn-live ("End" confirm only)
+     busy:  keep the width, change the label, set aria-busy="true"           */
+  .q-btn,
+  .btn-couture, .btn-primary, .btn-glow,
+  .btn-couture-ghost, .btn-secondary, .btn-ghost {
+    @apply relative inline-flex items-center justify-center gap-2 whitespace-nowrap select-none;
+    min-height: 44px;
+    padding: 0 18px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 20px;
+    transition: transform 90ms var(--ease), opacity 90ms var(--ease), background-color 90ms var(--ease);
   }
-  .q-btn-gold { @apply bg-gold-400 text-black hover:brightness-105; }
-  .q-btn-quiet { @apply bg-white/[0.09] text-white hover:bg-white/[0.14]; }
-  .q-btn-live { @apply bg-live text-paper hover:brightness-110; }
-  .q-btn-line { @apply border border-white/20 text-white hover:bg-white/[0.06]; }
+  /* The older names keep their own padding: screens set their height through it. */
+  .btn-couture, .btn-couture-ghost { padding: 14px 28px; }
+  .btn-primary, .btn-secondary, .btn-glow { padding: 12px 24px; }
+  .btn-ghost { padding: 8px 12px; }
+  .btn-couture, .btn-couture-ghost, .btn-primary, .btn-secondary, .btn-glow { font-size: 16px; line-height: 24px; }
+  .q-btn-lg {
+    min-height: 52px;
+    padding: 0 22px;
+    font-size: 17px;
+    line-height: 22px;
+  }
+  .q-btn-sm { min-height: 34px; padding: 0 15px; }
+  .q-btn-sm::before { content: ''; position: absolute; inset: -5px 0; }
+  .q-btn-icon { width: 44px; height: 44px; padding: 0; flex: none; }
+
+  .q-btn-gold,
+  .btn-couture, .btn-primary, .btn-glow { background: #F5C044; color: var(--on-gold); }
+  .q-btn-quiet,
+  .btn-couture-ghost, .btn-secondary, .btn-ghost { background: rgb(var(--ink-800)); color: rgb(var(--fg)); }
+  .q-btn-video { background: rgb(7 6 14 / .58); color: #fff; }
+  .q-btn-live { background: var(--live-fill); color: #fff; }
+  .q-btn-line { box-shadow: inset 0 0 0 1px var(--border-hairline); color: rgb(var(--fg)); }
+
+  :is(.q-btn, .btn-couture, .btn-primary, .btn-glow, .btn-couture-ghost, .btn-secondary, .btn-ghost):active {
+    transform: scale(.98);
+    opacity: .85;
+  }
+  /* Off is a quiet button with quiet words, never faded gold. A busy button
+     keeps its colour: its label says what is happening. */
+  :is(.q-btn, .btn-couture, .btn-primary, .btn-glow, .btn-couture-ghost, .btn-secondary, .btn-ghost):is(:disabled, [aria-disabled='true']):not([aria-busy='true']) {
+    background: rgb(var(--ink-800));
+    color: var(--text-tertiary);
+    transform: none;
+  }
+  :is(.q-btn, .btn-couture, .btn-primary, .btn-glow, .btn-couture-ghost, .btn-secondary, .btn-ghost):is(:disabled, [aria-disabled='true']) {
+    opacity: 1 !important;
+  }
+  .q-btn[aria-busy='true'] { pointer-events: none; }
 
   /* Top-bar icon action: 44px target, no chrome. */
   .top-action {
-    @apply w-11 h-11 flex items-center justify-center rounded-full text-white
-           transition-opacity active:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-300;
+    @apply w-11 h-11 flex items-center justify-center rounded-full;
+    color: rgb(var(--fg));
+    transition: opacity 90ms var(--ease);
   }
-}
+  .top-action:active { opacity: .6; }
 
-/* By day, gradient "molten" headline words would be pale yellow on white.
-   Outside a pinned night surface they become solid gold ink instead. */
-:root:not(.dark) .text-celebration:not(:where(.dark, .surface-cinema, .bg-black, .plus-metal-card) *),
-:root:not(.dark) .text-gradient-gold:not(:where(.dark, .surface-cinema, .bg-black, .plus-metal-card) *) {
-  background: none;
-  -webkit-text-fill-color: currentColor;
-  color: rgb(var(--gold-300));
-  animation: none;
-}
+  /* ---- Type ---- (sentence case, always) */
+  .t-show, .t-moment, .t-title-input, .t-h1, .t-h2 { font-family: var(--font-display), 'Bricolage Grotesque', Inter, system-ui, sans-serif; }
+  .t-show {           /* start times; sized by <FitText> or the parent */
+    font-weight: 800; font-stretch: 75%; font-variation-settings: 'wdth' 75, 'opsz' 96;
+    letter-spacing: -.03em; line-height: .78; font-variant-numeric: tabular-nums;
+  }
+  .t-moment {         /* "Shawn is live", a big gift */
+    font-size: 72px; line-height: 62px;
+    font-weight: 800; font-stretch: 75%; font-variation-settings: 'wdth' 75, 'opsz' 96; letter-spacing: -.02em;
+  }
+  .t-title-input {    /* the go-live title field */
+    font-size: 54px; line-height: 50px;
+    font-weight: 800; font-stretch: 75%; font-variation-settings: 'wdth' 75, 'opsz' 96; letter-spacing: -.02em;
+  }
+  .t-h1 {             /* one per screen */
+    font-size: 34px; line-height: 36px;
+    font-weight: 750; font-stretch: 84%; font-variation-settings: 'wdth' 84, 'opsz' 34; letter-spacing: -.02em;
+  }
+  .t-h2 {             /* sections, the room sentence */
+    font-size: 22px; line-height: 26px;
+    font-weight: 700; font-stretch: 88%; font-variation-settings: 'wdth' 88, 'opsz' 22; letter-spacing: -.012em;
+  }
+  .t-name { font-size: 17px; line-height: 22px; font-weight: 650; } /* names, row titles */
 
-/* ─── Walkthrough pointer (components/guide) ─── */
-@keyframes guide-ring-pulse {
-  0%, 100% { box-shadow: 0 0 0 0 rgb(245 192 68 / 0.55), 0 0 0 9999px rgb(0 0 0 / 0.28); }
-  50% { box-shadow: 0 0 0 10px rgb(245 192 68 / 0), 0 0 0 9999px rgb(0 0 0 / 0.28); }
+  /* ---- Scrims ---- the only gradients over a picture. Bottom only when
+     text sits on the picture. */
+  .scrim-top, .scrim-bottom { position: absolute; left: 0; right: 0; pointer-events: none; }
+  .scrim-top {
+    top: 0; height: 200px;
+    background: linear-gradient(rgb(7 6 14 / .64) 0, rgb(7 6 14 / .58) 46%, rgb(7 6 14 / .38) 65%, rgb(7 6 14 / .14) 85%, rgb(7 6 14 / 0));
+  }
+  .scrim-bottom {
+    bottom: 0; height: 240px;
+    background: linear-gradient(rgb(7 6 14 / 0), rgb(7 6 14 / .58) 48%, rgb(7 6 14 / .7));
+  }
+
+  /* The clock's colon: two square blocks, not the font's round dots. */
+  .clock-colon {
+    display: inline-block; width: .15em; height: .5em; margin: 0 .045em 0 .06em; vertical-align: .06em;
+    background:
+      linear-gradient(currentColor, currentColor) top / 100% .15em no-repeat,
+      linear-gradient(currentColor, currentColor) bottom / 100% .15em no-repeat;
+  }
+
+  /* Someone arrives on the picture's edge. */
+  .face-rise { animation: faceRise 280ms var(--ease) both; }
+  .face-fall { animation: faceFall 180ms var(--ease) both; }
 }
-@keyframes guide-bob-down { 0%, 100% { translate: 0 -5px; } 50% { translate: 0 3px; } }
-@keyframes guide-bob-up { 0%, 100% { translate: 0 5px; } 50% { translate: 0 -3px; } }
-.guide-ring { animation: guide-ring-pulse 1.4s ease-in-out infinite; }
-.guide-bob-down { animation: guide-bob-down 0.9s ease-in-out infinite; }
-.guide-bob-up { animation: guide-bob-up 0.9s ease-in-out infinite; }
+@keyframes faceRise { from { transform: translateY(100%); } to { transform: none; } }
+@keyframes faceFall { from { transform: none; } to { transform: translateY(100%); } }
+@keyframes stageFade { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .guide-ring { animation: none; box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.28); }
-  .guide-bob-down, .guide-bob-up { animation: none; }
+  .face-rise { animation: stageFade 120ms linear both !important; }
+  .face-fall { animation: stageFade 120ms linear reverse both !important; }
 }
+
+/* Unlayered, so these win over leftover utilities on older screens. */
+.uppercase, [class*='tracking-[0.'], .tracking-wide, .tracking-wider, .tracking-widest {
+  text-transform: none !important;
+  letter-spacing: normal !important;
+}
+/* Gradient text would be dark on dark now that gradients are flat. */
+.bg-clip-text.text-transparent { background: none; color: rgb(var(--fg)); }
+/* Panels that leaned on blur to be readable are solid now. */
+[class*='backdrop-blur']:is([class*=' bg-white/5'], [class^='bg-white/5'], [class*=' bg-white/10'], [class^='bg-white/10'], [class*=' bg-white/[0.0'], [class^='bg-white/[0.0']) {
+  background-color: rgb(var(--ink-900) / .92);
+}
+/* Temporary aliases for the renamed `ground` colour (packages own the uses). */
+.bg-base { background-color: var(--bg-base); }
+.from-base {
+  --tw-gradient-from: var(--bg-base) var(--tw-gradient-from-position);
+  --tw-gradient-to: rgb(7 6 14 / 0) var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
+}
+
+/* ─── Walkthrough pointer (components/guide): still, not pulsing ─── */
+.guide-ring { box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.28); }

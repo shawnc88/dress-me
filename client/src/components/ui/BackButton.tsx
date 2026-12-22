@@ -12,7 +12,7 @@ export function BackButton({ fallback = '/' }: { fallback?: string }) {
       type="button"
       onClick={() => goBack(fallback)}
       aria-label="Back"
-      className="fixed left-3 z-40 flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-ink-950/60 text-white backdrop-blur-xl active:opacity-60 transition-opacity no-select"
+      className="fixed left-3 z-40 flex h-11 w-11 items-center justify-center rounded-full bg-[rgb(7_6_14/.58)] text-[#fff] active:opacity-60 transition-opacity no-select"
       style={{ top: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
     >
       <ChevronLeft className="h-5 w-5" />
