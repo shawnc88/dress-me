@@ -1,26 +1,18 @@
 import Head from 'next/head';
-import dynamic from 'next/dynamic';
+import { useRouter } from 'next/router';
+import { useEffect } from 'react';
 
-const ReelFeed = dynamic(
-  () => import('@/features/reels/ReelFeed').then(m => m.ReelFeed),
-  {
-    ssr: false,
-    // Branded skeleton instead of a blank black frame while the chunk loads.
-    loading: () => (
-      <div className="fixed inset-0 celebration-canvas flex items-center justify-center">
-        <div className="h-9 w-9 rounded-full border-2 border-white/25 border-t-transparent animate-spin" />
-      </div>
-    ),
-  }
-);
-
-export default function ReelsPage() {
+/** Clips are on Home. The address stays, so old links keep working. */
+export default function ReelsRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    if (router.isReady) router.replace({ pathname: '/', query: router.query });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [router.isReady]);
   return (
     <>
-      <Head>
-        <title>Reels - Be With Me</title>
-      </Head>
-      <ReelFeed />
+      <Head><title>Be With Me</title></Head>
+      <main className="min-h-[100dvh] bg-ground" />
     </>
   );
 }

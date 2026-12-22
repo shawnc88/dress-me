@@ -1,131 +1,116 @@
-import { useState, useEffect, useRef } from 'react';
-import { motion } from 'framer-motion';
-import { X, Send } from 'lucide-react';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+import { useState, useEffect } from 'react';
+import { useRouter } from 'next/router';
+import { ArrowUp } from 'lucide-react';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { Face } from '@/components/ui/Face';
+import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { apiFetch } from '@/utils/api';
+import { getStoredUser } from '@/utils/authUser';
 
 interface Comment {
   id: string;
   content: string;
   createdAt: string;
-  user: { id: string; username: string; displayName: string; avatarUrl?: string } | null;
+  user: { id: string; username: string; displayName: string; avatarUrl?: string | null } | null;
 }
 
 interface ReelCommentsProps {
+  open: boolean;
   reelId: string;
   onClose: () => void;
+  /** One more comment on this clip, written here. */
+  onAdded?: () => void;
 }
 
-export function ReelComments({ reelId, onClose }: ReelCommentsProps) {
-  const [comments, setComments] = useState<Comment[]>([]);
+/** What people wrote under a clip, and a field to answer. */
+export function ReelComments({ open, reelId, onClose, onAdded }: ReelCommentsProps) {
+  const router = useRouter();
+  const [comments, setComments] = useState<Comment[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tries, setTries] = useState(0);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState(false);
+  const [signedIn, setSignedIn] = useState(true);
 
   useEffect(() => {
-    fetch(`${API_URL}/api/reels/${reelId}/comments`)
-      .then(r => r.ok ? r.json() : null)
-      .then(data => { if (data?.comments) setComments(data.comments); })
-      .catch(() => {});
-  }, [reelId]);
+    if (!open) return;
+    let live = true;
+    setSignedIn(!!localStorage.getItem('token'));
+    setFailed(false);
+    apiFetch<{ comments: Comment[] }>(`/api/reels/${reelId}/comments`)
+      .then((d) => { if (live) setComments(d.comments || []); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [open, reelId, tries]);
+  useEffect(() => { setComments(null); setText(''); setError(false); }, [reelId]);
 
-  async function handleSend() {
-    if (!text.trim() || sending) return;
-    const token = localStorage.getItem('token');
-    if (!token) return;
+  async function send() {
+    const content = text.trim();
+    if (!content || sending) return;
     setSending(true);
+    setError(false);
     try {
-      const res = await fetch(`${API_URL}/api/reels/${reelId}/comment`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ content: text.trim() }),
-      });
-      const data = await res.json();
-      if (data?.comment) {
-        const user = JSON.parse(localStorage.getItem('user') || '{}');
-        setComments(prev => [{ ...data.comment, user }, ...prev]);
-        setText('');
-      }
-    } catch {}
-    setSending(false);
+      const { comment } = await apiFetch<{ comment: Comment }>(`/api/reels/${reelId}/comment`, { method: 'POST', body: JSON.stringify({ content }) });
+      setComments((prev) => [{ ...comment, user: getStoredUser() as Comment['user'] }, ...(prev ?? [])]);
+      setText('');
+      onAdded?.();
+    } catch {
+      setError(true); // the words stay in the field
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
-    <motion.div
-      initial={{ y: '100%' }}
-      animate={{ y: 0 }}
-      exit={{ y: '100%' }}
-      className="fixed bottom-0 left-0 right-0 z-[9999] backdrop-blur-2xl bg-white/5 border-t border-white/10 rounded-t-3xl max-h-[60vh] flex flex-col"
-      style={{ boxShadow: '0 -8px 40px rgba(0,0,0,0.6)' }}
-    >
-      {/* Neon hairline accent at top of sheet */}
-      <div className="pointer-events-none absolute top-0 inset-x-8 h-px bg-gradient-to-r from-brand-500/40 via-accent-violet/40 to-accent-cyan/40 rounded-full" aria-hidden />
-
-      {/* Drag handle */}
-      <div className="w-10 h-1 bg-white/15 rounded-full mx-auto mt-3 mb-1" aria-hidden />
-
-      {/* Header */}
-      <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/5">
-        <h3 className="text-white text-sm font-bold">{comments.length} Comments</h3>
-        <button
-          onClick={onClose}
-          className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center glimmer overflow-hidden"
-          aria-label="Close comments"
-        >
-          <X className="w-4 h-4 text-white" />
-        </button>
-      </div>
-
-      {/* Comments list */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
-        {comments.length === 0 && (
-          <p className="text-center text-decorative text-sm py-8">No comments yet — be the first to say something!</p>
-        )}
-        {comments.map(c => (
-          <div key={c.id} className="flex gap-2.5">
-            <div className="w-8 h-8 rounded-full overflow-hidden bg-white/10 flex-shrink-0">
-              {c.user?.avatarUrl ? (
-                <img src={c.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-tertiary">
-                  {c.user?.displayName?.charAt(0) || '?'}
+    <GlassBottomSheet open={open} onClose={onClose} title="Comments" maxHeight="70vh">
+      <div className="min-h-[168px]">
+        {failed && !comments ? (
+          <EmptyLine title="Comments didn't load." action={{ label: 'Try again', onClick: () => setTries((n) => n + 1) }} className="!pt-3" />
+        ) : comments?.length === 0 ? (
+          <EmptyLine title="No comments yet" className="!pt-3" />
+        ) : (
+          <ul className="pb-3 pt-1">
+            {(comments ?? []).map((c) => (
+              <li key={c.id} className="flex gap-3 py-2">
+                <Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={36} />
+                <div className="min-w-0 flex-1">
+                  <p className="text-body">
+                    <span className="font-[650] text-primary">{c.user?.displayName || 'Someone'}</span>{' '}
+                    <span className="text-label font-normal text-tertiary">{new Date(c.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
+                  </p>
+                  <p className="break-words text-chat text-primary">{c.content}</p>
                 </div>
-              )}
-            </div>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="text-brand-300 text-xs font-semibold">@{c.user?.username || 'user'}</span>
-                <span className="text-white/20 text-[11px]">
-                  {new Date(c.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-                </span>
-              </div>
-              <p className="text-primary text-sm mt-0.5">{c.content}</p>
-            </div>
-          </div>
-        ))}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
-      {/* Input */}
-      <div className="px-4 py-3 border-t border-white/5 safe-area-pb">
-        <div className="flex items-center gap-2">
-          <input
-            ref={inputRef}
-            value={text}
-            onChange={e => setText(e.target.value)}
-            onKeyDown={e => e.key === 'Enter' && handleSend()}
-            placeholder="Say something..."
-            className="flex-1 px-4 py-2.5 rounded-full bg-white/5 border border-white/10 text-white text-sm placeholder-white/30 focus:outline-none focus:ring-1 focus:ring-brand-500/50"
-          />
-          <button
-            onClick={handleSend}
-            disabled={!text.trim() || sending}
-            className="w-10 h-10 rounded-full bg-brand-500 flex items-center justify-center disabled:opacity-30 glimmer overflow-hidden shadow-glow-sm"
-            aria-label="Send comment"
-          >
-            <Send className="w-4 h-4 text-white" />
-          </button>
-        </div>
+      <div className="sticky bottom-0 bg-ink-900 pt-2">
+        {error && <p id="comment-error" role="alert" className="pb-2 text-body text-secondary">Comment didn&apos;t send. Try again.</p>}
+        {signedIn ? (
+          <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
+            <label htmlFor="comment" className="sr-only">Your comment</label>
+            <input
+              id="comment"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Say something"
+              autoComplete="off"
+              enterKeyHint="send"
+              maxLength={500}
+              aria-describedby={error ? 'comment-error' : undefined}
+              className="h-12 min-w-0 flex-1 rounded-full bg-ink-950 px-[18px] text-chat text-primary placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-gold-400"
+            />
+            <button type="submit" disabled={!text.trim()} aria-busy={sending || undefined} aria-label={sending ? 'Sending' : 'Send comment'} className="q-btn q-btn-gold !h-12 !w-12 flex-none !p-0">
+              <ArrowUp aria-hidden size={22} strokeWidth={2.2} />
+            </button>
+          </form>
+        ) : (
+          <button type="button" onClick={() => router.push('/auth/login')} className="q-btn q-btn-lg q-btn-quiet w-full">Sign in to comment</button>
+        )}
       </div>
-    </motion.div>
+    </GlassBottomSheet>
   );
 }

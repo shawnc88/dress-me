@@ -1,32 +1,33 @@
 /**
- * /replay/[id] — one show, after the fact.
+ * /replay/[id]: one show, after the fact.
  *
- * The replay keeps the room's two jobs: watch, and pay the person you're
- * watching. The player is the same Mux player the reels use (dynamic, ssr
- * false, with a plain <video> fallback for a direct file), and the Gift button
- * opens the off-stage sheet with surface 'replay' — so a gift sent here lands
- * on the gift wall right below it, exactly as it would on the profile.
+ * The picture fills the stage with the player's own controls. Beneath it: whose
+ * show it was, when, and a way to thank them. The gift button opens the
+ * off-stage sheet with surface 'replay', so a gift sent here lands on the gift
+ * wall below it, exactly as it would on the profile.
  *
- * Contract: GET /api/streams/:id/replay → { replayUrl, stream, creator, giftWall }.
- *   403 PLUS_REQUIRED → the paywall, sourced 'replay'
- *   404              → "that replay isn't here", never an error shelf
+ * Contract: GET /api/streams/:id/replay -> { replayUrl, stream, creator, giftWall }.
+ *   403 PLUS_REQUIRED -> the paywall, sourced 'replay'
+ *   404               -> "This recording isn't here"
  */
 import { useEffect, useMemo, useState } from 'react';
 import { goBack } from '@/lib/back';
 import Head from 'next/head';
-import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
-import { motion, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, Gift, Lock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import GiftWall from '@/components/gift/GiftWall';
-import { Portrait } from '@/components/gift/primitives';
-import { ReplayGlyph } from '@/components/plus/PlusGlyphs';
+import { ClipApron, ClipMoreSheet, Note, muxStill, shareLink } from '@/components/home/ClipApron';
+import { Stage } from '@/components/stage/Stage';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { ReportSheet } from '@/components/ui/ReportSheet';
+import { Row } from '@/components/ui/Row';
+import { firstName, wasLiveLabel } from '@/lib/shows';
 import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { getGift } from '@/lib/liveEffects/catalog';
 import { trackPlusPromptShown } from '@/lib/analytics';
-import { endedLabel } from '@/lib/replays';
+import { getStoredUser } from '@/utils/authUser';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
 
@@ -75,19 +76,22 @@ function normalize(body: unknown): ReplayPayload | null {
 
 export default function ReplayPage() {
   const router = useRouter();
-  const reduce = useReducedMotion();
   const id = typeof router.query.id === 'string' ? router.query.id : '';
   const { plus, plusPurchasable } = usePlus();
 
   const [data, setData] = useState<ReplayPayload | null>(null);
-  const [state, setState] = useState<'loading' | 'ready' | 'locked' | 'missing'>('loading');
-  const [showGift, setShowGift] = useState(false);
+  const [state, setState] = useState<'loading' | 'ready' | 'locked' | 'missing' | 'failed'>('loading');
+  const [tries, setTries] = useState(0);
+  const [sheet, setSheet] = useState<'gift' | 'more' | 'report' | null>(null);
+  const [wall, setWall] = useState(false);
+  const [wide, setWide] = useState(false);
   const [wallKey, setWallKey] = useState(0);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
     if (!router.isReady || !id) return;
     let alive = true;
+    setState('loading');
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     fetch(`${API_URL}/api/streams/${encodeURIComponent(id)}/replay`, {
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
@@ -95,15 +99,15 @@ export default function ReplayPage() {
       .then(async (res) => {
         if (!alive) return;
         if (res.status === 403) { setState('locked'); return; }
-        if (!res.ok) { setState('missing'); return; }
+        if (!res.ok) { setState(res.status >= 500 ? 'failed' : 'missing'); return; }
         const payload = normalize(await res.json().catch(() => null));
         if (!payload) { setState('missing'); return; }
         setData(payload);
         setState('ready');
       })
-      .catch(() => { if (alive) setState('missing'); });
+      .catch(() => { if (alive) setState('failed'); });
     return () => { alive = false; };
-  }, [router.isReady, id]);
+  }, [router.isReady, id, tries]);
 
   useEffect(() => {
     if (state === 'locked') trackPlusPromptShown('replay', { surface: 'replay_player' });
@@ -134,162 +138,140 @@ export default function ReplayPage() {
     [data?.replayUrl, data?.muxPlaybackId],
   );
   const creatorUser = data?.creatorUserId || creatorUserId;
-  const giftable = !!(data?.creatorId && creatorUser);
+  const own = !!creatorUser && getStoredUser()?.id === creatorUser;
+  const giftable = !!(data?.creatorId && creatorUser) && !own;
+  const label = data?.endedAt ? wasLiveLabel(data.endedAt) : 'Recording';
+  const still = muxStill(playbackId);
+  const back = () => goBack(data?.creatorUsername ? `/profile/${data.creatorUsername}` : '/');
+  const measure = (e: any) => {
+    const v = e?.currentTarget?.shadowRoot?.querySelector?.('video') || e?.currentTarget;
+    if (v?.videoWidth && v?.videoHeight) setWide(v.videoWidth > v.videoHeight);
+  };
+
+  if (!data || state !== 'ready') {
+    return (
+      <>
+        <Head><title>Recording · Be With Me</title></Head>
+        <main className="mx-auto min-h-[100dvh] max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+          <button type="button" onClick={back} aria-label="Back" className="top-action -ml-2.5">
+            <ChevronLeft aria-hidden className="h-[26px] w-[26px]" strokeWidth={1.9} />
+          </button>
+          {state === 'locked' && (
+            <EmptyLine
+              title="Shows older than 14 days are part of Plus"
+              detail="Newer ones are free for everyone. With Plus, this one plays right now."
+              action={plusPurchasable && !plus ? { label: 'Join Plus, $7.99 a month', gold: true, onClick: () => openPlusPaywall('replay') } : undefined}
+            />
+          )}
+          {state === 'missing' && <EmptyLine title="This recording isn't here" detail="It may have been taken down." action={{ label: 'Go back', onClick: back }} />}
+          {state === 'failed' && <EmptyLine title="The recording didn't load." action={{ label: 'Try again', onClick: () => setTries((n) => n + 1) }} />}
+        </main>
+      </>
+    );
+  }
 
   return (
     <>
-      <Head><title>{data ? `${data.title} · replay` : 'Replay'} · Be With Me</title></Head>
-
-      <div className="min-h-screen bg-base surface-cinema pb-28">
-        {/* Back — over the player, where a full-bleed video expects it */}
-        <div
-          className="absolute left-0 right-0 z-30 px-4"
-          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
-        >
-          <button
-            onClick={() => goBack(data?.creatorUsername ? `/profile/${data.creatorUsername}` : '/')}
-            aria-label="Back"
-            className="flex h-11 w-11 min-h-[44px] items-center justify-center rounded-full border border-white/10 bg-ink-950/60 text-white backdrop-blur-xl"
-          >
-            <ChevronLeft className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* ─── The player ─── */}
-        <div className="relative aspect-[9/16] max-h-[76vh] w-full overflow-hidden bg-black">
-          {state === 'ready' && playbackId ? (
-            <MuxPlayer
-              playbackId={playbackId}
-              streamType="on-demand"
-              playsInline
-              autoPlay={false}
-              style={{ width: '100%', height: '100%', objectFit: 'contain' } as any}
-              primaryColor="#F5C044"
-            />
-          ) : state === 'ready' && data?.replayUrl ? (
-            <video
-              src={data.replayUrl}
-              controls
-              playsInline
-              preload="metadata"
-              className="h-full w-full object-contain"
-            />
-          ) : (
-            <div
-              className="flex h-full w-full flex-col items-center justify-center px-8 text-center"
-              style={{
-                background:
-                  'radial-gradient(70% 50% at 50% 0%,rgba(245,192,68,0.16),transparent 60%),linear-gradient(180deg,#1E1935,#07060E)',
-              }}
-            >
-              {state === 'loading' ? (
-                <span className="h-6 w-6 animate-spin rounded-full border-2 border-gold-400 border-t-transparent" aria-label="Loading" />
-              ) : state === 'locked' ? (
-                <>
-                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-gold-400/15 text-gold-300">
-                    <Lock className="h-5 w-5" aria-hidden />
-                  </span>
-                  <p className="mt-3 text-[15px] font-bold text-white">
-                    Replays older than 14 days are part of Plus
-                  </p>
-                  <p className="mt-1 max-w-[32ch] text-[12px] leading-relaxed text-tertiary">
-                    Recent shows are free for everyone. Join Plus and the older ones, this one included, play right now.
-                  </p>
-                  {plusPurchasable && !plus && (
-                    <motion.button
-                      whileTap={reduce ? undefined : { scale: 0.97 }}
-                      onClick={() => openPlusPaywall('replay')}
-                      className="glimmer btn-couture no-select mt-4 min-h-[48px] overflow-hidden px-6 text-[14px]"
-                    >
-                      Join Plus · $7.99/mo
-                    </motion.button>
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="text-white/20"><ReplayGlyph size={30} /></span>
-                  <p className="mt-3 text-[15px] font-bold text-white">That replay isn&apos;t here</p>
-                  <p className="mt-1 text-[12px] text-tertiary">It may have been taken down.</p>
-                  <button type="button" onClick={() => goBack('/')} className="mt-4 min-h-[44px] text-[13px] font-bold text-gold-300">
-                    Go back
-                  </button>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* ─── Who + what + the gift ─── */}
-        {data && (
-          <div className="mx-auto max-w-[630px] px-4">
-            <div className="mt-3.5 flex items-start gap-3">
-              <Link href={data.creatorUsername ? `/profile/${data.creatorUsername}` : '/replays'} className="shrink-0">
-                <Portrait src={data.creatorAvatarUrl} size={40} accent="#F5C044" ring />
-              </Link>
-              <div className="min-w-0 flex-1">
-                <h1 className="line-clamp-2 text-[17px] font-extrabold leading-tight tracking-[-0.01em] text-white">
-                  {data.title}
-                </h1>
-                <p className="mt-0.5 truncate text-[12px] text-tertiary">
-                  {data.creatorName}
-                  {endedLabel(data.endedAt) ? ` · ${endedLabel(data.endedAt)}` : ''}
-                </p>
-              </div>
-              {giftable && (
-                <motion.button
-                  whileTap={reduce ? undefined : { scale: 0.95 }}
-                  onClick={() => setShowGift(true)}
-                  className="glimmer btn-couture no-select flex min-h-[44px] shrink-0 items-center gap-1.5 overflow-hidden !px-4 text-[13px]"
-                >
-                  <Gift className="h-4 w-4" aria-hidden />
-                  Gift
-                </motion.button>
-              )}
-            </div>
-
-            <p className="mt-2.5 text-[11px] leading-relaxed text-tertiary">
-              A gift here lands the second {data.creatorName.split(/\s+/)[0]} looks — and shows on the wall now.
-            </p>
-
-            {/* ─── The wall, right under the show it belongs to ─── */}
-            {data.creatorUsername && (
-              <div className="mt-4">
-                <GiftWall
-                  username={data.creatorUsername}
-                  creatorName={data.creatorName}
-                  refreshKey={wallKey}
-                  onGift={() => setShowGift(true)}
-                />
-              </div>
-            )}
+      <Head><title>{`${data.title} · ${label} · Be With Me`}</title></Head>
+      <Stage
+        mode={wall ? 'gifts' : 'watch'}
+        largest="watch"
+        contain={wide}
+        focusY={0.35}
+        top={
+          <div className="-mx-2.5 flex items-center text-[#fff]">
+            <button type="button" onClick={back} aria-label="Back" className="top-action flex-none !text-[#fff]">
+              <ChevronLeft aria-hidden className="h-[26px] w-[26px]" strokeWidth={1.9} />
+            </button>
+            <p className="t-name">{label}</p>
           </div>
-        )}
-
-        {toast && (
-          <div
-            role="status"
-            className="pointer-events-none fixed bottom-24 left-1/2 z-40 -translate-x-1/2 rounded-full border border-gold-400/35 bg-ink-950/90 px-4 py-2 text-[13px] font-semibold text-gold-400 backdrop-blur-xl"
-          >
-            {toast}
-          </div>
-        )}
-
-        {data && giftable && (
-          <OffStageGiftSheet
-            open={showGift}
-            onClose={() => setShowGift(false)}
-            creatorId={data.creatorId as string}
-            creatorUserId={creatorUser as string}
-            creatorName={data.creatorName}
-            creatorAvatarUrl={data.creatorAvatarUrl}
-            surface="replay"
-            onSent={({ giftType }) => {
-              setWallKey((k) => k + 1);
-              setToast(`You sent a ${getGift(giftType).label}`);
-            }}
+        }
+        media={playbackId ? (
+          <MuxPlayer
+            playbackId={playbackId}
+            streamType="on-demand"
+            playsInline
+            autoPlay={false}
+            poster={still || undefined}
+            onLoadedMetadata={measure}
+            style={{ width: '100%', height: '100%', '--media-object-fit': wide ? 'contain' : 'cover', '--media-background-color': 'transparent' } as any}
+            primaryColor="#F7F5FA"
+            accentColor="#F5C044"
           />
+        ) : (
+          <video src={data.replayUrl || undefined} controls playsInline preload="metadata" onLoadedMetadata={measure} />
         )}
-      </div>
+        apron={wall ? (
+          <>
+            <div className="-mr-3 flex flex-none items-center justify-between pt-2.5">
+              <h2 className="t-h2">Gifts for {firstName(data.creatorName)}</h2>
+              <button type="button" onClick={() => setWall(false)} aria-label="Close gifts" className="top-action"><X aria-hidden className="h-6 w-6" strokeWidth={1.9} /></button>
+            </div>
+            <div className="scrollbar-hide min-h-0 flex-1 overflow-y-auto pb-3">
+              {data.creatorUsername && <GiftWall username={data.creatorUsername} creatorName={data.creatorName} refreshKey={wallKey} />}
+            </div>
+            {giftable && (
+              <button type="button" onClick={() => setSheet('gift')} className="q-btn q-btn-lg q-btn-gold w-full flex-none" style={{ marginBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}>
+                Send {firstName(data.creatorName)} a gift
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <ClipApron
+              name={data.title}
+              username={data.creatorUsername || ''}
+              face={data.creatorName}
+              avatarUrl={data.creatorAvatarUrl}
+              line={data.creatorName}
+              action={giftable ? <button type="button" onClick={() => setSheet('gift')} className="q-btn q-btn-gold mr-1 flex-none !px-4">Gift</button> : undefined}
+              onShare={async () => { if (await shareLink(`${data.creatorName}: ${data.title}`, `https://bewithme.live/replay/${id}`)) setToast('Link copied'); }}
+              onMore={() => setSheet('more')}
+            />
+            {/* On a short phone the picture takes this line; the wall is in More too. */}
+            <button type="button" onClick={() => setWall(true)} className="hidden min-h-[52px] items-center border-t border-hairline text-left text-body text-secondary active:opacity-60 [@media(min-height:760px)]:flex">
+              Gifts {firstName(data.creatorName)} got this week
+              <ChevronRight aria-hidden className="ml-auto h-5 w-5 text-tertiary" strokeWidth={1.9} />
+            </button>
+          </>
+        )}
+      />
+
+      <ClipMoreSheet
+        open={sheet === 'more'}
+        onClose={() => setSheet(null)}
+        name={data.creatorName}
+        username={data.creatorUsername || ''}
+        title={data.title}
+        caption={label}
+        onReport={() => setSheet('report')}
+      >
+        <Row title={`Gifts ${firstName(data.creatorName)} got this week`} onClick={() => { setSheet(null); setWall(true); }} />
+      </ClipMoreSheet>
+      <ReportSheet
+        open={sheet === 'report'}
+        onClose={() => setSheet(null)}
+        targetCreatorId={data.creatorId || undefined}
+        targetStreamId={id}
+        targetName={data.creatorUsername || undefined}
+        onBlocked={() => router.replace('/')}
+      />
+      {giftable && (
+        <OffStageGiftSheet
+          open={sheet === 'gift'}
+          onClose={() => setSheet(null)}
+          creatorId={data.creatorId as string}
+          creatorUserId={creatorUser as string}
+          creatorName={data.creatorName}
+          creatorAvatarUrl={data.creatorAvatarUrl}
+          surface="replay"
+          onSent={({ giftType }) => {
+            setWallKey((k) => k + 1);
+            setToast(`You sent a ${getGift(giftType).label}`);
+          }}
+        />
+      )}
+      <Note>{toast || null}</Note>
     </>
   );
 }
