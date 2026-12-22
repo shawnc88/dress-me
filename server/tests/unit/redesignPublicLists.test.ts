@@ -313,9 +313,19 @@ describe('a members-only show, seen from outside', () => {
           expect(out.status, tail).toBe(200);
           expect(JSON.stringify(out.body), kind + tail).not.toContain('PLAYME');
         }
-      for (const tail of ['', '/status', '/diagnostics'])
-        expect(JSON.stringify((await call(`/api/streams/${show.id}${tail}`, 'ok')).body), kind + tail).toContain('PLAYME');
+      const own = async (tail: string) => JSON.stringify((await call(`/api/streams/${show.id}${tail}`, 'ok')).body);
+      expect(await own(''), kind).toContain('PLAYME');
+      // These two never say how to play it, whoever asks.
+      for (const tail of ['/status', '/diagnostics']) expect(await own(tail), kind + tail).not.toContain('PLAYME');
     }
+  });
+  it('the live drop-down follows the same rule', async () => {
+    for (const s of h.db.stream) if (s.status === 'LIVE') s.muxPlaybackId = 'PLAYME';
+    const preview = async (id: string) => (await call(`/api/streams/${id}/preview`, 'fan')).body;
+    expect(await preview('ok_live')).toMatchObject({ show: true, url: expect.stringContaining('PLAYME') });
+    expect(await preview('ok_live_PREMIUM')).toEqual({ show: true, reason: null, url: null });
+    for (const id of ['blk_live', 'blkr_live']) expect(await preview(id)).toEqual({ show: false, reason: 'blocked', url: null });
+    expect((await call('/api/streams/ok_live/preview')).status).toBe(401);
   });
 });
 
