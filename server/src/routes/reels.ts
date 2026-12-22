@@ -6,7 +6,7 @@ import { AppError } from '../middleware/error';
 import { createMuxUpload, getMuxUploadStatus, getMuxAssetPlaybackId, isMuxConfigured } from '../services/streaming/mux';
 import { logger } from '../utils/logger';
 import { notifyReelLike, notifyReelComment } from '../services/notifications';
-import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
+import { getBlockedCreatorIds, getBlockedUserIds, getHiddenCreatorIds } from '../utils/moderation';
 
 export const reelRouter = Router();
 
@@ -175,6 +175,7 @@ reelRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next: N
   try {
     const reel = await prisma.reel.findUnique({ where: { id: req.params.id } });
     if (!reel) throw new AppError(404, 'Reel not found');
+    if ((await getBlockedCreatorIds(req.user?.userId)).has(reel.creatorId)) throw new AppError(404, 'Reel not found');
 
     const creatorProfile = await prisma.creatorProfile.findUnique({
       where: { id: reel.creatorId },
@@ -318,25 +319,31 @@ reelRouter.post('/:id/comment', authenticate, async (req: Request, res: Response
 });
 
 // GET /api/reels/:id/comments — Get comments
-reelRouter.get('/:id/comments', async (req: Request, res: Response, next: NextFunction) => {
+reelRouter.get('/:id/comments', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const comments = await prisma.reelComment.findMany({
-      where: { reelId: req.params.id },
+    const blocked = [...(await getBlockedUserIds(req.user?.userId))];
+    const rows = await prisma.reelComment.findMany({
+      where: { reelId: req.params.id, userId: { notIn: blocked } },
       orderBy: { createdAt: 'desc' },
       take: 50,
     });
 
-    const userIds = [...new Set(comments.map(c => c.userId))];
+    const userIds = [...new Set(rows.map(c => c.userId))];
     const users = await prisma.user.findMany({
-      where: { id: { in: userIds } },
+      where: {
+        id: { in: userIds },
+        username: { not: { startsWith: 'deleted_' } },
+        // A hidden account still sees what it wrote itself.
+        OR: [{ hiddenFromPublic: false }, ...(req.user ? [{ id: req.user.userId }] : [])],
+      },
       select: { id: true, username: true, displayName: true, avatarUrl: true },
     });
     const userMap = new Map(users.map(u => [u.id, u]));
 
-    const enriched = comments.map(c => ({
-      ...c,
-      user: userMap.get(c.userId) || null,
-    }));
+    const enriched = rows.flatMap(c => {
+      const user = userMap.get(c.userId);
+      return user ? [{ ...c, user }] : [];
+    });
 
     res.json({ comments: enriched });
   } catch (err) {

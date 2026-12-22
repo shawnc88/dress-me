@@ -7,6 +7,7 @@ import { createMuxLiveStream, completeMuxStream, disableMuxStream, getMuxStreamS
 import { isLivekitConfigured, startRtmpEgress, verifyPublisherTracks, stopEgress, deleteRoom } from '../services/streaming/livekit';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { rollRecurringShow } from '../services/recurrence';
+import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
 import { getActiveFanSubGrant } from '../services/fanGrants';
@@ -32,7 +33,7 @@ const createStreamSchema = z.object({
  * creator's payout handle, balance and earnings, none of which belong in a
  * public response.
  */
-function publicStream<T extends Record<string, any>>(stream: T) {
+export function publicStream<T extends Record<string, any>>(stream: T) {
   const { muxStreamKey, muxStreamId, livekitEgressId, creator, ...rest } = stream;
   return {
     ...rest,
@@ -49,6 +50,12 @@ function publicStream<T extends Record<string, any>>(stream: T) {
       : undefined,
   };
 }
+
+/** The creator fields a public list may carry: never keys, payout details, balance or earnings. */
+export const publicCreatorSelect = {
+  id: true, userId: true, category: true, isLive: true, isOnboarded: true, socialLinks: true, createdAt: true,
+  user: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+} as const;
 
 type Viewer = { userId: string; role?: string } | undefined;
 
@@ -102,12 +109,13 @@ const stillOnAir = new Map<string, number>();
 async function endStaleStreams() {
   const now = Date.now();
   const stale = await prisma.stream.findMany({
-    where: { status: 'LIVE', startedAt: { lt: new Date(now - 2 * 60 * 60 * 1000) }, viewerCount: 0 },
-    select: { id: true, muxStreamId: true },
+    where: { status: 'LIVE', startedAt: { lt: new Date(now - 2 * 60 * 60 * 1000) } },
+    select: { id: true, muxStreamId: true, creator: { select: { userId: true } } },
     take: 20,
   });
   for (const s of stale) {
     if ((stillOnAir.get(s.id) ?? 0) > now) continue;
+    if (await countWatching(s.id, s.creator.userId)) continue;
     if (s.muxStreamId && isMuxConfigured()) {
       const onAir = await getMuxStreamStatus(s.muxStreamId).then((m) => m.status === 'active').catch(() => false);
       if (onAir) { stillOnAir.set(s.id, now + 5 * 60_000); continue; }
@@ -177,8 +185,10 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
     const hasAccess = await canWatchStream(req.user, stream);
 
     if (!hasAccess) {
-      // Return stream metadata without playback info
-      const { muxPlaybackId, ...safeStream } = publicStream(stream);
+      // The show's page without anything that plays it: the live playback id,
+      // the recording's address, or a still made from either.
+      const { muxPlaybackId, replayUrl, thumbnailUrl, ...rest } = publicStream(stream);
+      const safeStream = { ...rest, thumbnailUrl: /mux\.com/.test(thumbnailUrl ?? '') ? null : thumbnailUrl };
       return res.json({ stream: safeStream, playbackUrl: null, tokens: null });
     }
 
@@ -317,7 +327,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
     const stream = await prisma.stream.findUnique({
       where: { id: req.params.id },
       select: {
-        muxStreamId: true, muxPlaybackId: true, status: true, ingestMode: true,
+        muxStreamId: true, muxPlaybackId: true, status: true, ingestMode: true, streamType: true, creatorId: true,
         creator: { select: { userId: true } },
       },
     });
@@ -335,7 +345,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
     res.json({
       streamStatus: stream.status,
       muxStatus,
-      playbackId: stream.muxPlaybackId,
+      playbackId: (await canWatchStream(req.user, stream)) ? stream.muxPlaybackId : null,
       isPlayable: muxStatus === 'active',
     });
   } catch (err) {
@@ -344,7 +354,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
 });
 
 // GET /api/streams/:id/diagnostics — Lightweight stream diagnostics
-streamRouter.get('/:id/diagnostics', async (req: Request, res: Response, next: NextFunction) => {
+streamRouter.get('/:id/diagnostics', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const stream = await prisma.stream.findUnique({
       where: { id: req.params.id },
@@ -359,9 +369,13 @@ streamRouter.get('/:id/diagnostics', async (req: Request, res: Response, next: N
         startedAt: true,
         viewerCount: true,
         peakViewers: true,
+        streamType: true,
+        creatorId: true,
+        creator: { select: { userId: true } },
       },
     });
     if (!stream) throw new AppError(404, 'Stream not found');
+    await assertNotBlocked(req.user, stream.creator.userId);
 
     let muxStatus: string | null = null;
     if (stream.muxStreamId && isMuxConfigured()) {
@@ -382,7 +396,7 @@ streamRouter.get('/:id/diagnostics', async (req: Request, res: Response, next: N
       ingestMode: stream.ingestMode,
       hasEgress: !!stream.livekitEgressId,
       hasRoom: !!stream.livekitRoomName,
-      playbackId: stream.muxPlaybackId,
+      playbackId: (await canWatchStream(req.user, stream)) ? stream.muxPlaybackId : null,
       uptimeSeconds,
       viewerCount: stream.viewerCount,
       peakViewers: stream.peakViewers,
@@ -488,7 +502,9 @@ streamRouter.post(
             logger.error(`Stream ${sid}: missing tracks — audio=${trackInfo.hasAudio}, video=${trackInfo.hasVideo}`);
             return res.status(400).json({
               error: {
-                message: `Cannot start stream: ${!trackInfo.hasAudio ? 'audio' : 'video'} track not published. Please check your mic/camera permissions.`,
+                message: !trackInfo.hasAudio
+                  ? "We can't hear your mic. Check it's allowed, then try again."
+                  : "We can't see your camera. Check it's allowed, then try again.",
               },
             });
           }
@@ -503,7 +519,7 @@ streamRouter.post(
         } catch (err: any) {
           logger.error(`Stream ${sid}: EGRESS FAILED — ${err.message}`, { stack: err.stack });
           return res.status(500).json({
-            error: { message: `Failed to start stream egress: ${err.message}` },
+            error: { message: "Your show didn't start. Try again in a moment." },
           });
         }
       }

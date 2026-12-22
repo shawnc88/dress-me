@@ -239,10 +239,18 @@ export function setupChatSocket(io: SocketServer) {
     socket.on('chat-sync', async (streamId: string) => {
       if (!streamId) return;
       try {
-        if (!(await openRoom(user, streamId))) return;
+        const room = await openRoom(user, streamId);
+        if (!room) return;
         const blocked = await getBlockedUserIds(user.userId);
         const recentMessages = await prisma.chatMessage.findMany({
-          where: { streamId, isDeleted: false, userId: { notIn: [...blocked] } },
+          where: {
+            streamId,
+            isDeleted: false,
+            userId: { notIn: [...blocked] },
+            // Hidden accounts are never listed in a room. Their own lines and
+            // the host's stay.
+            user: { OR: [{ hiddenFromPublic: false }, { id: user.userId }, { creatorProfile: { id: room.creatorId } }] },
+          },
           orderBy: { createdAt: 'desc' },
           take: 50,
           include: {

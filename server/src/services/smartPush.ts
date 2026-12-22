@@ -118,7 +118,7 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
   let sent = 0;
   for (const userId of recipients) {
     if (await shouldSend(userId, 'creator_live')) {
-      const title = fans.has(userId) ? `${creatorName} is LIVE!` : `${creatorName} just went live`;
+      const title = fans.has(userId) ? `${creatorName} is live` : `${creatorName} just went live`;
       const body = streamTitle;
       await sendPushToUser(userId, { title, body, url: `/stream/${streamId}` });
       // In-app bell row too — push permission is optional, the bell is not.

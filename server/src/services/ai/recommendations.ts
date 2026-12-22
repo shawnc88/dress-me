@@ -1,27 +1,20 @@
 import { prisma } from '../../utils/prisma';
+import { getBlockedCreatorIds } from '../../utils/moderation';
+import { publicCreatorSelect, publicStream } from '../../routes/streams';
 
 export async function getRecommendedStreams(userId: string, limit = 10) {
-  // Get user's subscription tier for content gating
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    include: { subscription: true },
-  });
-
-  // PLUS is the platform membership, not a content-access tier — stream
-  // access is gated by fanSubscription (streams.ts:97), never by this table.
-  const tierOrder: Record<string, number> = { BASIC: 1, PREMIUM: 2, ELITE: 3, PLUS: 1 };
-  const userTier = user?.subscription?.tier || 'BASIC';
-  const accessLevel = tierOrder[userTier] || 1;
-
-  // Allowed stream types based on tier
-  const allowedTypes = ['PUBLIC'];
-  if (accessLevel >= 1) allowedTypes.push('PREMIUM');
-  if (accessLevel >= 3) allowedTypes.push('ELITE');
+  // Open shows only: a members-only one is found on its creator's page. Raw
+  // rows carry stream keys and payout details, so they go through publicStream.
+  const open = {
+    streamType: 'PUBLIC' as const,
+    creatorId: { notIn: [...(await getBlockedCreatorIds(userId))] },
+    creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
+  };
 
   // Fetch live streams first (highest priority), then scheduled, then recent archived
   const [liveStreams, scheduledStreams, recentArchived] = await Promise.all([
     prisma.stream.findMany({
-      where: { status: 'LIVE', streamType: { in: allowedTypes as any } },
+      where: { status: 'LIVE', ...open },
       include: {
         creator: {
           include: { user: { select: { username: true, displayName: true, avatarUrl: true } } },
@@ -33,7 +26,7 @@ export async function getRecommendedStreams(userId: string, limit = 10) {
     prisma.stream.findMany({
       where: {
         status: 'SCHEDULED',
-        streamType: { in: allowedTypes as any },
+        ...open,
         scheduledFor: { gte: new Date() },
       },
       include: {
@@ -47,7 +40,7 @@ export async function getRecommendedStreams(userId: string, limit = 10) {
     prisma.stream.findMany({
       where: {
         status: 'ARCHIVED',
-        streamType: { in: allowedTypes as any },
+        ...open,
         replayUrl: { not: null },
       },
       include: {
@@ -71,18 +64,22 @@ export async function getRecommendedStreams(userId: string, limit = 10) {
     }
   }
 
-  return result;
+  return result.map(publicStream);
 }
 
-export async function getTrendingCreators(limit = 10) {
+export async function getTrendingCreators(limit = 10, viewerId?: string) {
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   const creators = await prisma.creatorProfile.findMany({
     // Public "top creators" list: hidden accounts never appear, and a creator
     // tile needs a real portrait (a letter avatar reads as a bot).
-    where: { user: { hiddenFromPublic: false, avatarUrl: { not: null } } },
-    include: {
-      user: { select: { username: true, displayName: true, avatarUrl: true } },
+    where: {
+      id: { notIn: [...(await getBlockedCreatorIds(viewerId))] },
+      user: { hiddenFromPublic: false, avatarUrl: { not: null }, username: { not: { startsWith: 'deleted_' } } },
+    },
+    select: {
+      ...publicCreatorSelect,
+      totalEarnings: true, // for the score only, dropped below
       streams: {
         where: { createdAt: { gte: thirtyDaysAgo } },
         select: { peakViewers: true, viewerCount: true },
@@ -102,7 +99,7 @@ export async function getTrendingCreators(limit = 10) {
 
   scored.sort((a, b) => b.score - a.score);
 
-  return scored.slice(0, limit).map(({ score, streams, _count, ...rest }) => ({
+  return scored.slice(0, limit).map(({ score, streams, _count, totalEarnings, ...rest }) => ({
     ...rest,
     recentStreams: streams.length,
     totalStreams: _count.streams,

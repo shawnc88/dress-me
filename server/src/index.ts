@@ -59,6 +59,7 @@ import { recoverOpenPools } from './services/pools';
 import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
+import { sweepViewerCounts } from './services/presence';
 import rateLimit from 'express-rate-limit';
 import { logger } from './utils/logger';
 
@@ -301,6 +302,9 @@ httpServer.listen(env.PORT, () => {
     // Missed weekly shows roll themselves forward, RSVPs intact
     bumpMissedRecurringShows().catch(() => {});
   }, 5 * 60 * 1000);
+
+  // People who close the app without leaving drop out of the viewer counts.
+  setInterval(() => { sweepViewerCounts().catch(() => {}); }, 15 * 1000);
 
   // Gifted-Plus clock: the 2nd..Nth monthly drop of a multi-month gift, the
   // monthly drop a YEARLY member is owed between invoices, the 90-day expiry

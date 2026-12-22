@@ -41,18 +41,24 @@ export async function notifyNewFollower(userId: string, followerName: string) {
   return createNotification({
     userId,
     type: 'new_follower',
-    title: 'New Follower',
+    title: 'New follower',
     body: `${followerName} started following you`,
     data: { followerName },
   });
+}
+
+/** "halo_takeover" reads "Halo takeover". */
+function aGift(giftType: string): string {
+  const words = giftType.replace(/_/g, ' ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 export async function notifyGiftReceived(creatorUserId: string, senderName: string, giftType: string, threads: number) {
   return createNotification({
     userId: creatorUserId,
     type: 'gift_received',
-    title: 'Gift Received!',
-    body: `${senderName} sent you a ${giftType} (${threads} threads)`,
+    title: `${senderName} sent you a gift`,
+    body: `${aGift(giftType)}, ${threads.toLocaleString('en-US')} ${threads === 1 ? 'thread' : 'threads'}`,
     data: { senderName, giftType, threads },
   });
 }
@@ -61,8 +67,8 @@ export async function notifyStreamLive(followerId: string, creatorName: string, 
   return createNotification({
     userId: followerId,
     type: 'stream_live',
-    title: `${creatorName} is Live!`,
-    body: `${creatorName} just went live. Tune in now!`,
+    title: `${creatorName} is live`,
+    body: 'Tap to join the room.',
     data: { creatorName, streamId },
   });
 }
@@ -71,7 +77,7 @@ export async function notifyComment(postOwnerId: string, commenterName: string, 
   return createNotification({
     userId: postOwnerId,
     type: 'new_comment',
-    title: 'New Comment',
+    title: 'New comment',
     body: `${commenterName} commented on your post`,
     data: { commenterName, postId },
   });
@@ -81,7 +87,7 @@ export async function notifyPostLike(postOwnerId: string, likerName: string, pos
   return createNotification({
     userId: postOwnerId,
     type: 'post_like',
-    title: 'New Like',
+    title: 'New like',
     body: `${likerName} liked your post`,
     data: { likerName, postId },
   });
@@ -91,8 +97,8 @@ export async function notifyReelLike(reelOwnerId: string, likerName: string, ree
   return createNotification({
     userId: reelOwnerId,
     type: 'post_like',
-    title: 'New Like',
-    body: `${likerName} liked your reel`,
+    title: 'New like',
+    body: `${likerName} liked your clip`,
     data: { likerName, reelId },
   });
 }
@@ -101,8 +107,8 @@ export async function notifyReelComment(reelOwnerId: string, commenterName: stri
   return createNotification({
     userId: reelOwnerId,
     type: 'new_comment',
-    title: 'New Comment',
-    body: `${commenterName} commented on your reel`,
+    title: 'New comment',
+    body: `${commenterName} commented on your clip`,
     data: { commenterName, reelId },
   });
 }

@@ -1,5 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { authenticate, requireRole } from '../middleware/auth';
+import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { getRecommendedStreams, getTrendingCreators } from '../services/ai/recommendations';
 import { predictChurnRisk } from '../services/ai/churn';
 
@@ -17,10 +17,10 @@ recommendationRouter.get('/streams', authenticate, async (req: Request, res: Res
 });
 
 // Get trending creators
-recommendationRouter.get('/creators', async (req: Request, res: Response, next: NextFunction) => {
+recommendationRouter.get('/creators', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const limit = Number(req.query.limit) || 10;
-    const creators = await getTrendingCreators(limit);
+    const creators = await getTrendingCreators(limit, req.user?.userId);
     res.json({ creators });
   } catch (err) {
     next(err);

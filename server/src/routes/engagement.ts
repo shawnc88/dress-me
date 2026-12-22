@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
@@ -7,29 +8,39 @@ import { threadsToCents } from '../utils/revenue';
 import { getViewerFlair } from '../services/viewerFlair';
 import { AppError } from '../middleware/error';
 import { getBlockedUserIds } from '../utils/moderation';
+import { STALE_MS, countWatching, syncViewerCount, whoIsHere } from '../services/presence';
 import { assertNotBlocked, canWatchStream } from './streams';
 
 export const engagementRouter = Router();
 
-/** A viewer who has not pinged for this long is no longer in the room. */
-const STALE_MS = 45_000;
 const MAX_PEOPLE = 30;
 
 // ─── VIEWER PRESENCE ─────────────────────────────────────────────
 
+// Joining is open to visitors, and the count it feeds is shown as fact.
+const joinLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req as Request).user?.userId ?? ipKeyGenerator(req.ip ?? ''),
+  message: { error: { message: 'Too many tries. Wait a minute, then join again.' } },
+});
+
 // POST /api/engagement/:streamId/join — Viewer joins stream
-engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
+engagementRouter.post('/:streamId/join', optionalAuth, joinLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const streamId = req.params.streamId;
 
     const userId = req.user?.userId || null;
-    if (userId) {
-      const target = await prisma.stream.findUnique({
-        where: { id: streamId },
-        select: { creator: { select: { userId: true } } },
-      });
-      if (target) await assertNotBlocked(req.user, target.creator.userId);
-    }
+    const stream = await prisma.stream.findUnique({
+      where: { id: streamId },
+      select: { status: true, streamType: true, creatorId: true, creator: { select: { userId: true } } },
+    });
+    if (!stream) throw new AppError(404, 'Stream not found');
+    await assertNotBlocked(req.user, stream.creator.userId);
+    if (!(await canWatchStream(req.user, stream))) throw new AppError(403, 'Members only');
+    if (stream.status !== 'LIVE') throw new AppError(409, 'This show is not live');
     const guestToken = !userId ? `guest_${Date.now()}_${Math.random().toString(36).slice(2)}` : null;
 
     const session = await prisma.viewerSession.create({
@@ -41,27 +52,17 @@ engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res:
         lastSeenAt: new Date(),
       },
     });
-
-    // Update stream viewer count
-    await prisma.stream.update({
-      where: { id: streamId },
-      data: { viewerCount: { increment: 1 } },
-    }).catch(() => {});
+    await syncViewerCount(streamId).catch(() => {});
 
     // Track engagement event + emit realtime viewer:joined to creator's stream room
     if (userId) {
-      const [stream, user] = await Promise.all([
-        prisma.stream.findUnique({ where: { id: streamId }, select: { creatorId: true } }),
-        prisma.user.findUnique({
-          where: { id: userId },
-          select: { id: true, username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true },
-        }),
-      ]);
-      if (stream) {
-        await prisma.feedEvent.create({
-          data: { userId, creatorId: stream.creatorId, streamId, event: 'view_join' },
-        }).catch(() => {});
-      }
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, username: true, displayName: true, avatarUrl: true, hiddenFromPublic: true },
+      });
+      await prisma.feedEvent.create({
+        data: { userId, creatorId: stream.creatorId, streamId, event: 'view_join' },
+      }).catch(() => {});
       // A hidden account comes in quietly, and nobody is told about someone
       // they blocked (or who blocked them).
       if (user && !user.hiddenFromPublic) {
@@ -70,8 +71,8 @@ engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res:
         // Tier-aware entrance effects: a VIP/Inner Circle viewer gets a
         // flashier arrival. Additive fields — existing clients ignore them.
         const [tier, flair] = await Promise.all([
-          stream ? getSubscriptionBadge(userId, stream.creatorId) : null,
-          stream ? getViewerFlair(userId, stream.creatorId) : { level: 0, club: false, plus: false },
+          getSubscriptionBadge(userId, stream.creatorId),
+          getViewerFlair(userId, stream.creatorId),
         ]);
         const io = req.app.locals.io;
         io?.to(`stream:${streamId}`).except([...blocked].map((id) => `user:${id}`)).emit('viewer:joined', {
@@ -123,6 +124,7 @@ engagementRouter.post('/:streamId/ping', optionalAuth, async (req: Request, res:
       where: { id: session.id, leftAt: null },
       data: { lastSeenAt: new Date(), isActive: true },
     });
+    if (!session.isActive) await syncViewerCount(req.params.streamId).catch(() => {});
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -133,7 +135,7 @@ engagementRouter.post('/:streamId/ping', optionalAuth, async (req: Request, res:
 engagementRouter.post('/:streamId/leave', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const session = await ownSession(req);
-    // Only the call that actually ends the session takes one off the count.
+    // Only the call that actually ends the session announces it.
     const ended = await prisma.viewerSession.updateMany({
       where: { id: session.id, isActive: true },
       data: { isActive: false, leftAt: new Date() },
@@ -144,13 +146,19 @@ engagementRouter.post('/:streamId/leave', optionalAuth, async (req: Request, res
       return res.json({ ok: true });
     }
 
-    await prisma.stream.updateMany({
-      where: { id: req.params.streamId, viewerCount: { gt: 0 } },
-      data: { viewerCount: { decrement: 1 } },
-    }).catch(() => {});
+    await syncViewerCount(req.params.streamId).catch(() => {});
 
-    // Emit viewer:left so creator's UI can update
-    if (session.userId) {
+    // Emit viewer:left so creator's UI can update, unless they are still here
+    // on another screen.
+    const stillHere = session.userId
+      ? await prisma.viewerSession.count({
+          where: {
+            streamId: session.streamId, userId: session.userId, isActive: true,
+            lastSeenAt: { gte: new Date(Date.now() - STALE_MS) },
+          },
+        })
+      : 0;
+    if (session.userId && !stillHere) {
       const io = req.app.locals.io;
       io?.to(`stream:${req.params.streamId}`).emit('viewer:left', {
         streamId: req.params.streamId,
@@ -181,16 +189,11 @@ engagementRouter.get('/:streamId/people', optionalAuth, async (req: Request, res
     await assertNotBlocked(req.user, stream.creator.userId);
     if (!(await canWatchStream(req.user, stream))) throw new AppError(403, 'Members only');
 
-    const sessions = await prisma.viewerSession.findMany({
-      where: { streamId, isActive: true, lastSeenAt: { gte: new Date(Date.now() - STALE_MS) } },
-      orderBy: { joinedAt: 'asc' },
-      select: { userId: true },
-    });
-    const guests = sessions.filter((s) => !s.userId).length;
-    const blocked = await getBlockedUserIds(req.user?.userId);
-    const ids = [...new Set(sessions.flatMap((s) => s.userId ?? []))].filter(
-      (id) => id !== stream.creator.userId && !blocked.has(id),
-    );
+    const [{ userIds, guests }, blocked] = await Promise.all([
+      whoIsHere(streamId, stream.creator.userId),
+      getBlockedUserIds(req.user?.userId),
+    ]);
+    const ids = userIds.filter((id) => !blocked.has(id));
     const users = ids.length
       ? await prisma.user.findMany({
           where: { id: { in: ids }, hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } },
@@ -209,40 +212,7 @@ engagementRouter.get('/:streamId/people', optionalAuth, async (req: Request, res
 // GET /api/engagement/:streamId/viewer-count — Live viewer count
 engagementRouter.get('/:streamId/viewer-count', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // Clean up stale sessions (lastSeenAt > 45 seconds ago)
-    const staleThreshold = new Date(Date.now() - STALE_MS);
-    await prisma.viewerSession.updateMany({
-      where: {
-        streamId: req.params.streamId,
-        isActive: true,
-        lastSeenAt: { lt: staleThreshold },
-      },
-      // leftAt stays empty: they may still ping their way back.
-      data: { isActive: false },
-    });
-
-    const count = await prisma.viewerSession.count({
-      where: { streamId: req.params.streamId, isActive: true },
-    });
-
-    // Sync stream.viewerCount
-    await prisma.stream.update({
-      where: { id: req.params.streamId },
-      data: { viewerCount: count },
-    }).catch(() => {});
-
-    // Update peak viewers
-    const stream = await prisma.stream.findUnique({
-      where: { id: req.params.streamId },
-      select: { peakViewers: true },
-    });
-    if (stream && count > stream.peakViewers) {
-      await prisma.stream.update({
-        where: { id: req.params.streamId },
-        data: { peakViewers: count },
-      }).catch(() => {});
-    }
-
+    const count = await syncViewerCount(req.params.streamId);
     res.json({ count });
   } catch (err) {
     next(err);
@@ -345,12 +315,13 @@ engagementRouter.get('/:streamId/metrics', async (req: Request, res: Response, n
   try {
     const streamId = req.params.streamId;
 
-    const [stream, viewerCount, events, giftAgg] = await Promise.all([
-      prisma.stream.findUnique({
-        where: { id: streamId },
-        select: { viewerCount: true, peakViewers: true, creatorId: true },
-      }),
-      prisma.viewerSession.count({ where: { streamId, isActive: true } }),
+    const stream = await prisma.stream.findUnique({
+      where: { id: streamId },
+      select: { peakViewers: true, creator: { select: { userId: true } } },
+    });
+    if (!stream) throw new AppError(404, 'Stream not found');
+    const [viewerCount, events, giftAgg] = await Promise.all([
+      countWatching(streamId, stream.creator.userId),
       prisma.feedEvent.groupBy({
         by: ['event'],
         where: { streamId },
@@ -386,7 +357,7 @@ engagementRouter.get('/:streamId/metrics', async (req: Request, res: Response, n
     res.json({
       metrics: {
         currentViewers: viewerCount,
-        peakViewers: stream?.peakViewers || 0,
+        peakViewers: Math.max(stream.peakViewers, viewerCount),
         likes,
         comments,
         gifts: giftCount,
