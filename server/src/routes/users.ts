@@ -231,7 +231,8 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     // the recording's address).
     const endedShows = creatorId
       ? await prisma.stream.findMany({
-          where: { creatorId, status: 'ENDED', replayUrl: { not: null } },
+          // Members-only shows never lend their stills to a public page.
+          where: { creatorId, status: 'ENDED', streamType: 'PUBLIC', replayUrl: { not: null } },
           orderBy: { endedAt: 'desc' },
           take: 18,
           select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },
