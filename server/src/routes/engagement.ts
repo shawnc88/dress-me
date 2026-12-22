@@ -9,7 +9,7 @@ import { getViewerFlair } from '../services/viewerFlair';
 import { AppError } from '../middleware/error';
 import { getBlockedUserIds } from '../utils/moderation';
 import { STALE_MS, countWatching, syncViewerCount, whoIsHere } from '../services/presence';
-import { assertNotBlocked, canWatchStream } from './streams';
+import { assertNotBlocked, canWatchStream } from '../services/streamAccess';
 
 export const engagementRouter = Router();
 
@@ -39,7 +39,7 @@ engagementRouter.post('/:streamId/join', optionalAuth, joinLimiter, async (req: 
     });
     if (!stream) throw new AppError(404, 'Stream not found');
     await assertNotBlocked(req.user, stream.creator.userId);
-    if (!(await canWatchStream(req.user, stream))) throw new AppError(403, 'Members only');
+    if (!(await canWatchStream(stream, req.user))) throw new AppError(403, 'Members only');
     if (stream.status !== 'LIVE') throw new AppError(409, 'This show is not live');
     const guestToken = !userId ? `guest_${Date.now()}_${Math.random().toString(36).slice(2)}` : null;
 
@@ -187,7 +187,7 @@ engagementRouter.get('/:streamId/people', optionalAuth, async (req: Request, res
     });
     if (!stream) throw new AppError(404, 'Stream not found');
     await assertNotBlocked(req.user, stream.creator.userId);
-    if (!(await canWatchStream(req.user, stream))) throw new AppError(403, 'Members only');
+    if (!(await canWatchStream(stream, req.user))) throw new AppError(403, 'Members only');
 
     const [{ userIds, guests }, blocked] = await Promise.all([
       whoIsHere(streamId, stream.creator.userId),

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Mic, MicOff, MoreHorizontal, SwitchCamera, X } from 'lucide-react';
 import { RoomChat } from '@/components/chat/RoomChat';
 import { RoomComposer } from '@/components/chat/RoomComposer';
@@ -75,6 +76,12 @@ export interface SuiteActions {
   join: () => void;
   close: () => void;
 }
+
+/**
+ * Off until guests join the broadcast itself. Today the camera room is a separate
+ * LiveKit room that is never sent out: going there takes the host off air.
+ */
+const GUESTS_ON_CAMERA = false;
 
 interface HostRoomProps {
   pub: Publisher;
@@ -250,8 +257,9 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
         <div className="border-t border-hairline">
           <SwitchRow title="Camera" on={!pub.cameraOff} disabled={!pub.cameraReady} onToggle={pub.toggleCamera} />
           <Row title={note || 'Send the link'} onClick={share} />
-          {live && <Row title="Bring people on camera" detail={suite.open ? 'Open now' : 'Up to 3 people join you on video.'} onClick={() => setSheet('camera')} />}
-          {live && <Row title="See it as a viewer" onClick={() => window.open(`/stream/${id}`, '_blank')} />}
+          {GUESTS_ON_CAMERA && live && <Row title="Bring people on camera" detail={suite.open ? 'Open now' : 'Up to 3 people join you on video.'} onClick={() => setSheet('camera')} />}
+          {/* In the app this opens the browser, and the phone then stops the camera. */}
+          {live && !Capacitor.isNativePlatform() && <Row title="See it as a viewer" onClick={() => window.open(`/stream/${id}`, '_blank')} />}
         </div>
       </GlassBottomSheet>
 

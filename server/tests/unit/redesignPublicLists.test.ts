@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
     Object.entries(where).every(([k, cond]: [string, any]) => {
       if (cond === undefined) return true;
       if (k === 'OR') return cond.some((w: any) => match(row, w));
+      if (k === 'AND') return cond.every((w: any) => match(row, w));
       if (k === 'NOT') return cond.every((w: any) => !match(row, w));
       if (k.includes('_')) return match(row, cond); // compound unique key
       const nested = cond && typeof cond === 'object' && !(cond instanceof Date) && !Object.keys(cond).some((o) => OPS.includes(o));
@@ -187,6 +188,31 @@ describe('members-only shows in the list', () => {
   });
 });
 
+describe('who else finds a show in the list', () => {
+  const list = async (status: string, as: string) => ids((await call(`/api/streams?status=${status}`, as)).body.streams);
+  it('staff see members-only shows, but no hidden accounts', async () => {
+    const seen = await list('LIVE', 'staff');
+    expect(seen).toEqual(expect.arrayContaining(['ok_live', 'ok_live_ELITE', 'ok_live_PREMIUM', 'ok_live_PRIVATE']));
+    expect(seen).not.toContain('hid_live');
+  });
+  it('a hidden creator finds their own booked show, and nobody else does', async () => {
+    expect(await list('SCHEDULED', 'hid')).toContain('hid_soon');
+    for (const who of ['ok', 'staff']) expect(await list('SCHEDULED', who)).not.toContain('hid_soon');
+  });
+});
+
+describe('going live, asked twice', () => {
+  const go = (id: string) => call(`/api/streams/${id}/live`, 'ok', {});
+  it('leaves a show that is on air on air, and still starts a booked one', async () => {
+    const status = (id: string) => h.db.stream.find((s) => s.id === id).status;
+    expect((await go('ok_live')).body.stream).toMatchObject({ id: 'ok_live', status: 'LIVE' });
+    expect(status('ok_live')).toBe('LIVE');
+    expect((await go('ok_soon')).status).toBe(200);
+    expect(status('ok_soon')).toBe('SCHEDULED');
+    expect((await call('/api/streams/ok_live/live', 'dee', {})).status).toBe(403);
+  });
+});
+
 describe('a show nobody ended', () => {
   it('is closed after 2 hours with nobody in it', async () => {
     const show = h.db.stream.find((s) => s.id === 'ok_live');
@@ -313,9 +339,19 @@ describe('a members-only show, seen from outside', () => {
           expect(out.status, tail).toBe(200);
           expect(JSON.stringify(out.body), kind + tail).not.toContain('PLAYME');
         }
-      for (const tail of ['', '/status', '/diagnostics'])
-        expect(JSON.stringify((await call(`/api/streams/${show.id}${tail}`, 'ok')).body), kind + tail).toContain('PLAYME');
+      const own = async (tail: string) => JSON.stringify((await call(`/api/streams/${show.id}${tail}`, 'ok')).body);
+      expect(await own(''), kind).toContain('PLAYME');
+      // These two never say how to play it, whoever asks.
+      for (const tail of ['/status', '/diagnostics']) expect(await own(tail), kind + tail).not.toContain('PLAYME');
     }
+  });
+  it('the live drop-down follows the same rule', async () => {
+    for (const s of h.db.stream) if (s.status === 'LIVE') s.muxPlaybackId = 'PLAYME';
+    const preview = async (id: string) => (await call(`/api/streams/${id}/preview`, 'fan')).body;
+    expect(await preview('ok_live')).toMatchObject({ show: true, url: expect.stringContaining('PLAYME') });
+    expect(await preview('ok_live_PREMIUM')).toEqual({ show: true, reason: null, url: null });
+    for (const id of ['blk_live', 'blkr_live']) expect(await preview(id)).toEqual({ show: false, reason: 'blocked', url: null });
+    expect((await call('/api/streams/ok_live/preview')).status).toBe(401);
   });
 });
 

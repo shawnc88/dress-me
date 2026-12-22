@@ -1,6 +1,16 @@
 import { prisma } from '../utils/prisma';
 import { sendPushToUser } from './pushNotifications';
 
+/**
+ * Realtime copy for anyone with the app open: the banner shows at once instead
+ * of on its next poll. Lazy import avoids a cycle with index.ts.
+ */
+export function emitNotifications(rows: { userId: string }[]): void {
+  import('../index')
+    .then(({ io }) => rows.forEach((row) => io.to(`user:${row.userId}`).emit('notification:new', row)))
+    .catch(() => {});
+}
+
 export async function createNotification(params: {
   userId: string;
   type: string;
@@ -20,21 +30,15 @@ export async function createNotification(params: {
     },
   });
 
-  // Send browser push notification (non-blocking)
-  sendPushToUser(params.userId, {
-    title: params.title,
-    body: params.body,
-    icon: '/icon-192.png',
-    url: params.url || '/',
-  }).catch(() => {});
-
-  // Realtime copy for anyone with the app open: the banner shows at once
-  // instead of on its next poll. Lazy import avoids a cycle with index.ts.
-  import('../index')
-    .then(({ io }) => io.to(`user:${params.userId}`).emit('notification:new', notification))
-    .catch(() => {});
+  deliverNotification(notification, params.url);
 
   return notification;
+}
+
+/** Phone push and open apps, for a row that is already saved. Non-blocking. */
+export function deliverNotification(row: { userId: string; title: string; body: string }, url = '/'): void {
+  sendPushToUser(row.userId, { title: row.title, body: row.body, icon: '/icon-192.png', url }).catch(() => {});
+  emitNotifications([row]);
 }
 
 export async function notifyNewFollower(userId: string, followerName: string) {

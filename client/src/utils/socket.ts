@@ -21,7 +21,7 @@ export function connectSocket(token: string): Socket {
     auth: { token },
     transports: ['websocket', 'polling'],
     reconnection: true,
-    reconnectionAttempts: 10,
+    reconnectionAttempts: Infinity, // a phone can be away for longer than any fixed count
     reconnectionDelay: 1000,
     reconnectionDelayMax: 10000,
   });

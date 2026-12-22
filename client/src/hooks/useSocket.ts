@@ -43,7 +43,8 @@ export function useStreamSocket(streamId: string | undefined, token: string | nu
     };
     const onGiftReceived = (data: any) => {
       addMessage({
-        id: `gift-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        // The saved id, so the history sent on reconnect doesn't repeat it.
+        id: data.id || `gift-${Date.now()}-${Math.random().toString(36).slice(2)}`,
         type: 'gift',
         username: data.senderUsername || 'unknown',
         displayName: data.sender,

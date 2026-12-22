@@ -111,6 +111,14 @@ export default function GoLive() {
     const read = async () => {
       try {
         const data = await apiFetch<{ streamStatus: string }>(`/api/streams/${streamId}/status`);
+        // The show ended without this screen: the broadcast was gone too long,
+        // or it was ended elsewhere. Nobody can come in, so don't stay on air.
+        if (data.streamStatus === 'ENDED' || data.streamStatus === 'ARCHIVED') {
+          endedRef.current = true; // leaving the camera reports back; there is nothing left to end
+          setSuiteOpen(false);
+          setStep('ended');
+          return;
+        }
         setStreamStatus(data.streamStatus);
       } catch {}
     };

@@ -10,6 +10,7 @@ import { AppleIapError, verifyAppleNotification, verifyAppleTransaction } from '
 import { handleAppleNotification, issueAppleToken, restoreAppleTransaction, type EventOutcome } from '../services/appleEvents';
 import { handleStripeWebhook } from '../services/stripeEvents';
 import { getActiveFanSubGrant } from '../services/fanGrants';
+import { publicCreatorSelect } from './streams';
 
 export const fanSubscriptionRouter = Router();
 
@@ -37,7 +38,7 @@ fanSubscriptionRouter.get(
       const creatorIds = [...new Set(subs.map(s => s.creatorId))];
       const creators = await prisma.creatorProfile.findMany({
         where: { id: { in: creatorIds } },
-        include: { user: { select: { displayName: true, username: true, avatarUrl: true } } },
+        select: publicCreatorSelect,
       });
       const creatorMap = Object.fromEntries(creators.map(c => [c.id, c]));
 

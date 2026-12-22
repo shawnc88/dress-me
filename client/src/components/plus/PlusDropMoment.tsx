@@ -21,6 +21,7 @@ import { CURRENCY } from '@/lib/currency';
 import { NumberRoller } from '@/components/ui/NumberRoller';
 import { PortraitSilhouette } from '@/components/plus/PlusGlyphs';
 import { PLUS_DROP_EVENT, usePlus, type PlusDropSignal } from '@/lib/plus';
+import { authHeaders } from '@/utils/api';
 import { haptic } from '@/utils/native';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -91,7 +92,7 @@ export function PlusDropMoment() {
     }
 
     let alive = true;
-    fetch(`${API_URL}/api/streams?status=LIVE&limit=20`)
+    fetch(`${API_URL}/api/streams?status=LIVE&limit=20`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!alive || !d?.streams) return;
@@ -113,7 +114,7 @@ export function PlusDropMoment() {
   useEffect(() => {
     if (!drop || live.length > 0) return;
     let alive = true;
-    fetch(`${API_URL}/api/streams?status=SCHEDULED&limit=10`)
+    fetch(`${API_URL}/api/streams?status=SCHEDULED&limit=10`, { headers: authHeaders() })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!alive || !d?.streams) return;

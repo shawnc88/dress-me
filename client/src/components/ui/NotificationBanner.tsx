@@ -1,137 +1,86 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/router';
-import { motion, AnimatePresence } from 'framer-motion';
-import { apiFetch } from '@/utils/api';
-import { connectSocket } from '@/utils/socket';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
+import { LivePreview } from '@/components/ui/LivePreview';
+import { LiveTag } from '@/components/ui/LiveTag';
+import { ApiError, apiFetch } from '@/utils/api';
+import { connectSocket, disconnectSocket } from '@/utils/socket';
 import { armNotifySound, playMessageChime } from '@/lib/notifySound';
+import { useAuthStore } from '@/store/authStore';
+import {
+  BannerQueue, hideAfter, hidesLiveCard, liveCardOf, userIdOf,
+  type LiveCard, type Notif, type VideoState,
+} from '@/lib/bannerQueue';
 
-interface Notif {
-  id: string;
-  type: string;
-  title: string;
-  body: string;
-  data?: Record<string, any> | null;
-  createdAt: string;
+const POLL_MS = 25_000;
+const GAP_MS = 350; // between one card leaving and the next coming down
+const OPENED_GAP_MS = 12_000; // they just walked into a room: let them see it first
+const CHECK_WAIT_MS = 800; // longest a fresh live alert waits for its check
+const FRESH_MS = 2 * 60_000;
+const TAP_SLOP_PX = 8;
+const HOLD_MS = 500; // a longer press is keeping the card down, not opening it
+
+interface Shown {
+  n: Notif;
+  live: LiveCard | null;
+  url: string | null;
+  /** False when there is neither a photo nor a video to put in the frame. */
+  picture: boolean;
 }
+interface Preview { show: boolean; url: string | null }
 
 /**
- * NotificationBanner — the native-style drop-down banner. New notifications
- * slide down from the top while the app is open; swipe UP to dismiss, tap to
- * jump to the thing (live room, conversation, profile). Mounted once in _app
- * so it works on every surface, including the fullscreen home feed.
+ * NotificationBanner — the drop-down. New notifications slide down from the top
+ * while the app is open, on every screen, and go back up by themselves; swipe
+ * up to send one away, tap to open it. When someone goes live the card carries
+ * their live picture, playing silently.
  *
- * Polls the bell endpoint (25s) rather than adding a new socket channel — the
- * first successful fetch only sets the baseline so an old backlog never
- * replays as banners.
+ * Arrives over the socket; a 25 s poll of the bell catches anything missed. The
+ * first poll only marks the backlog as seen, so old news never drops down.
+ * What shows next and for how long is decided in lib/bannerQueue.
  */
 export function NotificationBanner() {
   const router = useRouter();
-  const [current, setCurrent] = useState<Notif | null>(null);
-  const baselineRef = useRef<string | null>(null); // newest id we've already seen
-  const queueRef = useRef<Notif[]>([]);
-  const seenRef = useRef<Set<string>>(new Set()); // ids already queued (socket or poll)
-  const showingRef = useRef(false);
+  const reduceMotion = useReducedMotion();
+  const [shown, setShown] = useState<Shown | null>(null);
   const pathRef = useRef(router.asPath);
   pathRef.current = router.asPath;
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  useEffect(() => {
-    let stopped = false;
+  // One controller for the life of the app; the component only draws `shown`.
+  const [banner] = useState(() => createBanner(setShown, () => pathRef.current));
+  useEffect(() => banner.start(), [banner]);
+  useEffect(() => banner.onRoute(), [banner, router.asPath]);
 
-    function showNext() {
-      if (stopped) return;
-      const next = queueRef.current.shift();
-      if (!next) { showingRef.current = false; return; }
-      showingRef.current = true;
-      setCurrent(next);
-      if (hideTimer.current) clearTimeout(hideTimer.current);
-      hideTimer.current = setTimeout(() => {
-        setCurrent(null);
-        // brief gap between stacked banners
-        setTimeout(showNext, 350);
-      }, 5000);
-    }
-
-    // One entry point for socket and poll, so a notification that arrives
-    // both ways is shown (and chimed) once.
-    function accept(n: Notif) {
-      if (seenRef.current.has(n.id)) return;
-      seenRef.current.add(n.id);
-      // A ring has its own full-screen call screen (CallHost), not a banner.
-      if (n.type === 'incoming_call') return;
-      // On camera: nothing slides over the controls, and no chime reaches the mic.
-      const at = pathRef.current;
-      if (at.startsWith('/dashboard/go-live')) return;
-      // In a room a gift is already on the screen.
-      if (n.type === 'gift_received' && /^\/(stream|suite)\//.test(at)) return;
-      const isMessage = n.type === 'new_message';
-      if (isMessage) playMessageChime();
-      // Already reading that conversation: the message appears in the thread.
-      const convId = n.data?.conversationId;
-      if (isMessage && convId && pathRef.current.startsWith(`/messages/${convId}`)) return;
-      queueRef.current.push(n);
-      if (!showingRef.current) showNext();
-    }
-
-    // Realtime delivery. The socket needs a token, so it is (re)tried from the
-    // poll loop: someone who logs in after the app mounted still gets it.
-    let socketToken: string | null = null;
-    let boundSocket: ReturnType<typeof connectSocket> | null = null;
-    function ensureSocket(token: string) {
-      if (socketToken === token) return;
-      boundSocket?.off('notification:new', accept);
-      socketToken = token;
-      boundSocket = connectSocket(token);
-      boundSocket.on('notification:new', accept);
-    }
-
-    async function poll() {
-      if (typeof window === 'undefined') return;
-      const token = localStorage.getItem('token');
-      if (!token) return;
-      ensureSocket(token);
-      try {
-        const d = await apiFetch<{ notifications: Notif[] }>('/api/notifications?limit=5');
-        const items = d.notifications || [];
-        if (items.length === 0) return;
-        if (baselineRef.current === null) {
-          // First fetch = baseline only; never banner the historical backlog.
-          baselineRef.current = items[0].id;
-          items.forEach((n) => seenRef.current.add(n.id));
-          return;
-        }
-        const fresh: Notif[] = [];
-        for (const n of items) {
-          if (n.id === baselineRef.current) break;
-          fresh.push(n);
-        }
-        baselineRef.current = items[0].id;
-        fresh.reverse().forEach(accept);
-      } catch {
-        // offline / cold backend — try again next tick
-      }
-    }
-
-    armNotifySound();
-    poll();
-    const iv = setInterval(poll, 25000);
-    return () => {
-      stopped = true;
-      boundSocket?.off('notification:new', accept);
-      clearInterval(iv);
-      if (hideTimer.current) clearTimeout(hideTimer.current);
+  // Only a short, still press opens the card. A drag never does, whichever way
+  // the finger went, and neither does resting a finger on it to keep watching.
+  const notATap = useRef(false);
+  const leftAt = useRef(0); // how far up the swipe had taken it
+  function onPointerDown(e: React.PointerEvent) {
+    if (!e.isPrimary) return;
+    const { clientX: x, clientY: y, pointerId } = e;
+    const downAt = Date.now();
+    notATap.current = false;
+    banner.hold('finger');
+    const move = (m: PointerEvent) => {
+      if (m.pointerId === pointerId && Math.hypot(m.clientX - x, m.clientY - y) > TAP_SLOP_PX) notATap.current = true;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  function dismiss() {
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    showingRef.current = false;
-    setCurrent(null);
+    const up = (u: PointerEvent) => {
+      if (u.pointerId !== pointerId) return;
+      if (Date.now() - downAt > HOLD_MS) notATap.current = true;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      banner.release('finger');
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
-  function open(n: Notif) {
-    dismiss();
+  function open(e: React.MouseEvent, n: Notif) {
+    // detail 0 = keyboard or screen reader, where there is no finger to drag.
+    if (notATap.current && e.detail !== 0) return;
+    banner.hide(shown?.live ? OPENED_GAP_MS : undefined);
     const d = n.data || {};
     if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
     else if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
@@ -139,42 +88,349 @@ export function NotificationBanner() {
     else if (n.type === 'new_follower') router.push('/profile');
   }
 
+  const above = shown?.live ? -480 : -160;
+  const motions = {
+    away: reduceMotion ? { opacity: 0 } : { y: above },
+    down: reduceMotion ? { opacity: 1 } : { y: 0 },
+    // Reduced motion: fade where the finger left it, without sliding back first.
+    gone: (y: number) => (reduceMotion
+      ? { opacity: 0, y, transition: { duration: 0.2, y: { duration: 0 } }, pointerEvents: 'none' as const }
+      : { y: above, pointerEvents: 'none' as const }),
+  };
+  const spoken = !shown ? '' : shown.live
+    ? [`${shown.live.name} is live now`, shown.live.title].filter(Boolean).join('. ')
+    : [shown.n.title, shown.n.body].filter(Boolean).join('. ');
+
   return (
-    <AnimatePresence>
-      {current && !router.pathname.startsWith('/dashboard/go-live') && (
-        <motion.div
-          key={current.id}
-          initial={{ y: -140, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          exit={{ y: -140, opacity: 0 }}
-          transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
-          drag="y"
-          dragConstraints={{ top: 0, bottom: 0 }}
-          dragElastic={{ top: 0.9, bottom: 0.1 }}
-          onDragEnd={(_, info) => {
-            if (info.offset.y < -40 || info.velocity.y < -300) dismiss();
-          }}
-          role="status"
-          className="fixed top-0 inset-x-0 z-[95] mx-auto max-w-[430px] px-3"
-          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
-        >
-          <button
-            onClick={() => open(current)}
-            className="w-full text-left rounded-2xl bg-ink-800 px-4 pb-2.5 pt-3 active:opacity-80"
+    <>
+      <div role="status" aria-live="polite" className="sr-only">{spoken}</div>
+      <AnimatePresence mode="wait" custom={leftAt.current}>
+        {shown && (
+          <motion.div
+            key={shown.n.id}
+            variants={motions}
+            custom={leftAt.current}
+            initial="away"
+            animate="down"
+            exit="gone"
+            transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+            drag="y"
+            dragConstraints={{ top: -600, bottom: 0 }}
+            dragElastic={{ top: 0, bottom: 0.12 }}
+            dragMomentum={false}
+            dragSnapToOrigin
+            onDragEnd={(_, info) => {
+              const up = info.offset.y < -40 || (info.offset.y < 0 && info.velocity.y < -300);
+              leftAt.current = up ? info.offset.y : 0;
+              if (up) banner.hide();
+            }}
+            onPointerDown={onPointerDown}
+            // The page behind listens for sideways and edge swipes; these are not its.
+            onTouchStart={(e) => e.stopPropagation()}
+            onTouchMove={(e) => e.stopPropagation()}
+            onTouchEnd={(e) => e.stopPropagation()}
+            className="fixed inset-x-3 z-[95] mx-auto max-w-[430px]"
+            style={{ top: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
           >
-            <div className="flex items-start gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="t-name text-primary truncate">{current.title}</p>
-                <p className="text-body text-secondary line-clamp-2">{current.body}</p>
-              </div>
-            </div>
-            {/* drag affordance */}
-            <div className="flex justify-center mt-2">
-              <span className="w-9 h-1 rounded-full bg-white/15" aria-hidden />
-            </div>
-          </button>
-        </motion.div>
-      )}
-    </AnimatePresence>
+            <button
+              type="button"
+              onClick={(e) => open(e, shown.n)}
+              onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) banner.hold('focus'); }}
+              onBlur={() => banner.release('focus')}
+              aria-label={shown.live ? `${spoken}. Open the room.` : undefined}
+              className="block w-full touch-none select-none overflow-hidden rounded-2xl bg-ink-800 text-left shadow-[0_12px_32px_rgba(0,0,0,0.55)] active:opacity-90"
+            >
+              {shown.live ? (
+                <>
+                  {shown.picture ? (
+                    <LivePreview
+                      url={shown.url}
+                      name={shown.live.name}
+                      photo={shown.live.avatarUrl}
+                      onFirstFrame={banner.onFirstFrame}
+                      onNoVideo={banner.onNoVideo}
+                      onLost={banner.onLost}
+                    />
+                  ) : (
+                    <span className="flex px-4 pt-4"><LiveTag /></span>
+                  )}
+                  <span className="flex items-center gap-3 px-4 pt-3">
+                    <span className="min-w-0 flex-1">
+                      <span className="line-clamp-2 break-words text-body-lg text-primary">
+                        <span className="t-name">{shown.live.name}</span> <span className="whitespace-nowrap">is live now</span>
+                      </span>
+                      {shown.live.title && <span className="block truncate text-body text-secondary">{shown.live.title}</span>}
+                      {shown.live.channel && <span className="mt-1 block truncate text-label text-tertiary">{shown.live.channel}</span>}
+                    </span>
+                    <span className="shrink-0 rounded-full bg-paper px-4 py-2 text-label text-black">Watch</span>
+                  </span>
+                </>
+              ) : (
+                <span className="block px-4 pt-3">
+                  <span className="t-name block truncate text-primary">{shown.n.title}</span>
+                  <span className="line-clamp-2 text-body text-secondary">{shown.n.body}</span>
+                </span>
+              )}
+              {/* drag affordance */}
+              <span className="flex justify-center pb-2 pt-2.5" aria-hidden>
+                <span className="h-1 w-9 rounded-full bg-white/15" />
+              </span>
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </>
   );
+}
+
+function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, path: () => string) {
+  const queue = new BannerQueue();
+  let running = false;
+  let account: string | null = null;
+  let session = 0; // goes up when the account changes, so late answers are ignored
+  let primed = false; // the backlog has been marked as seen
+  let newestAt = 0;
+  let socket: ReturnType<typeof connectSocket> | null = null;
+
+  let busy = false; // a card is being checked, is down, or has just left
+  let current: Shown | null = null;
+  let video: VideoState = { is: 'none' };
+  let shownAt = 0;
+  let heldSince = 0;
+  let liveWaiting = false;
+  const holds = new Set<string>();
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  let gapTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // ─── The card on screen ───
+
+  /** Time the card has been down, not counting time under a finger. */
+  const elapsed = () => (heldSince || Date.now()) - shownAt;
+
+  function arm(atLeast = 0) {
+    clearTimeout(hideTimer);
+    if (!current || holds.size > 0) return;
+    const left = hideAfter({ live: !!current.live, video, liveWaiting }) - elapsed();
+    hideTimer = setTimeout(() => hide(), Math.max(left, atLeast));
+  }
+
+  function hold(why: string) {
+    if (!current) return;
+    if (holds.size === 0) heldSince = Date.now();
+    holds.add(why);
+    clearTimeout(hideTimer);
+  }
+
+  function release(why: string) {
+    if (!holds.delete(why) || holds.size > 0) return;
+    shownAt += Date.now() - heldSince;
+    heldSince = 0;
+    arm(1200);
+  }
+
+  function put(next: Shown) {
+    current = next;
+    video = { is: next.url ? 'waiting' : 'none' };
+    shownAt = Date.now();
+    liveWaiting = false;
+    draw(next);
+    arm();
+  }
+
+  function takeDown() {
+    clearTimeout(hideTimer);
+    clearTimeout(gapTimer);
+    current = null;
+    holds.clear();
+    heldSince = 0;
+    draw(null);
+  }
+
+  /** However a card leaves, the next one in line follows. */
+  function hide(gap = GAP_MS) {
+    if (!current) return;
+    takeDown();
+    gapTimer = setTimeout(() => { busy = false; void advance(); }, gap);
+  }
+
+  async function advance() {
+    if (busy || !running || document.hidden || !syncAccount()) return;
+    const n = queue.next();
+    if (!n) return;
+    const live = liveCardOf(n);
+    busy = true;
+    if (!live) { put({ n, live, url: null, picture: false }); return; }
+
+    // Ask the server first: is it still on, and may this person watch it?
+    const mine = session;
+    const asked = hidesLiveCard(path(), live.streamId) ? Promise.resolve({ show: false, url: null }) : ask(live.streamId);
+    const answer = await Promise.race([
+      asked,
+      new Promise<null>((r) => setTimeout(() => r(null), CHECK_WAIT_MS)),
+    ]);
+    if (mine !== session || !running) return;
+    const skip = answer ? !answer.show : Date.now() - Date.parse(n.createdAt) > FRESH_MS;
+    if (skip || document.hidden || hidesLiveCard(path(), live.streamId)) {
+      if (!skip && document.hidden) queue.putBack(n);
+      busy = false;
+      void advance();
+      return;
+    }
+    // No answer yet means a video may still come, so the frame is kept for it.
+    const url = answer?.url ?? null;
+    const card: Shown = { n, live, url, picture: !answer || !!url || !!live.avatarUrl };
+    put(card);
+    if (answer) return;
+    // Slow connection: the photo card is up, act on the answer when it lands.
+    const late = await asked;
+    if (current !== card || !late) return;
+    if (!late.show) hide();
+    else if (late.url) {
+      current = { ...card, url: late.url };
+      video = { is: 'waiting' };
+      draw(current);
+      arm();
+    }
+  }
+
+  /** Null when the server could not be reached. A plain refusal is a no. */
+  function ask(streamId: string): Promise<Preview | null> {
+    return apiFetch<Preview>(`/api/streams/${streamId}/preview`).catch((err) =>
+      err instanceof ApiError && [401, 403, 404].includes(err.statusCode) ? { show: false, url: null } : null,
+    );
+  }
+
+  // ─── What comes in ───
+
+  // One entry point for socket and poll, so a notification that arrives both
+  // ways is shown (and chimed) once.
+  function accept(n: Notif) {
+    if (n.userId && n.userId !== account) return;
+    if (!queue.isNew(n)) { queue.markSeen(n); return; }
+    // A ring has its own full-screen call screen (CallHost), not a banner.
+    if (n.type === 'incoming_call') { queue.markSeen(n); return; }
+    // On camera: nothing slides over the controls, and no chime reaches the mic.
+    if (path().startsWith('/dashboard/go-live')) { queue.markSeen(n); return; }
+    // In a room a gift is already on the screen.
+    if (n.type === 'gift_received' && /^\/(stream|suite)\//.test(path())) { queue.markSeen(n); return; }
+    if (n.type === 'new_message') {
+      playMessageChime();
+      // Already reading that conversation: the message appears in the thread.
+      const convId = n.data?.conversationId;
+      if (convId && path().startsWith(`/messages/${convId}`)) { queue.markSeen(n); return; }
+    }
+    queue.add(n);
+    if (current && !current.live && liveCardOf(n)) { liveWaiting = true; arm(); }
+    void advance();
+  }
+
+  /**
+   * Follow the signed-in account. Several screens write the token straight to
+   * localStorage, so it is read here rather than waited for. A different
+   * person, or nobody, means everything of the last one goes.
+   */
+  function syncAccount(): boolean {
+    const token = localStorage.getItem('token');
+    const user = userIdOf(token);
+    if (user !== account) {
+      account = user;
+      session += 1;
+      queue.clear();
+      primed = false;
+      newestAt = 0;
+      takeDown();
+      busy = false;
+    }
+    if (!token || !user) {
+      if (socket) { socket.off('notification:new', accept); socket = null; disconnectSocket(); }
+      return false;
+    }
+    const next = connectSocket(token);
+    if (next !== socket) {
+      socket?.off('notification:new', accept);
+      socket = next;
+      socket.on('notification:new', accept);
+    }
+    return true;
+  }
+
+  async function poll() {
+    if (!syncAccount()) return;
+    const mine = session;
+    try {
+      const { notifications = [] } = await apiFetch<{ notifications: Notif[] }>('/api/notifications?limit=5');
+      if (mine !== session || !running) return;
+      const since = newestAt;
+      for (const n of notifications) newestAt = Math.max(newestAt, Date.parse(n.createdAt));
+      if (!primed) {
+        primed = true;
+        notifications.forEach((n) => queue.markSeen(n));
+        return;
+      }
+      // Newer than last time only: deleting a row must not bring up an old one.
+      notifications.filter((n) => Date.parse(n.createdAt) >= since).reverse().forEach(accept);
+    } catch {
+      // offline / cold backend — try again next tick
+    }
+  }
+
+  function onVisibility() {
+    if (document.hidden) { hide(); return; }
+    // The phone cuts the socket in the background and it stops retrying.
+    if (syncAccount() && socket && !socket.connected) socket.connect();
+    void poll();
+    void advance();
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape' && current && !e.defaultPrevented) hide();
+  }
+
+  return {
+    start() {
+      running = true;
+      armNotifySound();
+      void poll();
+      const iv = setInterval(poll, POLL_MS);
+      const unsubscribe = useAuthStore.subscribe(() => { syncAccount(); });
+      document.addEventListener('visibilitychange', onVisibility);
+      document.addEventListener('keydown', onKey);
+      window.addEventListener('storage', syncAccount);
+      return () => {
+        running = false;
+        clearInterval(iv);
+        unsubscribe();
+        document.removeEventListener('visibilitychange', onVisibility);
+        document.removeEventListener('keydown', onKey);
+        window.removeEventListener('storage', syncAccount);
+        socket?.off('notification:new', accept);
+        socket = null;
+        takeDown();
+        busy = false;
+      };
+    },
+    onRoute() {
+      if (!running) return;
+      syncAccount();
+      if (current?.live && hidesLiveCard(path(), current.live.streamId)) hide();
+    },
+    hold,
+    release,
+    hide,
+    onFirstFrame() {
+      if (!current) return;
+      video = { is: 'playing', since: elapsed() };
+      arm();
+    },
+    onNoVideo() {
+      video = { is: 'none' };
+      arm();
+    },
+    async onLost() {
+      const card = current;
+      if (!card?.live) return;
+      const answer = await ask(card.live.streamId);
+      if (current === card && answer && !answer.show) hide();
+    },
+  };
 }

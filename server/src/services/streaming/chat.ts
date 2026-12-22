@@ -8,7 +8,7 @@ import { moderateContent } from '../ai/moderation';
 import { getViewerFlair } from '../viewerFlair';
 import { getActiveFanSubGrant } from '../fanGrants';
 import { getBlockedUserIds } from '../../utils/moderation';
-import { assertNotBlocked, canWatchStream } from '../../routes/streams';
+import { assertNotBlocked, canWatchStream } from '../streamAccess';
 
 interface ChatUser {
   userId: string;
@@ -103,7 +103,7 @@ async function openRoom(user: ChatUser, streamId: string): Promise<{ creatorId: 
     });
     if (!stream) return null;
     await assertNotBlocked(user, stream.creator.userId);
-    return (await canWatchStream(user, stream)) ? stream : null;
+    return (await canWatchStream(stream, user)) ? stream : null;
   } catch {
     return null;
   }
