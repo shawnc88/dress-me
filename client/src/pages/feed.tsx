@@ -1,4 +1,5 @@
 import { useAuthStore } from '@/store/authStore';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useEffect, useState, useRef, useCallback } from 'react';
@@ -170,7 +171,7 @@ export default function FeedPage() {
         <div className="flex items-center justify-between px-4 py-3">
           <motion.button
             whileTap={{ scale: 0.9 }}
-            onClick={() => router.push('/')}
+            onClick={() => goBack('/')}
             className="min-w-[44px] min-h-[44px] flex items-center justify-center"
           >
             <span className="w-9 h-9 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">

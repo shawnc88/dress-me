@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -74,7 +75,7 @@ export default function AdminDashboard() {
               <span className="text-white/15 mx-1">/</span>
               <h1 className="font-bold text-sm text-white">Dashboard</h1>
             </div>
-            <Link href="/" className="text-xs text-tertiary hover:text-primary transition-colors min-h-[44px] flex items-center">
+            <Link href="/" onClick={(e) => { e.preventDefault(); goBack('/'); }} className="text-xs text-tertiary hover:text-primary transition-colors min-h-[44px] flex items-center">
               Back to App
             </Link>
           </div>

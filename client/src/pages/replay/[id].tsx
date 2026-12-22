@@ -12,6 +12,7 @@
  *   404              → "that replay isn't here", never an error shelf
  */
 import { useEffect, useMemo, useState } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -146,7 +147,7 @@ export default function ReplayPage() {
           style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
         >
           <button
-            onClick={() => (window.history.length > 1 ? router.back() : router.push('/replays'))}
+            onClick={() => goBack(data?.creatorUsername ? `/profile/${data.creatorUsername}` : '/')}
             aria-label="Back"
             className="flex h-11 w-11 min-h-[44px] items-center justify-center rounded-full border border-white/10 bg-ink-950/60 text-white backdrop-blur-xl"
           >
@@ -189,10 +190,10 @@ export default function ReplayPage() {
                     <Lock className="h-5 w-5" aria-hidden />
                   </span>
                   <p className="mt-3 text-[15px] font-bold text-white">
-                    Replays from the last 14 days are a Plus thing
+                    Replays older than 14 days are part of Plus
                   </p>
                   <p className="mt-1 max-w-[32ch] text-[12px] leading-relaxed text-tertiary">
-                    Join Plus and this show — and everything else from the last fortnight — plays right now.
+                    Recent shows are free for everyone. Join Plus and the older ones, this one included, play right now.
                   </p>
                   {plusPurchasable && !plus && (
                     <motion.button
@@ -208,10 +209,10 @@ export default function ReplayPage() {
                 <>
                   <span className="text-white/20"><ReplayGlyph size={30} /></span>
                   <p className="mt-3 text-[15px] font-bold text-white">That replay isn&apos;t here</p>
-                  <p className="mt-1 text-[12px] text-tertiary">It may have passed its fourteenth day.</p>
-                  <Link href="/replays" className="mt-4 min-h-[44px] text-[13px] font-bold text-gold-300">
-                    Back to replays
-                  </Link>
+                  <p className="mt-1 text-[12px] text-tertiary">It may have been taken down.</p>
+                  <button type="button" onClick={() => goBack('/')} className="mt-4 min-h-[44px] text-[13px] font-bold text-gold-300">
+                    Go back
+                  </button>
                 </>
               )}
             </div>

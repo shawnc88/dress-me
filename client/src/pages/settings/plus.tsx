@@ -16,6 +16,7 @@
  * handles that answer rather than assuming the provider field is right.
  */
 import { useCallback, useState, type ReactNode } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -196,7 +197,7 @@ export default function PlusSettings() {
             className="relative px-4"
             style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
           >
-            <Link href="/profile" className="tap inline-flex items-center gap-1 text-[13px] text-tertiary">
+            <Link href="/profile" onClick={(e) => { e.preventDefault(); goBack('/profile'); }} className="tap inline-flex items-center gap-1 text-[13px] text-tertiary">
               <ChevronLeft className="w-4 h-4" />
               Profile
             </Link>

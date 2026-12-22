@@ -1,11 +1,16 @@
 import Link from 'next/link';
 import { ReactNode, useState, useEffect } from 'react';
-import { Search, Send, Shield } from 'lucide-react';
+import { useRouter } from 'next/router';
+import { ChevronLeft, Search, Send, Shield } from 'lucide-react';
+import { goBack, isRootScreen, parentOf } from '@/lib/back';
 import { NotificationBell } from '@/components/ui/NotificationBell';
 import { StreakBanner } from '@/components/ui/StreakBanner';
 
 export function Layout({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<any>(null);
+  const router = useRouter();
+  // Every screen that isn't a tab of its own gets a way back, top left.
+  const showBack = !isRootScreen(router.pathname);
 
   useEffect(() => {
     const stored = localStorage.getItem('user');
@@ -19,8 +24,18 @@ export function Layout({ children }: { children: ReactNode }) {
       <div className="min-h-screen bg-surface-dark">
         {/* ─── Top bar: wordmark left, three quiet actions right ─── */}
         <nav className="sticky top-0 z-50 bg-surface-dark/90 backdrop-blur-xl border-b border-hairline">
-          <div className="max-w-[630px] mx-auto pl-4 pr-1.5 h-[52px] flex items-center justify-between gap-2">
-            <Link href="/" className="no-select min-w-0" aria-label="Be With Me, home">
+          <div className={`max-w-[630px] mx-auto ${showBack ? 'pl-1' : 'pl-4'} pr-1.5 h-[52px] flex items-center gap-1`}>
+            {showBack && (
+              <button
+                type="button"
+                onClick={() => goBack(parentOf(router.pathname))}
+                className="top-action flex-shrink-0"
+                aria-label="Back"
+              >
+                <ChevronLeft className="w-[26px] h-[26px]" strokeWidth={2} />
+              </button>
+            )}
+            <Link href="/" className="no-select min-w-0 mr-auto" aria-label="Be With Me, home">
               <span className="font-display text-[23px] font-bold tracking-[-0.035em] leading-none text-white whitespace-nowrap">
                 Be With Me
               </span>

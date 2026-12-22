@@ -1,4 +1,5 @@
 import { useRouter } from 'next/router';
+import { goBack } from '@/lib/back';
 import { useState, useEffect, useRef } from 'react';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
@@ -495,8 +496,7 @@ export default function StreamPage() {
                 onClick={() => {
                   // Opened from a shared link = no in-app history; back must
                   // still take the visitor somewhere, not silently no-op.
-                  if (window.history.length > 1) router.back();
-                  else router.push('/');
+                  goBack('/streams');
                 }}
                 aria-label="Back"
                 className="w-11 h-11 shrink-0 rounded-full bg-ink-950/55 backdrop-blur-xl border border-white/10 flex items-center justify-center shadow-glass-sm"

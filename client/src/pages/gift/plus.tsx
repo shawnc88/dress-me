@@ -24,6 +24,7 @@
  * in one quiet line instead of shelving an error over a dead form.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -505,7 +506,7 @@ export default function GiftMembershipPage() {
         >
           <div className="mx-auto flex max-w-[630px] items-center gap-2">
             <button
-              onClick={() => (window.history.length > 1 ? router.back() : router.push('/profile'))}
+              onClick={() => goBack('/profile')}
               aria-label="Back"
               className="flex h-11 w-11 min-h-[44px] items-center justify-center rounded-full bg-white/[0.06] text-white"
             >

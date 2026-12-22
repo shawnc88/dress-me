@@ -1,4 +1,5 @@
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
+import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useEffect, useState, useRef, FormEvent, ChangeEvent } from 'react';
@@ -79,6 +80,8 @@ export default function Profile() {
     if (res?.ok) setLinkedPosts((p) => p.filter((x) => x.id !== id));
   }
   const [posts, setPosts] = useState<any[]>([]);
+  const [reels, setReels] = useState<any[]>([]);
+  const [pastLives, setPastLives] = useState<PastLive[]>([]);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const { isSupported: pushSupported, isSubscribed: pushSubscribed, subscribe: pushSubscribe, unsubscribe: pushUnsubscribe } = usePushNotifications();
 
@@ -166,6 +169,8 @@ export default function Profile() {
         const sl = d?.user?.creatorProfile?.socialLinks;
         if (sl) setLinks({ instagram: sl.instagram || '', tiktok: sl.tiktok || '', youtube: sl.youtube || '' });
         if (Array.isArray(d?.externalPosts)) setLinkedPosts(d.externalPosts);
+        if (Array.isArray(d?.reels)) setReels(d.reels);
+        if (Array.isArray(d?.pastLives)) setPastLives(d.pastLives);
       })
       .catch(() => {});
   }, [myUsername]);
@@ -499,6 +504,32 @@ export default function Profile() {
           )}
           <MenuItem href="/giveaways" icon={<Gift className="w-5 h-5" />} label="Giveaways" />
         </div>
+
+        {/* ─── My reels: the same tiles a visitor sees on my public page ─── */}
+        {reels.length > 0 && (
+          <div className="px-4 mb-6">
+            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Reels</p>
+            <div className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden">
+              {reels.map((r: any) => (
+                <Link key={r.id} href={`/reels/${r.id}`} aria-label="Watch reel" className="relative block aspect-[9/16] bg-charcoal overflow-hidden">
+                  {r.muxPlaybackId ? (
+                    <img src={`https://image.mux.com/${r.muxPlaybackId}/thumbnail.jpg?time=2&width=240&height=426`} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                  ) : r.thumbnailUrl ? (
+                    <img src={r.thumbnailUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
+                  ) : null}
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ─── My past lives: every recording, nothing locked for the owner ─── */}
+        {pastLives.length > 0 && (
+          <div className="px-4 mb-6">
+            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">Past lives</p>
+            <PastLivesGrid lives={pastLives} unlocked className="grid grid-cols-3 gap-0.5 rounded-4xl overflow-hidden" />
+          </div>
+        )}
 
         {/* ─── Content Grid ─── */}
         {posts.length > 0 && (

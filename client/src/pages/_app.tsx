@@ -21,6 +21,7 @@ import { registerServiceWorker } from '@/utils/pwa';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
+import { useBackNavigation } from '@/lib/back';
 import '@/styles/globals.css';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
@@ -71,6 +72,8 @@ export default function App({ Component, pageProps }: AppProps) {
   useFreshBuild();
   // Nothing keeps playing once the app is off screen
   usePauseWhenHidden();
+  // One list of visited screens, so every back button has somewhere to go
+  useBackNavigation();
   // Tap, swoosh and pop sounds on buttons and tabs
 
   // ─── Plus paywall, mounted once above the page swap ───

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import Stripe from 'stripe';
 import { prisma, rawPrisma, avatarColumnFor, loadStoredImage } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { FREE_REPLAY_DAYS } from './replays';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
@@ -224,8 +225,37 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
         })
       : [];
 
+    // Past lives: every recorded show stays on the profile. The last
+    // FREE_REPLAY_DAYS are open to everyone; older ones are a Plus perk, so
+    // they ride along as a locked tile with no still (the still's address is
+    // the recording's address).
+    const endedShows = creatorId
+      ? await prisma.stream.findMany({
+          where: { creatorId, status: 'ENDED', replayUrl: { not: null } },
+          orderBy: { endedAt: 'desc' },
+          take: 18,
+          select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },
+        })
+      : [];
+    const freeSince = Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
+    const pastLives = endedShows.map((s) => {
+      const free = !!s.endedAt && s.endedAt.getTime() >= freeSince;
+      const playbackId = /stream\.mux\.com\/([^./?]+)/.exec(s.replayUrl || '')?.[1] || null;
+      return {
+        id: s.id,
+        title: s.title,
+        endedAt: s.endedAt,
+        peakViewers: s.peakViewers,
+        free,
+        thumbUrl: free && playbackId
+          ? `https://image.mux.com/${playbackId}/thumbnail.jpg?time=2&width=240&height=426&fit_mode=crop`
+          : null,
+      };
+    });
+
     res.json({
       externalPosts,
+      pastLives,
       user: {
         ...user,
         // totalEarnings is read above for the owner-only `earnings` field;

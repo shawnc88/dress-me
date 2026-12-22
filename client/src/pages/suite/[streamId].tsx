@@ -1,4 +1,5 @@
 import { useRouter } from 'next/router';
+import { goBack } from '@/lib/back';
 import { useState, useEffect, Component, ReactNode } from 'react';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
@@ -129,7 +130,7 @@ export default function SuitePage() {
         const wsUrlStr = qWsUrl as string;
         if (!wsUrlStr || wsUrlStr === 'undefined' || !wsUrlStr.startsWith('wss://')) {
           alert('Suite connection failed — invalid server URL. Please try again.');
-          router.back();
+          goBack('/streams');
           return;
         }
         setToken(qToken as string);
@@ -154,7 +155,7 @@ export default function SuitePage() {
         setRole(data.role);
       } catch (err: any) {
         alert(err.message || 'Failed to join Suite');
-        router.back();
+        goBack('/streams');
       } finally {
         setLoading(false);
       }

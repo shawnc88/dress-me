@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -83,7 +84,7 @@ export default function AdminFeatured() {
       <Head><title>Featured - Admin</title></Head>
       <div className="max-w-[720px] mx-auto px-4 py-6 pb-24 safe-area-pb space-y-6">
         <div className="flex items-center gap-3">
-          <Link href="/admin" className="w-10 h-10 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-primary hover:text-white transition-colors">
+          <Link href="/admin" onClick={(e) => { e.preventDefault(); goBack('/admin'); }} className="w-10 h-10 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-primary hover:text-white transition-colors">
             <ChevronLeft className="w-5 h-5" />
           </Link>
           <div className="flex-1">

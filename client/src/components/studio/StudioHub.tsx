@@ -1,4 +1,5 @@
 import { useRouter } from 'next/router';
+import { goBack } from '@/lib/back';
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Radio, GraduationCap, Film, PenSquare } from 'lucide-react';
@@ -70,7 +71,7 @@ export function StudioHub({ onClose }: { onClose?: () => void }) {
       {/* Close */}
       <div className="flex justify-end px-4 pt-3">
         <button
-          onClick={() => (onClose ? onClose() : router.back())}
+          onClick={() => (onClose ? onClose() : goBack('/'))}
           aria-label="Close"
           className="w-11 h-11 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-primary hover:text-white active:scale-95 transition-all no-select"
         >

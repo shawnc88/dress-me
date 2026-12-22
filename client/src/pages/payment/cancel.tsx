@@ -1,4 +1,5 @@
 import { useRouter } from 'next/router';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import { motion } from 'framer-motion';
 import { ShieldCheck, ArrowRight, Home } from 'lucide-react';
@@ -64,7 +65,7 @@ export default function PaymentCancel() {
             {/* Try again — primary */}
             <motion.button
               whileTap={{ scale: 0.97 }}
-              onClick={() => router.back()}
+              onClick={() => goBack('/')}
               className="btn-couture w-full min-h-[52px] text-sm flex items-center justify-center gap-2 no-select"
             >
               Try again

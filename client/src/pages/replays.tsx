@@ -14,6 +14,7 @@
  * A 404 means replays aren't on this server yet: the page is simply empty.
  */
 import { useEffect, useState } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { motion, useReducedMotion } from 'framer-motion';
@@ -72,7 +73,7 @@ export default function ReplaysPage() {
           style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
         >
           <div className="mx-auto max-w-[630px]">
-            <Link href="/profile" className="tap inline-flex min-h-[44px] items-center gap-1 text-[13px] text-tertiary">
+            <Link href="/profile" onClick={(e) => { e.preventDefault(); goBack('/profile'); }} className="tap inline-flex min-h-[44px] items-center gap-1 text-[13px] text-tertiary">
               <ChevronLeft className="h-4 w-4" />
               Profile
             </Link>

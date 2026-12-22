@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { goBack } from '@/lib/back';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useState, useEffect, useRef } from 'react';
@@ -196,7 +197,7 @@ export default function ChatPage() {
         {/* ─── Slim header ─── */}
         <div className="relative flex items-center gap-3 px-4 py-3 bg-ink-950/85 backdrop-blur-2xl safe-area-pt flex-shrink-0">
           <button
-            onClick={() => router.push('/messages')}
+            onClick={() => goBack('/messages')}
             className="w-11 h-11 min-w-[44px] rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center hover:bg-white/10 active:scale-95 transition-all duration-150 no-select"
             aria-label="Back to messages"
           >

@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { goBack } from '@/lib/back';
 import { useRouter } from 'next/router';
 import { useState, useRef, useEffect, ChangeEvent } from 'react';
 import { Layout } from '@/components/layout/Layout';
@@ -225,7 +226,7 @@ export default function CreatePost() {
           {/* Cancel link */}
           <div className="mt-4 text-center">
             <button
-              onClick={() => router.back()}
+              onClick={() => goBack('/studio')}
               className="text-sm text-decorative hover:text-secondary transition-colors min-h-[44px] px-4"
             >
               Cancel

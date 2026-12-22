@@ -15,6 +15,7 @@
  *   - No pricing table, no checkmark grid, no three-column feature row.
  */
 import Head from 'next/head';
+import { BackButton } from '@/components/ui/BackButton';
 import Link from 'next/link';
 import { useState } from 'react';
 import { getAttribution, track } from '@/lib/analytics';
@@ -124,6 +125,7 @@ export default function Founding() {
 
   return (
     <div className="dark min-h-screen bg-ink-950 text-white">
+      <BackButton />
       <Head>
         <title>Founding 25 · Be With Me Live</title>
         <meta

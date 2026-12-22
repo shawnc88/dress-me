@@ -16,6 +16,7 @@
  * invented.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { BackButton } from '@/components/ui/BackButton';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -336,6 +337,7 @@ export default function ClaimGiftPage() {
   return (
     <>
       <Head><title>{granter ? `A gift from ${granterFirst}` : 'A gift'} · Be With Me</title></Head>
+      <BackButton />
 
       <div
         className="relative min-h-screen overflow-hidden bg-base surface-cinema"

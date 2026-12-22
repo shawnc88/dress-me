@@ -1,6 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
@@ -16,6 +16,9 @@ export const streamReplayRouter = Router();
 // paying, and it keeps us from becoming a VOD archive we never promised.
 
 const REPLAY_WINDOW_DAYS = 14;
+// A show's recording is open to everyone for this long after it ends; past
+// that it is the Plus library.
+export const FREE_REPLAY_DAYS = 14;
 const MAX_PER_CREATOR = 20;
 const PREVIEW_COUNT = 6;
 
@@ -145,10 +148,11 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
   }
 });
 
-// GET /api/streams/:id/replay — the player payload (Plus only)
-streamReplayRouter.get('/:id/replay', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+// GET /api/streams/:id/replay — the player payload. Free for everyone, signed
+// in or not, for FREE_REPLAY_DAYS after the show; older ones are Plus only.
+streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = req.user!.userId;
+    const userId = req.user?.userId ?? null;
     const streamId = req.params.id;
 
     const stream = await prisma.stream.findUnique({
@@ -182,12 +186,17 @@ streamReplayRouter.get('/:id/replay', authenticate, async (req: Request, res: Re
     }
     if (stream.creator?.user?.hiddenFromPublic) throw new AppError(404, 'Replay not found');
 
-    const blocked = await getBlockedCreatorIds(userId);
-    if (blocked.has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+    if (userId) {
+      const blocked = await getBlockedCreatorIds(userId);
+      if (blocked.has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+    }
 
     // The creator watching their own replay is not spending a Plus perk.
-    const ownReplay = stream.creator?.userId === userId;
-    if (!ownReplay && !(await isPlus(userId))) {
+    const ownReplay = !!userId && stream.creator?.userId === userId;
+    const free =
+      !!stream.endedAt &&
+      stream.endedAt.getTime() >= Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
+    if (!ownReplay && !free && !(userId && (await isPlus(userId)))) {
       throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED');
     }
 
@@ -222,7 +231,7 @@ streamReplayRouter.get('/:id/replay', authenticate, async (req: Request, res: Re
 
     // One row per (member, replay) — the unique key makes this the "distinct
     // replays opened" counter /api/plus/me reports.
-    if (!ownReplay) {
+    if (userId && !ownReplay) {
       await prisma.replayView
         .upsert({
           where: { userId_streamId: { userId, streamId } },

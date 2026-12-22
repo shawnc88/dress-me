@@ -1,4 +1,5 @@
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useState, useEffect } from 'react';
@@ -17,6 +18,7 @@ import GiftWall from '@/components/gift/GiftWall';
 // Lane B4: the replay shelf entry under the show line.
 import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { ReplayGlyph } from '@/components/plus/PlusGlyphs';
+import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid';
 import { fetchWithTimeout } from '@/utils/api';
 import type { GetServerSideProps } from 'next';
 
@@ -101,7 +103,8 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [following, setFollowing] = useState(false);
-  const [tab, setTab] = useState<'reels' | 'posts'>('reels');
+  const [pastLives, setPastLives] = useState<PastLive[]>([]);
+  const [tab, setTab] = useState<'reels' | 'lives' | 'posts'>('reels');
   // Lane B4: drives the replays row's locked/unlocked face.
   const { plus: viewerPlus } = usePlus();
   const [showGift, setShowGift] = useState(false);
@@ -134,6 +137,10 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         setUser(data.user);
         setReels(data.reels || []);
         setPosts(data.posts || []);
+        const lives: PastLive[] = Array.isArray(data.pastLives) ? data.pastLives : [];
+        setPastLives(lives);
+        // Open on whatever they actually have, so a profile never starts empty.
+        setTab((data.reels || []).length > 0 ? 'reels' : lives.length > 0 ? 'lives' : (data.posts || []).length > 0 ? 'posts' : 'reels');
         setLiveStream(data.liveStream || null);
         setNextShow(data.nextShow || null);
         setExternalPosts(data.externalPosts || []);
@@ -231,7 +238,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           </div>
           <h2 className="text-white text-2xl font-extrabold tracking-tight mb-2">No one&rsquo;s here</h2>
           <p className="text-tertiary text-sm mb-6">This account may not exist</p>
-          <button onClick={() => router.back()} className="btn-couture-ghost min-h-[44px] !py-2.5 text-sm flex items-center gap-2">
+          <button onClick={() => goBack('/')} className="btn-couture-ghost min-h-[44px] !py-2.5 text-sm flex items-center gap-2">
             <ArrowLeft className="w-4 h-4" /> Go Back
           </button>
         </div>
@@ -338,10 +345,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               </div>
             ) : null}
 
-            {/* Lane B4: replays — a Plus shelf, shown as a locked teaser when
-                the viewer isn't a member. One row, under the show line. */}
-            {user.isCreator && (
-              viewerPlus ? (
+            {/* Members get a shortcut to the whole replay library. Everyone else
+                finds recent shows under the Lives tab. */}
+            {user.isCreator && viewerPlus && (
                 <Link
                   href="/replays"
                   className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-white/[0.04] border border-white/[0.10] text-[13px] font-semibold text-secondary no-select"
@@ -350,16 +356,6 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                   Replays
                   <span className="text-tertiary font-medium">· last 14 days</span>
                 </Link>
-              ) : (
-                <button
-                  onClick={() => openPlusPaywall('replay')}
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-gold-400/[0.07] border border-gold-400/30 text-[13px] font-semibold text-gold-300 no-select"
-                >
-                  <span><ReplayGlyph size={14} /></span>
-                  Replays
-                  <span className="text-tertiary font-medium">· a Plus thing</span>
-                </button>
-              )
             )}
 
             {user.bio ? (
@@ -598,6 +594,16 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           >
             <Film className="w-4 h-4" /> Reels
           </button>
+          {user.isCreator && (
+            <button
+              onClick={() => setTab('lives')}
+              className={`flex-1 min-h-[48px] py-3 text-xs font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
+                tab === 'lives' ? 'border-brand-500 text-brand-400' : 'border-transparent text-tertiary'
+              }`}
+            >
+              <Radio className="w-4 h-4" /> Lives
+            </button>
+          )}
           <button
             onClick={() => setTab('posts')}
             className={`flex-1 min-h-[48px] py-3 text-xs font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
@@ -639,6 +645,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                     ? 'Their first show is on the calendar above. Follow to get a ping the moment it starts.'
                     : 'Follow to get a ping the moment they go live.'
                   : 'Nothing posted yet.'}
+              </p>
+            </div>
+          )
+        )}
+
+        {tab === 'lives' && (
+          pastLives.length > 0 ? (
+            <PastLivesGrid lives={pastLives} unlocked={viewerPlus} />
+          ) : (
+            <div className="text-center py-16">
+              <Radio className="w-10 h-10 text-white/10 mx-auto mb-3" />
+              <p className="text-secondary text-lg font-semibold">No past lives yet</p>
+              <p className="text-tertiary text-sm mt-1 max-w-[260px] mx-auto leading-relaxed">
+                When {user.displayName} goes live, the recording stays here.
               </p>
             </div>
           )

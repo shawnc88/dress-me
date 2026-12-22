@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
@@ -449,7 +450,7 @@ export default function EffectsLab() {
         <header className="border-b border-gold-400/20 px-4 pb-3 pt-4 safe-area-pt">
           <div className="flex items-center gap-2">
             <Link
-              href="/admin"
+              href="/admin" onClick={(e) => { e.preventDefault(); goBack('/admin'); }}
               className="-ml-1 inline-flex h-9 w-9 items-center justify-center rounded-full text-white/60"
               aria-label="Back to admin"
             >

@@ -1,4 +1,5 @@
 import { useRouter } from 'next/router';
+import { BackButton } from '@/components/ui/BackButton';
 import { useEffect, useState } from 'react';
 import Head from 'next/head';
 import Link from 'next/link';
@@ -58,6 +59,7 @@ export default function InvitePage() {
       <Head>
         <title>You&apos;re Invited - Be With Me</title>
       </Head>
+      <BackButton />
 
       {/* Celebration canvas hero background */}
       <div className="fixed inset-0 celebration-canvas flex flex-col items-center justify-center text-center px-6 safe-area-all overflow-y-auto">

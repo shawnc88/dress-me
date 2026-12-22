@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { goBack } from '@/lib/back';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useState, FormEvent } from 'react';
@@ -59,7 +60,7 @@ export default function Login() {
             there is no way back to browsing without force-quitting the app. */}
         <button
           type="button"
-          onClick={() => (window.history.length > 1 ? router.back() : router.push('/'))}
+          onClick={() => goBack('/')}
           aria-label="Go back"
           className="absolute left-4 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/[0.07] backdrop-blur-xl"
           style={{ top: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}

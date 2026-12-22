@@ -127,11 +127,6 @@ export default function SubscriptionDashboard() {
     <Layout>
       <Head><title>Your People - Creator Dashboard</title></Head>
       <div className="max-w-[630px] mx-auto px-4 py-4 pb-24 safe-area-pb">
-        {/* Back nav */}
-        <button onClick={() => router.push('/dashboard')} className="flex items-center gap-1.5 text-tertiary text-xs mb-3 min-h-[44px] pr-3 -ml-1 pl-1 hover:text-primary transition-colors no-select">
-          <ArrowLeft className="w-3.5 h-3.5" /> Dashboard
-        </button>
-
         {/* ─── Celebration header — slim, universal voice ─── */}
         <div className="glisten relative overflow-hidden celebration-canvas rounded-4xl border border-white/10 px-5 pt-5 pb-4 mb-5" style={{ animationDelay: '4s' }}>
           <div

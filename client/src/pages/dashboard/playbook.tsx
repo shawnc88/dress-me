@@ -275,11 +275,6 @@ export default function PlaybookPage() {
           />
           <div className="relative z-[2] flex items-center justify-between gap-3 animate-rise">
             <div className="flex items-center gap-3 min-w-0">
-              <Link href="/dashboard">
-                <motion.div whileTap={{ scale: 0.9 }} className="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center hover:bg-white/10 transition-colors no-select">
-                  <ArrowLeft className="w-5 h-5 text-primary" />
-                </motion.div>
-              </Link>
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-accent-cyan/80 mb-0.5">
                   Level up

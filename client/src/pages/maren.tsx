@@ -7,6 +7,7 @@
  * PUBLIC, no auth, SSR-safe.
  */
 import Head from 'next/head';
+import { BackButton } from '@/components/ui/BackButton';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
@@ -58,13 +59,14 @@ export default function MarenHost() {
       </Head>
 
       <main className="min-h-screen celebration-canvas text-white">
+      <BackButton />
         <div className="mx-auto max-w-[560px] pb-16">
           {/* Portrait, with the disclosure on the image itself */}
           <div className="relative">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/hosts/maren.jpg" alt="Maren Solis, an AI-generated character, cooking in a kitchen" className="w-full aspect-[4/5] object-cover object-top" />
             <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-ink-950 to-transparent" aria-hidden />
-            <span className="absolute left-4 top-4 rounded-full bg-black/70 px-3 py-1.5 text-[12px] font-bold tracking-wide text-white">
+            <span className="absolute left-[68px] top-[14px] rounded-full bg-black/70 px-3 py-1.5 text-[12px] font-bold tracking-wide text-white">
               AI-generated character
             </span>
           </div>
