@@ -30,6 +30,7 @@ import {
   usePoolConfig,
   type Pool,
 } from '@/lib/pools';
+import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
 import { useAuthStore } from '@/store/authStore';
 import { haptic } from '@/utils/native';
 import { track } from '@/lib/analytics';
@@ -37,6 +38,7 @@ import { track } from '@/lib/analytics';
 const about = (threads: number) => approxFanUsd(threads).replace('≈', 'about ');
 
 const CHIPS = [25, 50, 100] as const;
+const TAP_COOLDOWN_MS = 250;
 
 export interface ClubPoolSheetProps {
   open: boolean;
@@ -79,8 +81,12 @@ export default function ClubPoolSheet({
   const [amount, setAmount] = useState<number>(50);
   const [custom, setCustom] = useState(false);
   const [customText, setCustomText] = useState('');
-  const [sending, setSending] = useState(false);
+  // Per pool: a chip we could not confirm is remembered with its id, also after a reload.
+  const { guard, view } = useSendGuard(`pool:${pool?.id ?? ''}`);
+  const [closing, setClosing] = useState(false);
+  const sending = !!view.pending || closing;
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [left, setLeft] = useState(() => poolTimeLeft(pool));
 
   const announcedRef = useRef(0);
@@ -103,6 +109,7 @@ export default function ClubPoolSheet({
   useEffect(() => {
     if (!open) return;
     setError('');
+    setNotice('');
     setCustom(false);
     setCustomText('');
   }, [open]);
@@ -143,68 +150,69 @@ export default function ClubPoolSheet({
 
   /* ── chip in ───────────────────────────────────────────────────────────── */
 
-  const chip = useCallback(async () => {
-    if (!pool || sending) return;
-    if (!member) { onJoinClub?.(); return; }
-    const threads = effective;
-    if (threads < MIN_CHIP) { setError(`The smallest chip is ${currencyAmount(MIN_CHIP)}.`); return; }
-    if (short > 0) { onShort?.(short); close(); return; }
-
-    setSending(true);
+  /** Only the guard calls this. `failed` means the server refused; anything unclear is `unknown`. */
+  const performChip: OnSend = async ({ attemptId, total: threads }) => {
+    if (!pool) return 'failed';
     setError('');
-    const result = await chipIn(streamId, pool.id, threads);
-    if (!result.ok && result.code === 'UNCONFIRMED') {
-      // Chips have no attempt id, so a second one is charged again. Show the real numbers before they decide.
-      const mine = (p?: Pool | null) => p?.contributors.find((c) => c.userId === myId)?.threads ?? 0;
-      const had = mine(pool);
-      const [now] = await Promise.all([refreshPool(streamId), onRefreshBalance?.()]);
-      setSending(false);
-      if (now?.id === pool.id && mine(now) >= had + threads) { setCustom(false); setCustomText(''); haptic('medium'); return; }
-      setError("We couldn't confirm your chip. Check what you have before you chip in again.");
-      return;
-    }
-    setSending(false);
+    setNotice('');
+    const mine = (p?: Pool | null) => p?.contributors.find((c) => c.userId === myId)?.threads ?? 0;
+    const had = mine(pool);
+    const result = await chipIn(streamId, pool.id, threads, attemptId);
+    const done = () => { setCustom(false); setCustomText(''); };
 
     if (result.ok) {
-      haptic(result.fired ? 'heavy' : threads >= 100 ? 'heavy' : 'medium');
-      track('pool_chip', { streamId, poolId: pool.id, giftType: pool.giftType, threads });
       // The server returns the balance it actually debited — never guess it.
       if (typeof result.balance === 'number') onBalance?.(result.balance);
-      else if (balance !== null) onBalance?.(Math.max(0, balance - threads));
-      setCustom(false);
-      setCustomText('');
-      return;
+      else void onRefreshBalance?.();
+      done();
+      if (result.duplicate) {
+        setNotice(`Your ${threads.toLocaleString()} had already gone through, and you paid once.`);
+        return 'sent';
+      }
+      haptic(result.fired || threads >= 100 ? 'heavy' : 'medium');
+      track('pool_chip', { streamId, poolId: pool.id, giftType: pool.giftType, threads });
+      return 'sent';
+    }
+    if (result.code === 'UNCONFIRMED') {
+      // The room's own list may already show it.
+      const [now] = await Promise.all([refreshPool(streamId), onRefreshBalance?.()]);
+      if (now?.id !== pool.id || mine(now) < had + threads) return 'unknown';
+      done();
+      haptic('medium');
+      return 'sent';
     }
 
-    if (result.status === 403 && result.code === 'CLUB_REQUIRED') {
-      setError('Join the club first, then chip in.');
-      return;
-    }
     if (result.status === 402 || result.code === 'INSUFFICIENT_THREADS') {
       const have = typeof result.balance === 'number' ? result.balance : (balance ?? 0);
       const need = typeof result.needed === 'number' ? result.needed : threads;
       if (typeof result.balance === 'number') onBalance?.(result.balance);
       onShort?.(Math.max(1, need - have));
       close();
-      return;
+    } else if (result.code === 'CLUB_REQUIRED') setError('Join the club first, then chip in.');
+    else if (result.code === 'SELF_GIFT') setError("You can't chip in for yourself.");
+    else if (result.status === 409) setError('That club gift just ended. Nothing was charged.');
+    else setError(result.message || "That didn't go through. Nothing was charged.");
+    return 'failed';
+  };
+
+  const chip = () => {
+    if (!pool || sending) return;
+    if (!member) { onJoinClub?.(); return; }
+    // Is this the chip we could not confirm? Then send that very one again: it is charged once. The room may
+    // have raised so much since that the amount here was cut down; the server cuts the repeat the same way.
+    const again = guard.unanswered((q) => q.total === effective || (effective === remaining && q.total > effective));
+    if (!again) {
+      if (effective < MIN_CHIP) { setError(`The smallest chip is ${currencyAmount(MIN_CHIP)}.`); return; }
+      if (short > 0) { onShort?.(short); close(); return; }
     }
-    if (result.code === 'SELF_GIFT') { setError("You can't chip in for yourself."); return; }
-    if (result.code === 'POOL_CLOSED' || result.code === 'POOL_EXPIRED' || result.status === 409) {
-      setError('That club gift just ended. Nothing was charged.');
-      return;
-    }
-    if (result.status === 400) {
-      setError(result.message || "That didn't go through. Nothing was charged.");
-      return;
-    }
-    setError(result.message || 'No connection. Nothing was sent.');
-  }, [pool, sending, member, onJoinClub, effective, short, onShort, close, streamId, balance, onBalance, onRefreshBalance, myId, MIN_CHIP]);
+    guard.run(again ?? { giftId: 'chip', label: `chip of ${effective.toLocaleString()}`, quantity: 1, total: effective }, performChip, undefined, TAP_COOLDOWN_MS);
+  };
 
   const cancelPool = useCallback(async () => {
     if (!pool) return;
-    setSending(true);
+    setClosing(true);
     const result = await closePool(streamId, pool.id);
-    setSending(false);
+    setClosing(false);
     if (result.ok) { haptic('light'); close(); return; }
     setError(result.message || "That didn't go through.");
   }, [pool, streamId, close]);
@@ -303,11 +311,17 @@ export default function ClubPoolSheet({
           </p>
         )}
 
-        {error && <p role="alert" className="pt-2 text-body text-live">{error}</p>}
+        {error ? <p role="alert" className="pt-2 text-body text-live">{error}</p>
+          : view.warning && !sending ? (
+            <div role="alert" className="flex items-center gap-2 pt-2 text-body text-live">
+              <p className="min-w-0 flex-1">We couldn&apos;t confirm your {view.warning.label}. Check what you have. The same chip again won&apos;t charge you twice.</p>
+              <button type="button" onClick={() => guard.dismiss()} aria-label="OK, hide this message" className="q-btn q-btn-sm q-btn-quiet flex-none">OK</button>
+            </div>
+          ) : notice && <p role="status" className="pt-2 text-body text-secondary">{notice}</p>}
 
         {member ? (
           <button type="button" onClick={chip} disabled={sending || left <= 0} aria-busy={sending || undefined} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">
-            {sending ? 'Sending' : `Chip in ${effective.toLocaleString()}, ${about(effective)}`}
+            {view.pending ? 'Sending' : `Chip in ${effective.toLocaleString()}, ${about(effective)}`}
           </button>
         ) : eligible ? (
           <button type="button" onClick={() => onJoinClub?.()} disabled={joiningClub} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">
@@ -363,7 +377,9 @@ export function ClubPoolOpener({
   const config = usePoolConfig();
   const [giftType, setGiftType] = useState<string>('crown');
   const [sendPartial, setSendPartial] = useState(false);
-  const [working, setWorking] = useState(false);
+  const myId = useAuthStore((s) => s.user?.id) || '';
+  const { guard, view } = useSendGuard(`pool-open:${streamId}`);
+  const working = !!view.pending;
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -384,35 +400,36 @@ export function ClubPoolOpener({
   const chosenTarget = targetOf(giftType);
   const haloLocked = !!chosen.plusOnly && !plus;
 
-  async function submit() {
-    if (working) return;
-    if (haloLocked) { onPlusNeeded?.(); return; }
-    setWorking(true);
+  /** Only the guard calls this. A repeat after a lost answer gets the first one back, never a second. */
+  const performOpen: OnSend = async ({ attemptId }) => {
     setError('');
-    const result = await openPool({ streamId, giftType, sendPartial });
-    setWorking(false);
+    const started = (pool: Pool | null) => { haptic('heavy'); onOpened?.(pool); close(); return 'sent' as const; };
+    const result = await openPool({ streamId, giftType, sendPartial, attemptId });
     if (result.ok) {
-      haptic('heavy');
-      track('pool_opened', { streamId, giftType, sendPartial });
-      onOpened?.(result.pool);
-      close();
-      return;
+      if (result.duplicate && result.pool?.status !== 'OPEN') {
+        setError('Your first try had started one, and it is over now.');
+        return 'sent';
+      }
+      if (!result.duplicate) track('pool_opened', { streamId, giftType, sendPartial });
+      return started(result.pool);
     }
-    if (result.status === 403 && result.code === 'PLUS_REQUIRED') { onPlusNeeded?.(); return; }
-    if (result.status === 403 && result.code === 'CLUB_REQUIRED') {
-      setError('Only club members can start one.');
-      return;
+    if (result.code === 'UNCONFIRMED') {
+      const now = await refreshPool(streamId);
+      const by = now && typeof now.opener === 'object' ? now.opener?.userId ?? now.opener?.id : null;
+      return now && by === myId && now.giftType === giftType && !!now.sendPartial === sendPartial ? started(now) : 'unknown';
     }
-    if (result.status === 409 || result.code === 'POOL_OPEN') {
-      setError('One is already running. There can only be one at a time.');
-      return;
-    }
-    if (result.status === 429 || result.code === 'POOL_COOLDOWN') {
-      setError('The last one just ended. Try again in two minutes.');
-      return;
-    }
-    if (result.code === 'SELF_GIFT') { setError("You can't start one in your own room."); return; }
-    setError(result.message || "That didn't start. Nothing was charged.");
+    if (result.code === 'PLUS_REQUIRED') onPlusNeeded?.();
+    else if (result.code === 'CLUB_REQUIRED') setError('Only club members can start one.');
+    else if (result.status === 409) setError('One is already running. There can only be one at a time.');
+    else if (result.status === 429) setError('The last one just ended. Try again in two minutes.');
+    else if (result.code === 'SELF_GIFT') setError("You can't start one in your own room.");
+    else setError(result.message || "That didn't start. Nothing was charged.");
+    return 'failed';
+  };
+
+  function submit() {
+    if (haloLocked) { onPlusNeeded?.(); return; }
+    guard.run({ giftId: `${giftType}${sendPartial ? '+partial' : ''}`, label: chosen.label, quantity: 1, total: 0 }, performOpen, undefined, TAP_COOLDOWN_MS);
   }
 
   if (!open) return null;
@@ -469,7 +486,11 @@ export function ClubPoolOpener({
           </button>
         </div>
 
-        {error && <p role="alert" className="pb-1 text-body text-live">{error}</p>}
+        {(error || (view.warning && !working)) && (
+          <p role="alert" className="pb-1 text-body text-live">
+            {error || `We couldn't confirm that your ${view.warning!.label} started. Trying again won't start a second one.`}
+          </p>
+        )}
 
         <button type="button" onClick={submit} disabled={working} aria-busy={working || undefined} className="q-btn q-btn-lg q-btn-gold mt-1 w-full">
           {working ? 'Starting' : haloLocked ? 'See Plus' : `Start a ${chosen.label}, ${currencyAmount(chosenTarget)}`}

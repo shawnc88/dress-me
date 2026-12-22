@@ -94,6 +94,12 @@ export class SendGuard {
   /** The id the next send of this quote will use: the unconfirmed one if there is one, else a new one. */
   idFor(quote: Quote): string { this.recall(false); return this.open.get(keyOf(quote))?.attemptId ?? newId(); }
 
+  /** The newest send without an answer that matches, for a caller whose next quote may differ from it. */
+  unanswered(match: (q: Quote) => boolean): Quote | undefined {
+    this.recall(false);
+    return [...this.open.values()].reverse().find((o) => match(o.quote))?.quote;
+  }
+
   /** False when locked; nothing is called in that case. onResult may run twice: 'unknown' at the timeout, then the late reply. */
   run(quote: Quote, onSend: OnSend, onResult: (r: SendResult) => void = () => {}, cooldown = this.cooldown): boolean {
     if (this.view.locked) return false;

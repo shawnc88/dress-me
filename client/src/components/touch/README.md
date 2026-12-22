@@ -5,7 +5,7 @@ Gifts, prizes and panels you can move with a finger. Everything in the table is 
 Import from `@/components/touch`. Everything heavy is lazy. A piece that wraps content already on screen (`PullToRefresh`, `DragToDismiss`, `DockablePiece` in the camera room) is imported from its own file, so the content never waits for it or remounts. Never import `TouchCanvas` directly: it pulls in three.
 
 ## Sending a gift
-Every gift goes through `guardFor(recipientId).run(...)` and `lib/giftSend.ts` `postGift`, which passes `attemptId` and gives up after 12 s. The server keeps the id unique per sender and answers a repeat with the first result and `duplicate: true`. Do not call `/api/threads/gift` any other way.
+Every gift goes through `guardFor(recipientId).run(...)` and `lib/giftSend.ts` `postGift`, which passes `attemptId` and gives up after 12 s. The server keeps the id unique per sender and answers a repeat with the first result and `duplicate: true`. Do not call `/api/threads/gift` any other way. Club gifts use the same guard, one per pool (`pool:<id>`), with `chipIn` and `openPool` in `lib/pools.ts`.
 - Only a 4xx answer is `'failed'`. No answer, a timeout, 408 and 5xx are `'unknown'`.
 - `duplicate: true` means an earlier try had gone through and nothing new was sent. Say that, never "Sent", and do not count it in a combo.
 - "Add and send" parks the gift (`bwm:pending-gift`, armed) and sends it once the coins arrive. It is disarmed before the request leaves, and called off when the coin sheet closes without a purchase, another gift or quantity is picked, plain Add is used, or the coins have not come after 20 s. `BuyCoinsModal` does not reload when it is given `onPurchased`: a reload would kill the send.

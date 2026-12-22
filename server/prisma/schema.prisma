@@ -1513,10 +1513,13 @@ model GiftPool {
   // target, convert to the largest gift <= raised instead of refunding.
   sendPartial Boolean        @default(false)
   expiresAt   DateTime
+  // The opener's own id for one press of Start. A repeat gets this pool back.
+  attemptId   String?
   createdAt   DateTime       @default(now())
 
   contributions GiftPoolContribution[]
 
+  @@unique([openerId, attemptId])
   @@index([streamId, status])
   @@index([status, expiresAt])
   @@index([creatorId])
@@ -1535,8 +1538,14 @@ model GiftPoolContribution {
   pool      GiftPool @relation(fields: [poolId], references: [id], onDelete: Cascade)
   userId    String
   threads   Int
+  // The fan's own id for one press of Chip in, and the amount they asked for
+  // (`threads` can be less: the last chip is cut to what was missing). A repeat
+  // is answered with this chip instead of being charged again.
+  attemptId String?
+  requested Int?
   createdAt DateTime @default(now())
 
+  @@unique([userId, attemptId])
   @@index([poolId])
   @@index([userId])
 }

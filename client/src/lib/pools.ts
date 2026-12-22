@@ -12,8 +12,8 @@
  * looks exactly like a room with no pool open, never like a broken room.
  *
  * Contract (BUILD-CONTRACT.md → Club pool):
- *   POST /api/pools { streamId, giftType, sendPartial? }
- *   POST /api/pools/:id/chip { threads }
+ *   POST /api/pools { streamId, giftType, sendPartial?, attemptId? }
+ *   POST /api/pools/:id/chip { threads, attemptId? }
  *   POST /api/pools/:id/close
  *   GET  /api/pools/active?streamId=
  *   sockets pool:opened | pool:progress | pool:fired | pool:refunded → { pool }
@@ -75,7 +75,14 @@ export interface PoolState {
 
 /** A write that either moved the pool or explains itself. */
 export type PoolResult =
-  | { ok: true; pool: Pool | null; balance?: number; fired?: boolean }
+  | {
+      ok: true;
+      pool: Pool | null;
+      balance?: number;
+      fired?: boolean;
+      /** An earlier try had already gone through. Nothing new happened. */
+      duplicate?: boolean;
+    }
   | {
       ok: false;
       status: number;
@@ -328,78 +335,78 @@ function wire(streamId: string) {
   });
 }
 
-/** Open a pool. The opener's entitlements are checked server-side. */
-export async function openPool(args: {
-  streamId: string;
-  giftType: string;
-  sendPartial?: boolean;
-}): Promise<PoolResult> {
-  const t = token();
-  if (!t) return { ok: false, status: 401, code: 'UNAUTHENTICATED', message: 'Log in to open a pool.' };
-  try {
-    const res = await fetch(`${API_URL}/api/pools`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-      body: JSON.stringify({
-        streamId: args.streamId,
-        giftType: args.giftType,
-        sendPartial: !!args.sendPartial,
-      }),
-    });
-    if (!res.ok) {
-      const err = await readError(res);
-      if (err.status === 404 || err.status === 501) set(args.streamId, { available: false });
-      return { ok: false, ...err };
-    }
-    const pool = normalize(await res.json().catch(() => null));
-    set(args.streamId, { available: true, pool, fired: null, refunded: null });
-    return { ok: true, pool };
-  } catch {
-    return { ok: false, status: 0, code: 'OFFLINE', message: 'No connection — nothing was sent.' };
-  }
-}
+const WRITE_TIMEOUT_MS = 12_000;
 
-const CHIP_TIMEOUT_MS = 12_000;
-
-/** Chip into an open pool. Threads leave the balance server-side. */
-export async function chipIn(streamId: string, poolId: string, threads: number): Promise<PoolResult> {
+/**
+ * A POST that can move a pool. It always settles. No answer, a server error or a
+ * proxy error can all hide one that went through, so those are UNCONFIRMED and the
+ * next try must carry the same attempt id.
+ */
+async function write(streamId: string, path: string, body: object): Promise<{ ok: true; body: any } | Extract<PoolResult, { ok: false }>> {
   const t = token();
-  if (!t) return { ok: false, status: 401, code: 'UNAUTHENTICATED', message: 'Log in to chip in.' };
+  if (!t) return { ok: false, status: 401, code: 'UNAUTHENTICATED', message: 'Log in first.' };
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), CHIP_TIMEOUT_MS);
+  const timer = setTimeout(() => abort.abort(), WRITE_TIMEOUT_MS);
   try {
-    const res = await fetch(`${API_URL}/api/pools/${encodeURIComponent(poolId)}/chip`, {
+    const res = await fetch(`${API_URL}/api/pools${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-      body: JSON.stringify({ threads }),
+      body: JSON.stringify(body),
       signal: abort.signal,
     });
-    // A server or proxy error can hide a chip that was taken.
-    if (res.status >= 500 || res.status === 408) return { ok: false, status: res.status, code: 'UNCONFIRMED', message: '' };
+    if ((res.status >= 500 && res.status !== 501) || res.status === 408) return { ok: false, status: res.status, code: 'UNCONFIRMED', message: '' };
     if (!res.ok) {
       const err = await readError(res);
       if (err.status === 404 || err.status === 501) set(streamId, { available: false });
       return { ok: false, ...err };
     }
-    const body = await res.json().catch(() => null as any);
-    const pool = normalize(body);
-    if (pool) set(streamId, { available: true, pool });
-    const balance = Number(body?.balance);
-    return {
-      ok: true,
-      pool,
-      ...(Number.isFinite(balance) ? { balance } : {}),
-      fired: !!body?.fired,
-    };
+    return { ok: true, body: await res.json().catch(() => null) };
   } catch {
-    // The line dropped or was silent too long. The chip may well have been taken.
     return { ok: false, status: 0, code: 'UNCONFIRMED', message: '' };
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** Ask the server for this room's pool again, after a chip we could not confirm. Undefined: no answer. */
+/** Show the pool a write answered with. It can be over by now: filled by this chip, or long ago for a repeat. */
+function place(streamId: string, pool: Pool | null) {
+  if (!pool) return;
+  if (pool.status === 'OPEN') set(streamId, { available: true, pool });
+  else if (entry(streamId).state.pool?.id === pool.id) set(streamId, { pool: null });
+}
+
+/** Open a pool. The opener's entitlements are checked server-side. */
+export async function openPool(args: {
+  streamId: string;
+  giftType: string;
+  sendPartial: boolean;
+  attemptId: string;
+}): Promise<PoolResult> {
+  const r = await write(args.streamId, '', args);
+  if (!r.ok) return r;
+  const pool = normalize(r.body);
+  if (!r.body?.duplicate) set(args.streamId, { fired: null, refunded: null });
+  place(args.streamId, pool);
+  return { ok: true, pool, duplicate: !!r.body?.duplicate };
+}
+
+/** Chip into an open pool. Threads leave the balance server-side, once per attempt id. */
+export async function chipIn(streamId: string, poolId: string, threads: number, attemptId: string): Promise<PoolResult> {
+  const r = await write(streamId, `/${encodeURIComponent(poolId)}/chip`, { threads, attemptId });
+  if (!r.ok) return r;
+  const pool = normalize(r.body);
+  place(streamId, pool);
+  const balance = Number(r.body?.balance);
+  return {
+    ok: true,
+    pool,
+    ...(Number.isFinite(balance) ? { balance } : {}),
+    fired: !!r.body?.fired,
+    duplicate: !!r.body?.duplicate,
+  };
+}
+
+/** Ask the server for this room's pool again, after a write we could not confirm. Undefined: no answer. */
 export async function refreshPool(streamId: string): Promise<Pool | null | undefined> {
   entry(streamId).fetched = false;
   await loadActive(streamId);
