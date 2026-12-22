@@ -10,6 +10,7 @@ import GiftTurntable from './GiftTurntable';
 import { useSheetDrag } from './useSheetDrag';
 import { portalRoot } from './portalRoot';
 import PlusBadge from '@/components/plus/PlusBadge';
+import { VipBadge } from '@/components/ui/VipBadge';
 
 export type PrizeItem =
   | { kind: 'gift'; giftId: string }
@@ -25,8 +26,19 @@ export interface PrizeInspectorProps {
   action?: ReactNode;
 }
 const BADGE = { plus: 'Plus', vip: 'VIP', supporter: 'Supporter', elite: 'Elite', inner_circle: 'Inner Circle', streak_7: '7-day streak', streak_30: '30-day streak' };
+const TIERS = new Set<string>(['vip', 'supporter', 'elite', 'inner_circle']);
 export const titleOf = (i: PrizeItem) =>
   i.kind === 'gift' ? getGift(i.giftId).label : i.kind === 'badge' ? BADGE[i.badge] : i.kind === 'streak' ? `${i.days}-day streak` : i.title;
+
+/** Any title fits the card: long ones and long words get smaller type, then an ellipsis. It is printed in full below. */
+function CardTitle({ text }: { text: string }) {
+  const word = Math.max(...text.split(/\s+/).map((w) => w.length));
+  const size = Math.max(18, Math.min(text.length <= 24 ? 34 : text.length <= 48 ? 26 : 21, Math.floor(176 / (word * 0.58))));
+  return (
+    <span className="overflow-hidden font-display font-extrabold leading-[1.1] text-white [overflow-wrap:anywhere]"
+      style={{ fontSize: size, display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: Math.floor(180 / (size * 1.1)) }}>{text}</span>
+  );
+}
 
 /** The card is for looking at; every word on it is also plain text below, so assistive tech skips the card. */
 function TwoSided({ front, back, spoken }: { front: ReactNode; back: ReactNode; spoken: string }) {
@@ -117,12 +129,16 @@ function Inner({ onClose, item, facts = [], action }: PrizeInspectorProps) {
           <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4">
             <div className="flex justify-center">
               {item.kind === 'gift' && <GiftTurntable giftId={item.giftId} label={title} size={264} buttons />}
-              {item.kind === 'badge' && <TwoSided spoken={spoken} front={<>{item.badge === 'plus' ? <PlusBadge size="xl" title="" /> : <span className={small}>Badge</span>}<span className={big}>{title}</span></>} back={<Facts facts={facts} />} />}
+              {item.kind === 'badge' && <TwoSided spoken={spoken} front={
+                item.badge === 'plus' ? <><PlusBadge size="xl" title="" className="h-24 w-24" /><span className={big}>{title}</span></>
+                : TIERS.has(item.badge) ? <span className="m-auto" style={{ transform: 'scale(1.6)' }}><VipBadge tier={item.badge} size="md" /></span>
+                : <><span className={small}>Badge</span><span className={big}>{title}</span></>} back={<Facts facts={facts} />} />}
               {item.kind === 'streak' && <TwoSided spoken={spoken} front={<><span className="font-display text-[112px] font-extrabold leading-none text-white">{item.days}</span><span className="text-[17px] font-semibold text-white">days in a row</span></>} back={<><span className={small}>Reward</span><span className="text-[22px] font-bold leading-7 text-white">{item.reward}</span></>} />}
-              {item.kind === 'prize' && <TwoSided spoken={spoken} front={<><span className={small}>Prize</span><span className={big}>{item.title}</span></>}
-                back={<><span className="text-[16px] leading-6 text-white">{item.details || item.title}</span><span className={small}>{[item.valueUsd != null && `Value $${item.valueUsd.toLocaleString()}`, ends && `Ends ${ends}`].filter(Boolean).join('. ')}</span></>} />}
+              {item.kind === 'prize' && <TwoSided spoken={spoken} front={<><span className={small}>Prize</span><CardTitle text={item.title} /></>}
+                back={<><span className="line-clamp-6 text-[16px] leading-6 text-white [overflow-wrap:anywhere]">{item.details || item.title}</span><span className={small}>{[item.valueUsd != null && `Value $${item.valueUsd.toLocaleString()}`, ends && `Ends ${ends}`].filter(Boolean).join('. ')}</span></>} />}
             </div>
-            <h2 className={`${big} mt-7`}>{title}</h2>
+            {/* A badge is its own name; printing it again says nothing. */}
+            {item.kind !== 'badge' && <h2 className={`${big} mt-7 [overflow-wrap:anywhere]`}>{title}</h2>}
             {details && <p className="mt-3 text-[16px] leading-6 text-white">{details}</p>}
             {rows.length > 0 && <div className="mt-4"><Facts facts={rows} /></div>}
             {action && <div className="mt-6">{action}</div>}

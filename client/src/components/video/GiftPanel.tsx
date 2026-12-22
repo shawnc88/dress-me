@@ -9,6 +9,7 @@ import { track, trackPlusPromptShown } from '@/lib/analytics';
 import { GIFTS_BY_COST, getGift, type GiftDef } from '@/lib/liveEffects/catalog';
 import { approxFanUsd } from '@/lib/money';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
+import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Row } from '@/components/ui/Row';
@@ -60,8 +61,6 @@ interface PendingSend {
    * get spent by a page reload.
    */
   armed: boolean;
-  /** The id this send went out with, or will. Sending it again is then the same gift, not a second one. */
-  attemptId?: string;
 }
 
 /** Repeats by tapping stay as quick as they were. A throw keeps the guard's longer pause. */
@@ -91,6 +90,12 @@ function writePending(p: PendingSend | null) {
     else sessionStorage.removeItem(PENDING_KEY);
   } catch {}
 }
+
+/** The fan changed their mind: coins that arrive later must not send anything by themselves. */
+const dropPending = () => writePending(null);
+
+/** Under this height the row for turning and throwing would push gifts off the screen, so the gift turns in its own tile. */
+const TIGHT_HEIGHT = 620;
 
 /**
  * Does an armed send exist for this room? The room page calls this on mount so
@@ -132,6 +137,17 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
 
   const [balance, setBalance] = useState<number | null>(null);
   const [showBuy, setShowBuy] = useState(false);
+  // Closing the coin sheet without buying calls off "Add and send"; so does leaving with it open.
+  const buying = useRef({ open: false, bought: false });
+  buying.current.open = showBuy;
+  useEffect(() => { const b = buying.current; return () => { if (b.open && !b.bought) dropPending(); }; }, []);
+  const openBuy = (forGift = false) => {
+    if (!forGift) dropPending();
+    buying.current.bought = false;
+    setShowBuy(true);
+  };
+  const { full } = useVisibleHeight();
+  const tight = (full || window.innerHeight) < TIGHT_HEIGHT;
   const [packs, setPacks] = useState<Pack[]>(FALLBACK_PACKS);
 
   const { plus, data: plusData, plusPurchasable } = usePlus();
@@ -269,13 +285,14 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     const gift = GIFTS_BY_COST.find((g) => g.id === giftId);
     if (!gift) return 'failed';
     setError('');
+    setToast('');
     const token = localStorage.getItem('token');
     if (!token) { setError('Sign in to send a gift.'); return 'failed'; }
 
-    // Parked, never armed, and with its id: a reload in the middle of this
-    // brings the selection back, and sending it again is answered as this one.
+    // Parked, never armed: a reload in the middle of this brings the selection
+    // back. The guard remembers the id, so sending it again is the same gift.
     const parked = { streamId, giftType: gift.id, quantity: qty, at: Date.now(), armed: false };
-    writePending({ ...parked, attemptId });
+    writePending(parked);
 
     const { result, status, data } = await postGift({ streamId, giftType: gift.id, surface: 'live', quantity: qty, attemptId }, token);
 
@@ -309,7 +326,13 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     // The gift broadcast is emitted server-side from POST /api/threads/gift
     // (threads.ts) to everyone in the room — no client socket needed here.
 
-    if (!data?.duplicate) track('gift_sent', { streamId, giftType: gift.id, threads: gift.cost * qty, quantity: qty });
+    // An earlier try had gone through after all. Nothing new was sent or charged, so never say "Sent".
+    if (data?.duplicate) {
+      setToast(`Your ${gift.label}${qty > 1 ? ` ×${qty}` : ''} had already gone through, and you paid once. Tap Send for another.`);
+      return result;
+    }
+
+    track('gift_sent', { streamId, giftType: gift.id, threads: gift.cost * qty, quantity: qty });
     haptic(qty > 1 || combo >= 4 ? 'heavy' : combo >= 1 ? 'medium' : 'light');
     setCombo((c) => c + 1);
     setSentAt(Date.now());
@@ -340,7 +363,6 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     setSelected(pending.giftType);
     setQuantity(pending.quantity);
     const quote = quoteFor(gift, pending.quantity);
-    if (pending.attemptId) guard.adopt(quote, pending.attemptId);
     // Parked, not armed: bring the selection back and let them decide.
     if (!pending.armed) { refreshBalance(); return; }
 
@@ -353,6 +375,8 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
       if (bal != null && bal >= quote.total && guard.run(quote, performRef.current, undefined, TAP_COOLDOWN_MS)) return;
       await new Promise((r) => setTimeout(r, 2000));
     }
+    // The coins never came. If they turn up later, sending is up to the fan.
+    if (readPending()?.at === pending.at) dropPending();
   }, [streamId, refreshBalance, guard]);
 
   // A purchase can complete three ways — a Stripe return (page reload), an IAP
@@ -372,7 +396,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   useEffect(() => () => { if (comboTimerRef.current) clearTimeout(comboTimerRef.current); }, []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(''), 3200);
+    const t = setTimeout(() => setToast(''), Math.max(3200, toast.length * 80));
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -422,6 +446,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
       return;
     }
     haptic('light');
+    dropPending();
     setSelected(gift.id);
   }
 
@@ -432,6 +457,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
       longPressFiredRef.current = true;
       if (gift.plusOnly && !plus) { openPlusPaywall('halo'); return; }
       // Hold = repeat. The tap path still exists for anyone who can't hold.
+      dropPending();
       setSelected(gift.id);
       setQuantity(10);
       haptic('medium');
@@ -453,9 +479,9 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   /** The fused CTA: buy exactly enough, then send what they already picked. */
   async function buyAndSend() {
     if (!selectedGift || !fusedPack) return;
-    writePending({ streamId, giftType: selectedGift.id, quantity, at: Date.now(), armed: true, attemptId: guard.idFor(quoteFor(selectedGift, quantity)) });
+    writePending({ streamId, giftType: selectedGift.id, quantity, at: Date.now(), armed: true });
     track('paywall_viewed', { surface: 'gift_topup', streamId, packId: fusedPack.id });
-    setShowBuy(true);
+    openBuy(true);
   }
 
   const doubleOn = !!doubleImpact?.active;
@@ -474,7 +500,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   const step = QUANTITIES.indexOf(quantity as (typeof QUANTITIES)[number]);
   const setStep = (d: 1 | -1) => {
     const next = QUANTITIES[step + d];
-    if (next) { setQuantity(next); haptic('light'); }
+    if (next) { dropPending(); setQuantity(next); haptic('light'); }
   };
   const topUp = short > 0 && !!selectedGift && !!fusedPack;
   const what = selectedGift ? `${selectedGift.label}${quantity > 1 ? ` ×${quantity}` : ''}` : '';
@@ -491,7 +517,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
             {balance !== null && `You have ${currencyAmount(balance)}`}
           </p>
         </div>
-        <button type="button" onClick={() => setShowBuy(true)} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
+        <button type="button" onClick={() => openBuy()} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
         {inline && (
           <button type="button" onClick={onClose} aria-label="Close gifts" className="top-action -mr-2.5 flex-none">
             <X aria-hidden className="h-6 w-6" strokeWidth={1.9} />
@@ -503,7 +529,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         {topUp ? (
           /* ─── Short: the packs that cover it, in the same place ─── */
           <div>
-            <button type="button" onClick={() => setSelected(null)} className="flex min-h-[44px] items-center gap-1 text-body text-secondary active:opacity-60">
+            <button type="button" onClick={() => { dropPending(); setSelected(null); }} className="flex min-h-[44px] items-center gap-1 text-body text-secondary active:opacity-60">
               <ChevronLeft aria-hidden className="-ml-1.5 h-5 w-5" strokeWidth={1.9} /> All gifts
             </button>
             <div className="flex items-center gap-3 pb-1">
@@ -534,10 +560,11 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
           </div>
         ) : (
           <>
-            {/* ─── The one they picked, to turn or throw. Send stays at the foot. ─── */}
-            {selectedGift && stageRef && (
-              <div className="pb-1" style={{ minHeight: 84 }}>
-                <ThrowToSend
+            {/* ─── The one they picked, to turn or throw. Send stays at the foot. Its room is
+                kept from the start: if picking moved the grid, a second tap would land on another gift. ─── */}
+            {stageRef && !tight && (
+              <div className="flex items-center pb-1" style={{ height: 84 }}>
+                {selectedGift ? <ThrowToSend
                   bare
                   size={80}
                   gift={{ id: selectedGift.id, label: selectedGift.label, unitCost: selectedGift.cost, quantity }}
@@ -547,7 +574,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                   stageRef={stageRef}
                   enabled={canThrow && !(selectedGift.plusOnly && !plus)}
                   onSend={performSend}
-                />
+                /> : <p className="text-body text-secondary">Pick a gift. You can turn it here.</p>}
               </div>
             )}
             {/* ─── The eight gifts, price ascending ─── */}
@@ -555,9 +582,10 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
               {gifts.map((gift) => {
                 const locked = !!gift.plusOnly && !plus;
                 const isSelected = selected === gift.id;
+                const turns = tight && isSelected && !!stageRef;
                 return (
+                  <div key={gift.id} className="relative min-w-0">
                   <button
-                    key={gift.id}
                     type="button"
                     onPointerDown={() => startLongPress(gift)}
                     onPointerUp={endLongPress}
@@ -571,13 +599,15 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                         ? `${gift.label}, for Plus members`
                         : `${gift.label}, ${currencyAmount(gift.cost)}, ${about(gift.cost)}`
                     }
-                    className={`flex min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'bg-ink-800' : ''}`}
+                    className={`flex w-full min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'bg-ink-800' : ''}`}
                     style={{ boxShadow: isSelected ? 'inset 0 0 0 2px #F5C044' : undefined, touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
                   >
-                    <GiftArt id={gift.id} size={56} />
+                    <span className="block" style={{ opacity: turns ? 0 : 1 }}><GiftArt id={gift.id} size={56} /></span>
                     <span className="mt-1 block max-w-full truncate text-body font-[650] text-primary">{gift.label}</span>
                     <span className="block text-label tabular-nums text-secondary">{gift.plusOnly && locked ? 'Plus' : gift.cost.toLocaleString()}</span>
                   </button>
+                  {turns && <div className="absolute inset-x-0 top-1.5 flex justify-center"><GiftTurntable giftId={gift.id} label={gift.label} size={56} /></div>}
+                  </div>
                 );
               })}
             </div>
@@ -693,17 +723,20 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         joiningClub={joiningClub}
         balance={balance}
         onBalance={(b) => setBalance(b)}
-        onShort={() => setShowBuy(true)}
+        onShort={() => openBuy()}
+        onRefreshBalance={refreshBalance}
       />
 
       <BuyCoinsModal
         open={showBuy}
-        onClose={() => setShowBuy(false)}
+        onClose={() => { if (!buying.current.bought) dropPending(); setShowBuy(false); }}
         currentBalance={balance || 0}
         packId={topUp ? fusedPack!.id : undefined}
         onPurchased={(newBal) => {
+          buying.current.bought = true;
           setBalance(newBal);
-          resumePending();
+          // Coins bought with plain Add send nothing and change nothing that is picked.
+          if (readPending()?.armed) resumePending();
         }}
       />
     </div>

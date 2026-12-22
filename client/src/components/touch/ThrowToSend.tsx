@@ -192,6 +192,7 @@ export default function ThrowToSend(p: ThrowToSendProps) {
     result?.kind === 'failed' ? "Didn't send. You weren't charged." :
     phase === 'missed' ? 'Not sent. Hold past the line until it turns gold.' : '';
   const { lineY, stage } = geo.current;
+  const fromLeft = geo.current.left + size / 2 < stage.left + stage.width / 3;
   const steps = phase === 'lifted' || phase === 'armed' || phase === 'missed' ? status : '';
 
   return (
@@ -204,7 +205,7 @@ export default function ThrowToSend(p: ThrowToSendProps) {
       {p.bare ? (
         <div className="min-w-0 flex-1">
           <p aria-hidden className="text-body text-secondary">
-            {steps || (canThrow ? 'Turn it, or drag it up onto the picture to send.' : reduced ? '' : 'Turn it with your finger.')}
+            {steps || (canThrow ? 'Turn it, or drag it up onto the picture. Let go when the line turns gold.' : reduced ? '' : 'Turn it with your finger.')}
           </p>
           <p className="sr-only" aria-live="polite">{steps}</p>
         </div>
@@ -241,9 +242,10 @@ export default function ThrowToSend(p: ThrowToSendProps) {
               <img src={`/gifts/thumbs/${gift.id}.png`} alt="" width={size} height={size} draggable={false} className="h-full w-full object-contain" />
             </div>
           )}
-          {/* At the left edge, clear of the gift and the finger, and above both. */}
+          {/* On the side the gift did not come from, and under it, so the words never hide what is in the hand.
+              On the right it stays clear of the sound button. */}
           {held && (
-            <p className="fixed rounded-lg bg-[#07060E] px-2.5 py-1.5 text-[13px] font-semibold leading-4 text-white" style={{ left: stage.left + 8, top: lineY + 8, maxWidth: Math.max(88, stage.width / 2 - size / 2 - 16), zIndex: 91 }}>
+            <p className="fixed rounded-lg bg-[#07060E] px-2.5 py-1.5 text-[13px] font-semibold leading-4 text-white" style={{ ...(fromLeft ? { right: window.innerWidth - stage.left - stage.width + 72 } : { left: stage.left + 8 }), top: lineY + 8, maxWidth: Math.max(88, stage.width / 2 - size / 2 - 16), zIndex: 89 }}>
               {phase === 'armed' && <span className="block text-gold-400">Let go to send</span>}
               {name}<br />{cost}
             </p>

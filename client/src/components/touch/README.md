@@ -7,14 +7,15 @@ Import from `@/components/touch`. Everything heavy is lazy. A piece that wraps c
 ## Sending a gift
 Every gift goes through `guardFor(recipientId).run(...)` and `lib/giftSend.ts` `postGift`, which passes `attemptId` and gives up after 12 s. The server keeps the id unique per sender and answers a repeat with the first result and `duplicate: true`. Do not call `/api/threads/gift` any other way.
 - Only a 4xx answer is `'failed'`. No answer, a timeout, 408 and 5xx are `'unknown'`.
-- In a room the id is also kept in the parked send (`bwm:pending-gift`), so it survives a reload. A purchase that resumes is disarmed before its request leaves, so it sends once.
+- `duplicate: true` means an earlier try had gone through and nothing new was sent. Say that, never "Sent", and do not count it in a combo.
+- "Add and send" parks the gift (`bwm:pending-gift`, armed) and sends it once the coins arrive. It is disarmed before the request leaves, and called off when the coin sheet closes without a purchase, another gift or quantity is picked, plain Add is used, or the coins have not come after 20 s. `BuyCoinsModal` does not reload when it is given `onPurchased`: a reload would kill the send.
 - `ThrowToSend bare` is the row in `GiftPanel`: the panel keeps its own Send button and words.
 
 What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, outside React):
 - One `onSend` per throw or tap. The lock covers throw and button, stays until the reply, then 1 s more, so a double tap is one send.
 - Closing and reopening the tray finds the same lock and shows "Sending".
-- After `'unknown'`, the next send of the same gift, quantity and total reuses the same `attemptId`. Only `'sent'` or `'failed'` ends an attempt. "OK" hides the warning but keeps the id. So if the first one did go through, a later deliberate repeat is answered as that first gift, once.
-- Outside a room this memory is lost when the page reloads, so a reload in the middle of an off-stage send gets a new id.
+- After `'unknown'`, the next send of the same gift, quantity and total reuses the same `attemptId`. Only `'sent'` ends it: a refused retry (401, 429, not enough coins) proves nothing about the first try. A first try that is refused leaves nothing behind. "OK" hides the warning but keeps the id.
+- Every unanswered send is written to `localStorage` (`bwm:unconfirmed-gifts`) before it leaves, per person and recipient, and kept for a day. So reloads, other gifts in between and closing the app do not lose an id, and the warning is back after a reload.
 
 `onSend` must call the panel's existing send and must always settle: give the request a time limit, because the lock waits for it. Return `'failed'` only when the server clearly refused. Lost connection or timeout is `'unknown'`. Nothing retries by itself.
 
@@ -22,6 +23,9 @@ What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, 
 - The gift must sit at least 24 px below the line, which is 72 px above the picture's bottom edge. If the tray lies over the picture and the gift is above that, it only turns and the button sends.
 - `recipientId` is the stream id in a room. `stageRef` is the picture. If the picture moves or changes size during a throw, the throw is cancelled.
 - It sends only after "Let go to send" has been on screen for 150 ms in steady frames. Let go sooner and it says "Not sent. Hold past the line until it turns gold."
+- A fast flick does not send, on purpose: it looks the same as scrolling the tray.
+- Keep the row's room from the moment the panel opens. If picking a gift moves the grid, a second tap lands on another gift.
+- Under 620 px of height `GiftPanel` has no throw; the picked gift turns inside its own tile.
 - Pulling down on the gift is left to the page or sheet, so a scrolling tray is fine.
 
 ## Where each piece goes
@@ -29,7 +33,7 @@ What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, 
 |---|---|---|
 | `GiftTurntable`, `ThrowToSend` | `pages/stream/[id].tsx`, gifts view | selected gift in `components/video/GiftPanel.tsx`; `stageRef` is the picture in `components/stage/Stage.tsx` |
 | `GiftTurntable` only | profile, replay | `components/gift/OffStageGiftSheet.tsx` (no stage to throw to) |
-| `LandedGifts` | `pages/stream/[id].tsx` | `onFloor` of `Stage`, also in `HostRoom`. `hooks/useLandedGifts.ts` feeds it. Feed it `gift-received` events only. `floorInset={45}` when `PeopleEdge` shows faces, `paused` while a big gift plays, `displayOnly` for the host. Shows one row (6 at 320 px, 8 at 390); the "8 gifts" button lists who sent them |
+| `LandedGifts` | live room | not wired: with faces on the picture's edge the gifts float across the host's body with nothing to stand on, and they need buttons on the picture. Demo only, at `/dev/touch` |
 | `PrizeInspector` gift | `pages/profile/[username].tsx`, `pages/replay/[id].tsx` | `components/gift/GiftWall.tsx`, tap a gift; opens on top, the locked profile layout does not move |
 | `PrizeInspector` streak | app frame | not wired: `components/ui/StreakBanner.tsx`; it hides after 4 s, so keep it while open |
 | `PrizeInspector` badge | `pages/profile/index.tsx`, `pages/settings/plus.tsx` | "Plus" on `PlusCard`, the Gold badge row, and your own membership badge on a creator's profile. Other people's badges are not tappable. Streak badges need a home first |

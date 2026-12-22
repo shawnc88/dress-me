@@ -42,9 +42,11 @@ export default function DockablePiece({ id, label, size, bounds, insets, corners
   const list = corners.join();
   const shift = useRef(nudge); shift.current = nudge;
   const free = !fill;
+  // While it fills a place, nothing may move it: not a finger still down, nor the cancel that follows.
+  const canMove = useRef(free); canMove.current = free;
   const [tries, retry] = useState(0);
 
-  const put = () => { if (el.current) el.current.style.transform = `translate3d(${pos.current.x}px,${pos.current.y}px,0)`; };
+  const put = () => { if (el.current && canMove.current) el.current.style.transform = `translate3d(${pos.current.x}px,${pos.current.y}px,0)`; };
   const measure = useCallback(() => {
     const b = bounds.current;
     if (!b) return;
@@ -56,7 +58,7 @@ export default function DockablePiece({ id, label, size, bounds, insets, corners
 
   const park = useCallback((c: Corner, vx = 0, vy = 0, instant = false) => {
     const t = at.current[c];
-    if (!t) return;
+    if (!t || !canMove.current) return;
     corner.current = c;
     stop.current();
     if (instant) { pos.current = { ...t }; put(); return; }
@@ -73,7 +75,7 @@ export default function DockablePiece({ id, label, size, bounds, insets, corners
   const remember = (c: Corner) => { if (persist) try { localStorage.setItem(`bwm_dock_${id}`, c); } catch { /* private mode */ } };
 
   useLayoutEffect(() => {
-    if (!free) { stop.current(); if (el.current) el.current.style.transform = ''; return; }
+    if (!free) { stop.current(); if (el.current) { el.current.style.transform = ''; el.current.style.willChange = ''; } return; }
     if (!bounds.current) { retry((n) => n + 1); return; } // first pass: the box around us gets its ref after we do
     if (persist) try {
       const c = localStorage.getItem(`bwm_dock_${id}`) as Corner | null;

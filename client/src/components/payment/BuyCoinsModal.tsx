@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { isIAPAvailable, purchaseThreads, syncThreadPurchaseToBackend } from '@/services/iap';
+import { useAuthStore } from '@/store/authStore';
 import { useIAPStore } from '@/store/iapStore';
 import { haptic } from '@/utils/native';
 import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
@@ -32,6 +33,7 @@ interface BuyCoinsModalProps {
   open: boolean;
   onClose: () => void;
   currentBalance: number;
+  /** The caller carries on from here, for example with the gift the coins were for. Without it the page reloads. */
   onPurchased?: (newBalance: number) => void;
   /** Open with this pack chosen. */
   packId?: string;
@@ -75,6 +77,14 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
   }, [open]);
   const coinsOf = (p: (typeof PACKAGES)[number]) => credited[p.id] ?? p.coins;
 
+  /** A reload here would kill whatever the caller starts with the new coins, such as sending a gift. */
+  function bought(balance: number) {
+    if (!onPurchased) { onClose(); window.location.reload(); return; }
+    onPurchased(balance);
+    onClose();
+    useAuthStore.getState().fetchMe().catch(() => {});
+  }
+
   async function handlePurchase() {
     if (purchasing) return;
     const pkg = PACKAGES[selected];
@@ -92,12 +102,11 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
           track('coin_purchase_success', { packageId: pkg.id, threads: coinsOf(pkg), provider: 'apple_iap' });
           try {
             const { balance } = await syncThreadPurchaseToBackend(result.transaction);
-            onPurchased?.(balance);
-            onClose();
-            window.location.reload();
+            bought(balance);
           } catch {
             setError(`Paid. Your ${CURRENCY.many} will show up shortly.`);
-            setTimeout(() => { onClose(); window.location.reload(); }, 2000);
+            // Not onClose: that would call off a gift still waiting for these coins.
+            setTimeout(() => window.location.reload(), 2000);
           }
         } else if (result.status === 'cancelled') {
           // noop
@@ -129,9 +138,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
       } else if (data.devMode) {
         haptic('success');
         track('coin_purchase_success', { packageId: pkg.id, threads: coinsOf(pkg), provider: 'stripe_dev' });
-        onPurchased?.(data.balance);
-        onClose();
-        window.location.reload();
+        bought(data.balance);
       }
     } catch {
       setError("The payment didn't go through. Try again.");

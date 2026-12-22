@@ -82,13 +82,14 @@ export default function OffStageGiftSheet({
   const [balance, setBalance] = useState<number>(storeUser?.threadBalance ?? 0);
   const { guard, view } = useSendGuard(creatorId);
   const sending = !!view.pending;
-  const [sent, setSent] = useState<{ giftType: string; threads: number } | null>(null);
+  const [sent, setSent] = useState<{ giftType: string; threads: number; before: boolean } | null>(null);
   const [error, setError] = useState('');
   const [short, setShort] = useState<number | null>(null);
   const [showBuy, setShowBuy] = useState(false);
   const [note, setNote] = useState('');
   const [noteState, setNoteState] = useState<'idle' | 'sending' | 'sent'>('idle');
 
+  /** Set only by "Add and send". Anything else the fan does with the sheet calls it off. */
   const resumeRef = useRef<string | null>(null);
 
   const first = firstNameOf(creatorName);
@@ -113,7 +114,7 @@ export default function OffStageGiftSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeUser?.threadBalance]);
 
-  const close = onClose;
+  const close = () => { resumeRef.current = null; onClose(); };
 
   /** Only the guard calls this. `failed` means the server refused; anything unclear is `unknown`. */
   const performSend = useCallback<OnSend>(async ({ attemptId, giftId }) => {
@@ -139,7 +140,7 @@ export default function OffStageGiftSheet({
     if (result === 'sent') {
       const newBalance = typeof data?.balance === 'number' ? data.balance : Math.max(0, balance - g.cost);
       setBalance(newBalance);
-      setSent({ giftType: g.id, threads: g.cost });
+      setSent({ giftType: g.id, threads: g.cost, before: !!data?.duplicate });
       if (!data?.duplicate) track('gift_sent', { surface, giftType: g.id, threads: g.cost });
       haptic(g.cost >= 500 ? 'heavy' : 'medium');
       onSent?.({ giftType: g.id, threads: g.cost, balance: newBalance });
@@ -159,7 +160,6 @@ export default function OffStageGiftSheet({
       const want = Number.isFinite(needed) ? needed : g.cost;
       setBalance(have);
       setShort(Math.max(1, want - have));
-      resumeRef.current = g.id;
     } else if (status === 403 && code === 'PLUS_REQUIRED') openPlusPaywall('halo');
     else if (code === 'SELF_GIFT') setError("You can't send a gift to yourself.");
     else if (code === 'CREATOR_NOT_READY') setError("This creator isn't set up for gifts yet.");
@@ -169,10 +169,10 @@ export default function OffStageGiftSheet({
 
   const send = useCallback((giftId: string) => {
     const g = GIFTS.find((x) => x.id === giftId);
-    if (!g) return;
-    if (isPlusOnly(g) && !plus) { openPlusPaywall('halo'); return; }
-    if (!localStorage.getItem('token')) { goSignIn(); return; }
-    guard.run({ giftId: g.id, label: g.label, quantity: 1, total: g.cost }, performSend);
+    if (!g) return true;
+    if (isPlusOnly(g) && !plus) { openPlusPaywall('halo'); return true; }
+    if (!localStorage.getItem('token')) { goSignIn(); return true; }
+    return guard.run({ giftId: g.id, label: g.label, quantity: 1, total: g.cost }, performSend);
   }, [guard, performSend, plus]);
 
   // Top-up resumes the exact send that ran out of Threads.
@@ -182,7 +182,9 @@ export default function OffStageGiftSheet({
     setShort(null);
     const resume = resumeRef.current;
     resumeRef.current = null;
-    if (resume) setTimeout(() => { send(resume); }, 120);
+    // Just refused, the guard may still be resting. Wait for it, a few seconds at most.
+    const go = (tries: number) => { if (resume && !send(resume) && tries > 0) setTimeout(() => go(tries - 1), 250); };
+    go(12);
   }, [send]);
 
   async function sendNote() {
@@ -233,7 +235,9 @@ export default function OffStageGiftSheet({
                 <div role="status" className="flex items-center gap-4">
                   <GiftArt id={sent.giftType} size={88} />
                   <p className="min-w-0 flex-1 text-body text-secondary">
-                    {first} gets {giftWords(sent.giftType, 1)} from you. You have {currencyAmount(balance)} left.
+                    {sent.before
+                      ? `Your first try had already gone through. ${first} got ${giftWords(sent.giftType, 1)} from you, and you paid once.`
+                      : `${first} gets ${giftWords(sent.giftType, 1)} from you.`} You have {currencyAmount(balance)} left.
                   </p>
                 </div>
                 {noteState === 'sent' ? (
@@ -265,7 +269,7 @@ export default function OffStageGiftSheet({
               <>
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-body tabular-nums text-secondary">You have {currencyAmount(balance)}</p>
-                  <button type="button" onClick={() => setShowBuy(true)} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
+                  <button type="button" onClick={() => { resumeRef.current = null; setShowBuy(true); }} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
                 </div>
                 <div role="group" aria-label="Choose a gift" className="mt-2 grid grid-cols-4 gap-1">
                   {GIFTS.map((g) => {
@@ -277,6 +281,7 @@ export default function OffStageGiftSheet({
                         type="button"
                         onClick={() => {
                           if (tileLocked) { openPlusPaywall('halo'); return; }
+                          resumeRef.current = null;
                           setSelected(g.id);
                           setShort(null);
                           setError('');
@@ -295,11 +300,11 @@ export default function OffStageGiftSheet({
                   })}
                 </div>
 
-                {gift && (
-                  <div className="flex justify-center pt-2" style={{ minHeight: 128 }}>
-                    <GiftTurntable giftId={gift.id} label={gift.label} size={120} />
-                  </div>
-                )}
+                {/* Its room is kept from the start: the sheet must not grow under a finger that is picking. */}
+                <div className="flex items-center gap-3 pt-2" style={{ height: 104 }}>
+                  {gift && <GiftTurntable giftId={gift.id} label={gift.label} size={96} />}
+                  <p className="min-w-0 flex-1 text-body text-secondary">{gift ? 'Turn it with your finger.' : 'Pick a gift to see it up close.'}</p>
+                </div>
 
                 {view.warning && !sending && (
                   <div role="alert" className="flex items-center gap-2 pt-2 text-body text-live">
@@ -314,7 +319,7 @@ export default function OffStageGiftSheet({
                     <p role="status" className="pt-3 text-body text-secondary">
                       You need {short.toLocaleString()} more {short === 1 ? CURRENCY.one : CURRENCY.many} for {giftWords(gift.id, 1)}.
                     </p>
-                    <button type="button" onClick={() => setShowBuy(true)} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">Add {CURRENCY.many} and send</button>
+                    <button type="button" onClick={() => { resumeRef.current = gift.id; setShowBuy(true); }} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">Add {CURRENCY.many} and send</button>
                   </>
                 ) : (
                   <button type="button" onClick={() => gift && send(gift.id)} disabled={!gift || sending} aria-busy={sending || undefined} className="q-btn q-btn-lg q-btn-gold mt-3 w-full !flex-col !gap-0">
@@ -335,7 +340,7 @@ export default function OffStageGiftSheet({
 
       <BuyCoinsModal
         open={showBuy}
-        onClose={() => setShowBuy(false)}
+        onClose={() => { resumeRef.current = null; setShowBuy(false); }}
         currentBalance={balance}
         onPurchased={onPurchased}
         packId={short != null ? packFor(short) : undefined}

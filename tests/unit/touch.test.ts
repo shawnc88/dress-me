@@ -82,7 +82,7 @@ describe('send guard', () => {
     await tick(2000);
     expect(g.get()).toMatchObject({ locked: false, pending: null, result: null, warning: null });
   });
-  it('an unknown result keeps its attempt id for the retry, and only a definite reply ends it', async () => {
+  it('an unknown result keeps its attempt id for the retry, and only an answer ends it', async () => {
     const g = new SendGuard();
     const first = after(10, 'unknown'), second = after(10, 'unknown'), third = after(10, 'sent'), fourth = after(10, 'sent');
     for (const f of [first, second, third, fourth]) { g.run(quote, f); await tick(2000); }
@@ -147,20 +147,84 @@ describe('gift request', () => {
     vi.stubGlobal('fetch', vi.fn((_u: string, o: RequestInit) => new Promise((_r, no) => { o.signal!.addEventListener('abort', () => no(new Error('aborted'))); })));
     expect((await postGift(body, 't', 5)).result).toBe('unknown');
   });
-  it('an attempt remembered from before a reload is used again until there is an answer', async () => {
+});
+
+describe('unconfirmed gifts are remembered on the device', () => {
+  const star = { giftId: 'outfit', label: 'Star', quantity: 1, total: 50 }, rose = { giftId: 'rose', label: 'Rose', quantity: 1, total: 10 };
+  const signIn = (userId: string) => localStorage.setItem('token', `x.${btoa(JSON.stringify({ userId }))}.x`);
+  /** A page load: every module starts again, only the device's storage is kept. */
+  const reload = async () => { vi.resetModules(); return (await import('../../client/src/lib/touch/useSendGuard')).guardFor; };
+  const send = async (g: SendGuard, q: typeof star, r: SendResult) => {
+    let id = '';
+    expect(g.run(q, async (a) => { id = a.attemptId; return r; }, undefined, 250)).toBe(true);
+    await vi.advanceTimersByTimeAsync(260);
+    return id;
+  };
+  beforeEach(() => {
+    const m = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, v), removeItem: (k: string) => m.delete(k) });
     vi.useFakeTimers();
-    const g = new SendGuard(), ids: string[] = [];
-    g.adopt(quote, 'from-before-reload');
+    signIn('fan-1');
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it('a refused retry does not end an attempt that may have been charged', async () => {
+    const g = (await reload())('room');
+    const first = await send(g, star, 'unknown');
+    expect(await send(g, star, 'failed')).toBe(first);
+    expect(g.get().warning).toEqual(star);
+    expect(g.get().result).toBeNull();
+    expect(await send(g, star, 'sent')).toBe(first);
     expect(g.get().warning).toBeNull();
-    const send = (r: 'unknown' | 'sent') => async (a: SendAttempt) => { ids.push(a.attemptId); return r; };
-    for (const r of ['unknown', 'sent', 'sent'] as const) {
-      expect(g.run(quote, send(r), undefined, 250)).toBe(true);
-      expect(g.run(quote, send(r), undefined, 250)).toBe(false);
-      await vi.advanceTimersByTimeAsync(260);
-    }
-    expect(ids.slice(0, 2)).toEqual(['from-before-reload', 'from-before-reload']);
-    expect(ids[2]).not.toBe(ids[0]);
-    expect(ids).toHaveLength(3);
+    expect(await send(g, star, 'sent')).not.toBe(first);
+  });
+  it('a first try that is refused leaves nothing behind', async () => {
+    const g = (await reload())('room');
+    const first = await send(g, star, 'failed');
+    expect(g.get().warning).toBeNull();
+    expect(localStorage.getItem('bwm:unconfirmed-gifts')).toBeNull();
+    expect(await send(g, star, 'sent')).not.toBe(first);
+  });
+  it('every unconfirmed gift keeps its own id through a reload, whatever else was sent', async () => {
+    let g = (await reload())('room');
+    const s1 = await send(g, star, 'unknown'), r1 = await send(g, rose, 'unknown');
+    await send(g, { ...rose, quantity: 10, total: 100 }, 'sent');
+    g = (await reload())('room');
+    expect(g.get().warning).toEqual(rose);
+    expect(await send(g, star, 'sent')).toBe(s1);
+    expect(await send(g, rose, 'sent')).toBe(r1);
+    expect(localStorage.getItem('bwm:unconfirmed-gifts')).toBeNull();
+  });
+  it('a reload in the middle of a send warns and reuses the id', async () => {
+    let g = (await reload())('creator'), id = '';
+    g.run(star, (a) => { id = a.attemptId; return new Promise(() => {}); });
+    g = (await reload())('creator');
+    expect(g.get()).toMatchObject({ warning: star, locked: false });
+    g.dismiss();
+    g = (await reload())('creator');
+    expect(g.get().warning).toBeNull();
+    expect(await send(g, star, 'sent')).toBe(id);
+  });
+  it('two tabs open on the same room: a send still running in one is not the send of the other', async () => {
+    const one = (await reload())('room'), two = (await reload())('room');
+    let first = '';
+    one.run(star, (a) => { first = a.attemptId; return new Promise((ok) => setTimeout(() => ok('unknown'), 100)); });
+    const other = await send(two, star, 'sent');
+    expect(other).not.toBe(first);
+    expect(await send(two, star, 'sent')).toBe(first); // by now the first tab could not confirm it
+  });
+  it('is kept apart per person and recipient, and for a day', async () => {
+    const guard = await reload();
+    await send(guard('room'), star, 'unknown');
+    expect(guard('other').get().warning).toBeNull();
+    signIn('fan-2');
+    expect(guard('room').get().warning).toBeNull();
+    signIn('fan-1');
+    expect(guard('room').get().warning).toEqual(star);
+    localStorage.setItem('token', 'broken');
+    expect(guard('room').get().warning).toEqual(star);
+    vi.setSystemTime(Date.now() + 25 * 3600e3);
+    expect((await reload())('room').get().warning).toBeNull();
   });
 });
 

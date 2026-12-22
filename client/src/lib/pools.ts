@@ -359,16 +359,23 @@ export async function openPool(args: {
   }
 }
 
+const CHIP_TIMEOUT_MS = 12_000;
+
 /** Chip into an open pool. Threads leave the balance server-side. */
 export async function chipIn(streamId: string, poolId: string, threads: number): Promise<PoolResult> {
   const t = token();
   if (!t) return { ok: false, status: 401, code: 'UNAUTHENTICATED', message: 'Log in to chip in.' };
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), CHIP_TIMEOUT_MS);
   try {
     const res = await fetch(`${API_URL}/api/pools/${encodeURIComponent(poolId)}/chip`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
       body: JSON.stringify({ threads }),
+      signal: abort.signal,
     });
+    // A server or proxy error can hide a chip that was taken.
+    if (res.status >= 500 || res.status === 408) return { ok: false, status: res.status, code: 'UNCONFIRMED', message: '' };
     if (!res.ok) {
       const err = await readError(res);
       if (err.status === 404 || err.status === 501) set(streamId, { available: false });
@@ -385,8 +392,18 @@ export async function chipIn(streamId: string, poolId: string, threads: number):
       fired: !!body?.fired,
     };
   } catch {
-    return { ok: false, status: 0, code: 'OFFLINE', message: 'No connection — nothing was sent.' };
+    // The line dropped or was silent too long. The chip may well have been taken.
+    return { ok: false, status: 0, code: 'UNCONFIRMED', message: '' };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+/** Ask the server for this room's pool again, after a chip we could not confirm. Undefined: no answer. */
+export async function refreshPool(streamId: string): Promise<Pool | null | undefined> {
+  entry(streamId).fetched = false;
+  await loadActive(streamId);
+  return entry(streamId).fetched ? entry(streamId).state.pool : undefined;
 }
 
 /** Close a pool early (opener or creator). Everyone is refunded server-side. */

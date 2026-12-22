@@ -512,8 +512,9 @@ export function CallHost() {
 
           {/* Who and how long. */}
           {showRemoteVideo ? (
-            <div className="relative z-10 px-5 pt-4 safe-area-pt">
-              <p className="text-[17px] font-bold tracking-tight drop-shadow">{s.other.displayName}</p>
+            // One line, ending before my camera's corner: a long name must not run under it.
+            <div className="relative z-10 pl-5 pr-[132px] pt-4 safe-area-pt">
+              <p className="truncate text-[17px] font-bold tracking-tight drop-shadow">{s.other.displayName}</p>
               <p className="text-[13px] text-white/80 tabular-nums drop-shadow">{status}</p>
             </div>
           ) : (

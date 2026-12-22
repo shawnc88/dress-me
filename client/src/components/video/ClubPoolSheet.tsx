@@ -25,6 +25,7 @@ import {
   openerName,
   poolTargetFor,
   poolTimeLeft,
+  refreshPool,
   usePool,
   usePoolConfig,
   type Pool,
@@ -52,6 +53,8 @@ export interface ClubPoolSheetProps {
   /** Hand a shortfall back to the panel's top-up row. */
   onShort?: (needed: number) => void;
   onBalance?: (balance: number) => void;
+  /** Read the balance again, after a chip we could not confirm. */
+  onRefreshBalance?: () => Promise<unknown>;
 }
 
 export default function ClubPoolSheet({
@@ -66,6 +69,7 @@ export default function ClubPoolSheet({
   balance,
   onShort,
   onBalance,
+  onRefreshBalance,
 }: ClubPoolSheetProps) {
   const { pool, available } = usePool(streamId);
   // The minimum chip and the window length are the server's to decide.
@@ -149,6 +153,16 @@ export default function ClubPoolSheet({
     setSending(true);
     setError('');
     const result = await chipIn(streamId, pool.id, threads);
+    if (!result.ok && result.code === 'UNCONFIRMED') {
+      // Chips have no attempt id, so a second one is charged again. Show the real numbers before they decide.
+      const mine = (p?: Pool | null) => p?.contributors.find((c) => c.userId === myId)?.threads ?? 0;
+      const had = mine(pool);
+      const [now] = await Promise.all([refreshPool(streamId), onRefreshBalance?.()]);
+      setSending(false);
+      if (now?.id === pool.id && mine(now) >= had + threads) { setCustom(false); setCustomText(''); haptic('medium'); return; }
+      setError("We couldn't confirm your chip. Check what you have before you chip in again.");
+      return;
+    }
     setSending(false);
 
     if (result.ok) {
@@ -184,7 +198,7 @@ export default function ClubPoolSheet({
       return;
     }
     setError(result.message || 'No connection. Nothing was sent.');
-  }, [pool, sending, member, onJoinClub, effective, short, onShort, close, streamId, balance, onBalance, MIN_CHIP]);
+  }, [pool, sending, member, onJoinClub, effective, short, onShort, close, streamId, balance, onBalance, onRefreshBalance, myId, MIN_CHIP]);
 
   const cancelPool = useCallback(async () => {
     if (!pool) return;

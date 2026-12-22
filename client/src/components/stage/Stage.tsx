@@ -23,8 +23,6 @@ interface StageProps {
   onPicture?: ReactNode;
   /** Darken the bottom of the picture. Only when `onPicture` holds text. */
   bottomScrim?: boolean;
-  /** Loose things resting on the picture, under the faces and controls. The box is exactly the visible picture. */
-  onFloor?: ReactNode;
   /** The visible picture's box, for measuring. */
   pictureRef?: Ref<HTMLDivElement>;
   /** <PeopleEdge>: faces cut by the picture's edge, names in the apron. */
@@ -61,7 +59,7 @@ function heightOf(mode: StageMode, H: string, visible: string, tabBar: boolean):
  * holds everything else. Fills the screen; use it as the page's only child.
  */
 export function Stage({
-  mode, largest, media, contain, focusY = 0.35, top, onPicture, bottomScrim, onFloor, pictureRef, edge, apron, tabBar = false,
+  mode, largest, media, contain, focusY = 0.35, top, onPicture, bottomScrim, pictureRef, edge, apron, tabBar = false,
   state = 'playing', still,
 }: StageProps) {
   const v = useVisibleHeight();
@@ -130,7 +128,7 @@ export function Stage({
         {top && <div className="scrim-top" />}
       </div>
 
-      <div ref={pictureRef} className="pointer-events-none absolute inset-x-0 top-0 z-0" style={{ height: 'var(--stage-h)' }}>{onFloor}</div>
+      <div ref={pictureRef} className="pointer-events-none absolute inset-x-0 top-0 z-0" style={{ height: 'var(--stage-h)' }} />
 
       {/* These ride the picture's bottom edge. */}
       <div
