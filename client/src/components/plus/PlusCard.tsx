@@ -20,8 +20,9 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { motion } from 'framer-motion';
 import { ChevronRight, AlertTriangle } from 'lucide-react';
+import { CURRENCY, currencyAmount } from '@/lib/currency';
+import { shouldUseAppleIAP } from '@/utils/platform';
 import { usePlus, openPlusPaywall, type PlusMe } from '@/lib/plus';
 import { PlusWordmark, HaloGlyph, PinGlyph, ReplayGlyph, CalendarGlyph, PortraitDot } from '@/components/plus/PlusGlyphs';
 
@@ -89,7 +90,6 @@ export function PlusCard({ className = '' }: { className?: string }) {
   if (loading) {
     return (
       <div className={`plus-metal-card h-[244px] ${className}`} aria-hidden>
-        <div className="relative h-full w-full animate-pulse opacity-40" />
       </div>
     );
   }
@@ -97,7 +97,7 @@ export function PlusCard({ className = '' }: { className?: string }) {
   if (!plus) {
     // Nothing to sell: no sale flag, or iOS before the ASC product exists.
     if (!plusPurchasable) return null;
-    return <PlusJoinCard className={className} />;
+    return <PlusJoinCard data={data} className={className} />;
   }
 
   return <PlusMemberCard data={data} upcoming={upcoming} className={className} />;
@@ -105,22 +105,27 @@ export function PlusCard({ className = '' }: { className?: string }) {
 
 /* ── Non-member ─────────────────────────────────────────────────────────── */
 
-function PlusJoinCard({ className = '' }: { className?: string }) {
+/** On iPhone the App Store sets the price, and the sheet shows it. */
+function priceText(data: PlusMe): string {
+  return shouldUseAppleIAP() ? '' : `$${((data.priceCents || 799) / 100).toFixed(2)} a month`;
+}
+
+function PlusJoinCard({ data, className = '' }: { data: PlusMe; className?: string }) {
+  const price = priceText(data);
   return (
     <div className={`plus-metal-card px-4 pt-3.5 pb-4 ${className}`}>
       <div className="relative flex items-end justify-between gap-3">
         <PlusWordmark size={32} eyebrow={false} />
       </div>
       <p className="relative text-[13px] text-secondary leading-relaxed mt-1.5">
-        500 Threads a month, the gift nobody else has, and a room that knows who you are.
+        {currencyAmount(data.dropThreads || 500)} a month, a gift only members can send, and a gold badge in every room.
       </p>
-      <motion.button
-        whileTap={{ scale: 0.97 }}
+      <button
         onClick={() => openPlusPaywall('profile')}
-        className="glimmer overflow-hidden btn-couture relative w-full min-h-[44px] mt-3.5 text-sm no-select"
+        className="q-btn q-btn-quiet mt-3.5 w-full !min-h-[48px]"
       >
-        Join Plus · $7.99/mo
-      </motion.button>
+        {price ? `Join Plus, ${price}` : 'See Plus'}
+      </button>
     </div>
   );
 }
@@ -139,6 +144,7 @@ function PlusMemberCard({
   const total = data.dropThreads || 500;
   const left = Math.max(0, Math.min(data.dropRemaining, total));
   const pct = Math.round((left / total) * 100);
+  const price = priceText(data);
   const pastDue = data.status === 'PAST_DUE';
   const canceling = data.cancelAtPeriodEnd;
   const endsOn = dayMonth(data.currentPeriodEnd);
@@ -146,25 +152,22 @@ function PlusMemberCard({
   return (
     <div
       className={`plus-metal-card px-4 pt-3.5 pb-3 ${className}`}
-      /* Past-due wears the premium amber, never red — red is live-only, and a
-         card that needs a new card isn't an emergency. */
-      style={pastDue ? { boxShadow: '0 0 0 1px rgba(255,176,32,0.45)' } : undefined}
     >
       {/* Wordmark + since line */}
       <div className="relative flex items-end justify-between gap-3">
         <PlusWordmark size={38} eyebrow={false} />
-        <span className="text-[11px] font-semibold uppercase tracking-[0.06em] text-tertiary pb-1.5 text-right">
-          {data.since ? `Since ${monthYear(data.since)} · ` : ''}$7.99/mo
+        <span className="text-[13px] font-semibold text-tertiary pb-1.5 text-right">
+          {data.since ? `Since ${monthYear(data.since)}` : ''}
         </span>
       </div>
 
       {pastDue && (
-        <div className="relative mt-3 flex items-start gap-2 rounded-2xl bg-accent-amber/[0.08] border border-accent-amber/25 px-3 py-2.5">
-          <AlertTriangle className="w-4 h-4 text-accent-amber mt-px shrink-0" />
-          <p className="text-[12px] text-white/85 leading-relaxed flex-1">
-            Payment didn&apos;t go through — update your card to keep Plus.
+        <div className="relative mt-3 flex items-start gap-2 rounded-2xl border border-hairline px-3 py-2.5">
+          <AlertTriangle className="w-4 h-4 text-gold-400 mt-px shrink-0" />
+          <p className="text-[13px] text-primary leading-relaxed flex-1">
+            Your payment didn&apos;t go through. Update your card to keep Plus.
           </p>
-          <Link href="/settings/plus" className="text-[11px] font-bold text-accent-amber underline shrink-0 min-h-[20px]">
+          <Link href="/settings/plus" className="text-[13px] font-bold -my-3 flex min-h-[44px] shrink-0 items-center text-gold-400">
             Update card
           </Link>
         </div>
@@ -173,28 +176,27 @@ function PlusMemberCard({
       {/* A gift that's nearly up — the one place we ask a gifted member to stay.
           Gold, not amber: this is the Plus CTA, not a warning. */}
       {giftRunningOut(data) && (
-        <div className="relative mt-3 rounded-2xl border border-gold-400/35 bg-gold-400/[0.07] px-3.5 py-3">
-          <p className="text-[13px] font-bold text-white">Keep your Halo</p>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-secondary">
-            Your gifted Plus runs out {daysUntil(data.currentPeriodEnd)}. Carry on for $7.99/mo and nothing
-            changes — same badge, same 500 a month.
+        <div className="relative mt-3 rounded-2xl border border-hairline px-3.5 py-3">
+          <p className="text-[13px] font-bold text-white">Your gift ends soon</p>
+          <p className="mt-0.5 text-[13px] leading-relaxed text-secondary">
+            Your gifted Plus ends {daysUntil(data.currentPeriodEnd)}.{price ? ` It's ${price} after that, if you want to keep it.` : ''}
           </p>
           <button
             onClick={() => openPlusPaywall('manual')}
-            className="glimmer overflow-hidden btn-couture no-select w-full min-h-[44px] mt-2.5 text-[13px]"
+            className="q-btn q-btn-quiet mt-2.5 w-full"
           >
-            Keep Plus · $7.99/mo
+            Keep Plus
           </button>
         </div>
       )}
 
       {/* Drop meter */}
       <div className="relative mt-3.5">
-        <div className="flex justify-between items-baseline text-[12px] text-tertiary mb-[7px]">
-          <span>This month&apos;s drop</span>
+        <div className="flex justify-between items-baseline text-[13px] text-tertiary mb-[7px]">
+          <span>This month&apos;s {CURRENCY.many}</span>
           <span className="text-white font-extrabold text-[17px] tabular-nums tracking-[-0.01em]">
             {left.toLocaleString()}
-            <i className="not-italic text-[12px] text-tertiary font-medium ml-1">of {total} left</i>
+            <i className="not-italic text-[13px] text-tertiary font-medium ml-1">left of {total}</i>
           </span>
         </div>
         <div
@@ -203,47 +205,46 @@ function PlusMemberCard({
           aria-valuenow={left}
           aria-valuemin={0}
           aria-valuemax={total}
-          aria-label={`${left} of ${total} Threads left from this month's drop`}
+          aria-label={`${left} of ${total} ${CURRENCY.many} left this month`}
         >
           <i
             className="block h-full rounded-full"
             style={{
               width: `${pct}%`,
-              background: 'linear-gradient(135deg, #FFD98E 0%, #F5C044 55%, #EE9E28 100%)',
-              boxShadow: '0 0 10px rgba(245,192,68,0.6)',
+              background: '#F5C044',
             }}
           />
         </div>
       </div>
 
       {/* Next drop / ending */}
-      <div className="relative flex items-center gap-2 mt-2.5 text-[12px] text-secondary">
+      <div className="relative flex items-center gap-2 mt-2.5 text-[13px] text-secondary">
         <CalendarGlyph size={16} />
         {canceling && endsOn ? (
           <>
             <span>
               Plus ends <b className="text-white font-bold">{endsOn}</b>
             </span>
-            <Link href="/settings/plus" className="ml-auto text-[11px] font-bold text-gold-300 min-h-[20px]">
+            <Link href="/settings/plus" className="ml-auto text-[13px] -my-3 flex min-h-[44px] items-center font-bold text-gold-400">
               Rejoin
             </Link>
           </>
         ) : data.nextDropAt ? (
           <>
             <span>
-              Next drop <b className="text-white font-bold">{dayMonth(data.nextDropAt)}</b> · {total} Threads
+              Next <b className="text-white font-bold">{dayMonth(data.nextDropAt)}</b>, {currencyAmount(total)}
             </span>
-            <em className="ml-auto not-italic text-[11px] text-tertiary tabular-nums">{daysUntil(data.nextDropAt)}</em>
+            <em className="ml-auto not-italic text-[13px] text-tertiary tabular-nums">{daysUntil(data.nextDropAt)}</em>
           </>
         ) : (
-          <span>Your next drop lands with your next renewal.</span>
+          <span>Your next {CURRENCY.many} arrive when Plus renews.</span>
         )}
       </div>
 
-      {/* Double Impact · next up */}
+      {/* Double Impact, next */}
       {upcoming.length > 0 && (
         <div className="relative mt-3">
-          <span className="block text-[11px] font-semibold uppercase tracking-[0.18em] text-tertiary">
+          <span className="block text-[13px] font-semibold text-tertiary">
             Double Impact · next up
           </span>
           <div className="flex gap-1.5 mt-[7px]">
@@ -251,13 +252,13 @@ function PlusMemberCard({
               <Link
                 key={w.creatorId}
                 href={w.username ? `/profile/${w.username}` : '/'}
-                className="flex-1 min-w-0 flex items-center gap-1.5 h-9 pl-1 pr-2 rounded-full bg-white/[0.04] border border-white/[0.08] text-[11px]"
+                className="flex-1 min-w-0 flex items-center gap-1.5 h-11 pl-1.5 pr-2.5 rounded-full border border-hairline text-[13px]"
               >
                 <PortraitDot avatarUrl={w.avatarUrl} name={w.displayName || w.username || ''} size={24} />
                 <b className="font-bold text-white truncate">{w.displayName || w.username}</b>
                 <span className="text-tertiary truncate">{w.label}</span>
                 <em
-                  className="ml-auto not-italic font-extrabold text-[11px] px-1.5 h-4 leading-4 rounded plus-tile"
+                  className="ml-auto not-italic font-extrabold text-[13px] flex-none text-gold-400"
                   aria-label="counts double"
                 >
                   ×2
@@ -269,31 +270,31 @@ function PlusMemberCard({
       )}
 
       {/* Usage chips — what Plus has actually done for you this month */}
-      <div className="relative flex gap-1.5 mt-2.5 overflow-x-auto scrollbar-hide">
+      <div className="relative -mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 scrollbar-hide">
         <Chip on={data.haloSentThisMonth > 0} icon={<HaloGlyph size={14} glow={false} />}>
-          {data.haloSentThisMonth > 0 ? `Halo ×${data.haloSentThisMonth} sent` : 'Halo ready'}
+          {data.haloSentThisMonth > 0 ? `Halo sent ${data.haloSentThisMonth === 1 ? 'once' : `${data.haloSentThisMonth} times`}` : 'Halo ready to send'}
         </Chip>
         <Chip on={data.pinsLeftToday > 0} icon={<PinGlyph size={12} />}>
-          {data.pinsLeftToday > 0 ? `${data.pinsLeftToday} pin left today` : 'Pinned today'}
+          {data.pinsLeftToday > 0 ? `${data.pinsLeftToday} pin left today` : 'Pin used today'}
         </Chip>
         {/* The only chip that goes somewhere — the shelf it counts. */}
-        <Link href="/replays" className="shrink-0" aria-label={`${data.replaysWatchedThisMonth} replays watched this month — open the shelf`}>
+        <Link href="/replays" className="-my-2 shrink-0 py-2" aria-label={`${data.replaysWatchedThisMonth} replays watched this month. Open replays`}>
           <Chip on={data.replaysWatchedThisMonth > 0} icon={<ReplayGlyph size={12} />}>
-            {data.replaysWatchedThisMonth} replays
+            {data.replaysWatchedThisMonth} {data.replaysWatchedThisMonth === 1 ? 'replay' : 'replays'} watched
           </Chip>
         </Link>
       </div>
 
       {/* Stats */}
-      <div className="relative grid grid-cols-3 mt-3 pt-2.5 border-t border-white/[0.08]">
+      <div className="relative grid grid-cols-3 mt-3 pt-2.5 border-t border-hairline">
         <Stat value={data.stats.sentThisMonth.toLocaleString()} label="sent this month" />
         <Stat value={String(data.stats.creatorsBacked)} label="creators backed" />
-        <Stat value={`Lv${data.stats.level}`} label="wealth level" />
+        <Stat value={String(data.stats.level)} label="gift level" />
       </div>
 
       <Link
         href="/settings/plus"
-        className="relative flex justify-between items-center mt-2 min-h-[32px] text-[13px] font-semibold text-gold-300"
+        className="relative flex justify-between items-center mt-2 min-h-[44px] text-[13px] font-semibold text-primary"
       >
         <span>Manage membership</span>
         <ChevronRight className="w-4 h-4" />
@@ -302,7 +303,7 @@ function PlusMemberCard({
       {/* Quiet, and last: the best upsell Plus has is a member handing it on. */}
       <Link
         href="/gift/plus"
-        className="relative flex items-center mt-0.5 min-h-[32px] text-[12px] font-medium text-tertiary"
+        className="relative flex items-center mt-0.5 min-h-[44px] text-[13px] font-semibold text-secondary"
       >
         Gift Plus to a friend
       </Link>
@@ -313,8 +314,8 @@ function PlusMemberCard({
 function Chip({ on, icon, children }: { on?: boolean; icon: ReactNode; children: ReactNode }) {
   return (
     <span
-      className={`inline-flex items-center gap-1 h-[26px] px-2 shrink-0 whitespace-nowrap rounded-full bg-white/[0.05] border text-[11px] font-semibold ${
-        on ? 'border-gold-400/35 text-gold-300' : 'border-white/[0.08] text-secondary'
+      className={`inline-flex items-center gap-1 h-[28px] px-2.5 shrink-0 whitespace-nowrap rounded-full border text-[13px] font-semibold ${
+        on ? 'border-hairline text-primary' : 'border-hairline text-secondary'
       }`}
     >
       {icon}
@@ -327,7 +328,7 @@ function Stat({ value, label }: { value: string; label: string }) {
   return (
     <div className="text-left">
       <b className="block text-[18px] font-extrabold tracking-[-0.02em] tabular-nums text-white">{value}</b>
-      <small className="block text-[11px] text-tertiary mt-px">{label}</small>
+      <small className="block text-[13px] text-secondary mt-px">{label}</small>
     </div>
   );
 }

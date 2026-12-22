@@ -1,4 +1,5 @@
 import { prisma } from '../../utils/prisma';
+import { getBlockedCreatorIds } from '../../utils/moderation';
 
 interface ScoredCreator {
   creatorId: string;
@@ -35,12 +36,17 @@ export async function generateFeed(userId: string | null): Promise<FeedResult> {
   // use the app, they just never appear in a PUBLIC list — and the home feed
   // is the most public list there is.
   const creators = await prisma.creatorProfile.findMany({
-    where: { user: { hiddenFromPublic: false } },
+    where: {
+      id: { notIn: [...(await getBlockedCreatorIds(userId))] },
+      user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } },
+    },
     include: {
       user: {
         select: { id: true, username: true, displayName: true, avatarUrl: true },
       },
       streams: {
+        // Members-only shows never lend their playback id to an open feed.
+        where: { streamType: 'PUBLIC' },
         orderBy: { createdAt: 'desc' },
         take: 1,
         select: {

@@ -2,12 +2,14 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { authenticate, optionalAuth } from '../middleware/auth';
+import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { AppError } from '../middleware/error';
 import { scheduleWelcome } from '../services/welcome';
 import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
+import { alertOwners } from '../services/ownerAlerts';
 import { getDoubleImpactWindow } from '../services/plus';
 import { threadsToCents } from '../utils/revenue';
 import rateLimit from 'express-rate-limit';
@@ -99,6 +101,14 @@ creatorRouter.post('/onboard', authenticate, async (req: Request, res: Response,
       `${updated.user.displayName || updated.user.username} finished creator setup (${updated.category}).`,
       `Profile: ${env.CLIENT_URL || 'https://bewithme.live'}/profile/${updated.user.username}`,
     ]);
+    void alertOwners({
+      type: 'owner_creator',
+      title: `New creator: ${updated.user.displayName || updated.user.username}`,
+      body: `@${updated.user.username} finished creator setup and can go live now.`,
+      path: `/profile/${updated.user.username}`,
+      action: 'See their profile',
+      aboutUserId: userId,
+    });
 
     scheduleWelcome(userId);
 
@@ -147,7 +157,7 @@ creatorRouter.post('/announce', authenticate, async (req: Request, res: Response
 
 // GET /api/creators/suggested?categories=music,fitness — onboarding follow-3
 // suggestions. Interest-matched first, then top creators as fill.
-creatorRouter.get('/suggested', async (req: Request, res: Response, next: NextFunction) => {
+creatorRouter.get('/suggested', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const cats = String(req.query.categories || '').split(',').map(c => c.trim()).filter(Boolean);
     const select = {
@@ -156,17 +166,18 @@ creatorRouter.get('/suggested', async (req: Request, res: Response, next: NextFu
       user: { select: { username: true, displayName: true, avatarUrl: true } },
     };
     // Hidden accounts never appear, and a suggestion tile needs a portrait.
-    const visible = { user: { hiddenFromPublic: false, avatarUrl: { not: null } } };
+    const blocked = [...(await getBlockedCreatorIds(req.user?.userId))];
+    const visible = { user: { hiddenFromPublic: false, avatarUrl: { not: null }, username: { not: { startsWith: 'deleted_' } } } };
     const matched = cats.length
       ? await prisma.creatorProfile.findMany({
-          where: { category: { in: cats }, ...visible },
+          where: { category: { in: cats }, id: { notIn: blocked }, ...visible },
           orderBy: { totalEarnings: 'desc' },
           take: 9,
           select,
         })
       : [];
     const fill = await prisma.creatorProfile.findMany({
-      where: { id: { notIn: matched.map(m => m.id) }, ...visible },
+      where: { id: { notIn: [...blocked, ...matched.map(m => m.id)] }, ...visible },
       orderBy: { totalEarnings: 'desc' },
       take: Math.max(0, 9 - matched.length),
       select,
@@ -453,7 +464,7 @@ creatorRouter.put('/me/double-impact', authenticate, async (req: Request, res: R
 // ─── GET /api/creators/:username/gift-wall ────────────────────────────────
 // Public proof that gifting happens here. Hidden accounts are excluded, and
 // a top gifter needs a real portrait to show up (letter avatars read as bots).
-creatorRouter.get('/:username/gift-wall', async (req: Request, res: Response, next: NextFunction) => {
+creatorRouter.get('/:username/gift-wall', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const username = String(req.params.username || '').trim();
     const user = await prisma.user.findUnique({
@@ -463,6 +474,8 @@ creatorRouter.get('/:username/gift-wall', async (req: Request, res: Response, ne
     if (!user || user.hiddenFromPublic || !user.creatorProfile) {
       throw new AppError(404, 'Creator not found');
     }
+    const blocked = await getBlockedUserIds(req.user?.userId);
+    if (blocked.has(user.id)) throw new AppError(404, 'Creator not found');
     const creatorId = user.creatorProfile.id;
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
@@ -508,7 +521,7 @@ creatorRouter.get('/:username/gift-wall', async (req: Request, res: Response, ne
     const gifterUsers = ranked.length
       ? await prisma.user.findMany({
           where: {
-            id: { in: ranked.map(([id]) => id) },
+            id: { in: ranked.map(([id]) => id), notIn: [...blocked] },
             hiddenFromPublic: false,
             avatarUrl: { not: null },
             username: { not: { startsWith: 'deleted_' } },

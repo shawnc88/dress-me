@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
+import { useRouter } from 'next/router';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Flame } from 'lucide-react';
+import { currencyAmount } from '@/lib/currency';
+import { isRootScreen } from '@/lib/back';
 import { apiFetch } from '@/utils/api';
 
 export function StreakBanner() {
+  const { pathname } = useRouter();
   const [visible, setVisible] = useState(false);
   const [streakData, setStreakData] = useState<{ currentStreak: number; reward: number; badge: string | null } | null>(null);
 
@@ -44,23 +47,22 @@ export function StreakBanner() {
     <AnimatePresence>
       {visible && streakData && (
         <motion.div
-          initial={{ opacity: 0, y: 16 }}
+          initial={{ opacity: 0, y: -16 }}
           animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: 16 }}
+          exit={{ opacity: 0, y: -16 }}
           role="status"
-          className="fixed bottom-[76px] left-0 right-0 z-40 flex justify-center px-4 safe-area-pb pointer-events-none"
+          className="pointer-events-none fixed inset-x-0 z-[60] mx-auto flex max-w-[630px]"
+          style={{ top: 'calc(env(safe-area-inset-top, 0px) + 5px)', paddingLeft: isRootScreen(pathname) ? 12 : 52 }}
         >
-          {/* A small toast above the tab bar: the old full-width banner sat on
-              top of the search box and the top of every page. */}
+          {/* Takes the title's place in the header for a moment: no button is under it. */}
           <button
             onClick={() => setVisible(false)}
-            className="pointer-events-auto flex items-center gap-2 pl-3 pr-4 min-h-[40px] rounded-full bg-[#1D1B26] border border-gold-400/40 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+            className="q-btn q-btn-quiet pointer-events-auto"
           >
-            <Flame className="w-4 h-4 text-gold-400" />
-            <span className="text-white text-[13px] font-semibold">
+            <span>
               {streakData.currentStreak} day streak
             </span>
-            <span className="text-gold-400 text-[13px] font-semibold">+{streakData.reward} Threads</span>
+            <span className="font-normal text-secondary">+{currencyAmount(streakData.reward)}</span>
           </button>
         </motion.div>
       )}

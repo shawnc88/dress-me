@@ -1,15 +1,18 @@
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
+import { goSignIn } from '@/lib/signIn';
 import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { Layout } from '@/components/layout/Layout';
-import { UserPlus, UserCheck, Radio, Film, Grid3X3, Loader2, ArrowLeft, Gift, MessageCircle, Play, Star, TrendingUp, Zap } from 'lucide-react';
+import { Film, Gift, Grid3X3, Loader2, MessageCircle, MoreHorizontal, Play, Radio, Star, TrendingUp, UserCheck, UserPlus, Zap } from 'lucide-react';
 import Link from 'next/link';
 import { SubscribeTierSheet } from '@/components/subscription/SubscribeTierSheet';
 import { VipValueCard } from '@/components/monetization/VipValueCard';
 import { TierComparisonSheet } from '@/components/monetization/TierComparisonSheet';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { LiveTag } from '@/components/ui/LiveTag';
+import { ReportSheet } from '@/components/ui/ReportSheet';
 import { VipBadge } from '@/components/ui/VipBadge';
 import { TiltCard } from '@/components/3d/couture/TiltCard';
 import { ShareProfileButton, shareProfileUrl } from '@/components/ui/ShareProfileButton';
@@ -19,10 +22,15 @@ import GiftWall from '@/components/gift/GiftWall';
 import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { ReplayGlyph } from '@/components/plus/PlusGlyphs';
 import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid';
-import { fetchWithTimeout } from '@/utils/api';
+import { useReminder } from '@/hooks/useReminder';
+import { authHeaders, fetchWithTimeout } from '@/utils/api';
 import type { GetServerSideProps } from 'next';
+import dynamic from 'next/dynamic';
+import type { StoryGroup } from '@/features/stories/StoryViewer';
 
-// No ambient WebGL on this page — the hero is pure CSS (.celebration-canvas + .grain).
+const StoryViewer = dynamic(() => import('@/features/stories/StoryViewer').then((m) => m.StoryViewer), { ssr: false });
+
+// No ambient WebGL on this page — the hero is pure CSS (.profile-wash + .grain).
 // 3D is reserved for live gift/entrance moments via the Live Effects Engine.
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
@@ -101,6 +109,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [externalPosts, setExternalPosts] = useState<{ id: string; platform: string; url: string; title: string; thumbnailUrl: string | null }[]>([]);
   const [loading, setLoading] = useState(true);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
+  // Stories open from the photo, for as long as they last.
+  const [stories, setStories] = useState<StoryGroup | null>(null);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const creatorId = user?.creatorProfile?.id;
+  useEffect(() => {
+    setStories(null);
+    if (!creatorId) return;
+    let on = true;
+    fetchWithTimeout(`${API_URL}/api/stories`, { headers: authHeaders() })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (on) setStories(d?.storyGroups?.find((g: StoryGroup) => g.creatorId === creatorId) ?? null); })
+      .catch(() => {});
+    return () => { on = false; };
+  }, [creatorId]);
   const [error, setError] = useState('');
   const [following, setFollowing] = useState(false);
   const [pastLives, setPastLives] = useState<PastLive[]>([]);
@@ -114,7 +136,10 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   }, []);
   const [showGift, setShowGift] = useState(false);
   const [giftWallKey, setGiftWallKey] = useState(0);
-  const [reminded, setReminded] = useState(false);
+  const reminder = useReminder(nextShow?.id);
+  const [showReport, setShowReport] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [showSubscribe, setShowSubscribe] = useState(false);
   const [showTierCompare, setShowTierCompare] = useState(false);
   const [mySubscription, setMySubscription] = useState<any>(null);
@@ -130,13 +155,14 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
     setLoading(true);
     setError('');
+    setOffline(false);
 
     // Guard against a stale response landing after a fast A→B profile switch,
     // and bound the request so a cold backend can't hang the spinner forever.
     let cancelled = false;
 
-    fetchWithTimeout(`${API_URL}/api/users/profile/${username}`)
-      .then(r => { if (!r.ok) throw new Error('User not found'); return r.json(); })
+    fetchWithTimeout(`${API_URL}/api/users/profile/${encodeURIComponent(String(username))}`, { headers: authHeaders() })
+      .then(r => { if (r.status === 404) throw new Error('User not found'); if (!r.ok) { setOffline(true); throw new Error('Could not load profile'); } return r.json(); })
       .then(data => {
         if (cancelled) return;
         setUser(data.user);
@@ -167,16 +193,16 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             .catch(() => {});
         }
       })
-      .catch(err => { if (!cancelled) setError(err.message || 'Could not load profile'); })
+      .catch(err => { if (!cancelled) { if (err?.message !== 'User not found') setOffline(true); setError(err?.message || 'Could not load profile'); } })
       .finally(() => { if (!cancelled) setLoading(false); });
 
     return () => { cancelled = true; };
-  }, [username, router]);
+  }, [username, router, attempt]);
 
   function handleFollow() {
     if (!user?.creatorProfile) return;
     const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
+    if (!token) { goSignIn(); return; }
     setFollowing(prev => !prev);
     fetch(`${API_URL}/api/feed/follow`, {
       method: 'POST',
@@ -188,45 +214,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
       .catch(() => setFollowing(prev => !prev));
   }
 
-  // Reuses the existing scheduled-stream RSVP (same rail that fires the T-15
-  // push) — "Remind me" is not a second notification system.
-  useEffect(() => {
-    if (!nextShow?.id) { setReminded(false); return; }
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    let cancelled = false;
-    fetchWithTimeout(`${API_URL}/api/streams/${nextShow.id}/rsvps`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (!cancelled && d) setReminded(!!d.mine); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [nextShow?.id]);
-
-  function remindMe() {
-    if (!nextShow?.id) return;
-    const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
-    const next = !reminded;
-    setReminded(next);
-    fetch(`${API_URL}/api/streams/${nextShow.id}/rsvp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    })
-      .then(r => { if (!r.ok) throw new Error('rsvp'); return r.json(); })
-      .then(d => setReminded(!!d.going))
-      .catch(() => setReminded(!next));
-  }
-
   const giftable = !!(user?.isCreator && user?.creatorProfile?.id && user?.creatorProfile?.isOnboarded !== false);
 
-  // ─── Loading ───
+  // ─── Loading: the shape of the page, so nothing jumps when it lands ───
   if (loading) {
     return (
       <Layout>
         <ProfileHead og={og} />
-        <div className="min-h-[60vh] flex flex-col items-center justify-center gap-3">
-          <Loader2 className="w-6 h-6 text-brand-400 animate-spin" />
-          <p className="text-decorative text-[11px] tracking-[0.24em] uppercase">Loading profile</p>
+        <div className="mx-auto max-w-[630px] px-4 pt-10" role="status" aria-label="Loading profile">
+          <div className="mx-auto h-28 w-28 rounded-full bg-ink-900" />
+          <div className="mx-auto mt-5 h-7 w-44 rounded-full bg-ink-900" />
+          <div className="mx-auto mt-3 h-4 w-28 rounded-full bg-ink-900" />
+          <div className="mx-auto mt-16 grid max-w-sm grid-cols-3 gap-2.5">
+            {[0, 1, 2].map((i) => <div key={i} className="h-[66px] rounded-2xl bg-ink-900" />)}
+          </div>
         </div>
       </Layout>
     );
@@ -236,23 +237,38 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   if (error || !user) {
     return (
       <Layout>
-        <Head><title>User Not Found - Be With Me</title></Head>
-        <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-8">
-          <div className="w-16 h-16 rounded-full glass-couture !rounded-full flex items-center justify-center mb-4">
-            <UserPlus className="w-8 h-8 text-white/20" />
-          </div>
-          <h2 className="text-white text-2xl font-extrabold tracking-tight mb-2">No one&rsquo;s here</h2>
-          <p className="text-tertiary text-sm mb-6">This account may not exist</p>
-          <button onClick={() => goBack('/')} className="btn-couture-ghost min-h-[44px] !py-2.5 text-sm flex items-center gap-2">
-            <ArrowLeft className="w-4 h-4" /> Go Back
-          </button>
+        <Head><title>{offline ? 'Profile' : 'Not found'} - Be With Me</title></Head>
+        <div className="mx-auto max-w-[630px] px-4 pt-6">
+          {offline ? (
+            <EmptyLine
+              title="Can't load this profile."
+              detail="Check your connection and try again."
+              action={{ label: 'Try again', onClick: () => setAttempt((n) => n + 1) }}
+            />
+          ) : (
+            <EmptyLine title="No one's here." detail="This account doesn't exist, or it was removed." action={{ label: 'Go back', onClick: () => goBack('/') }} />
+          )}
         </div>
       </Layout>
     );
   }
 
   return (
-    <Layout>
+    <Layout
+      action={(
+        <button
+          type="button"
+          onClick={() => {
+            if (!localStorage.getItem('token')) { goSignIn(); return; }
+            setShowReport(true);
+          }}
+          className="top-action"
+          aria-label={`Report or block ${user.displayName}`}
+        >
+          <MoreHorizontal className="h-[22px] w-[22px]" strokeWidth={1.9} />
+        </button>
+      )}
+    >
       <ProfileHead
         og={{
           displayName: user.displayName,
@@ -264,63 +280,66 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
       {/* ─── HERO — colorful celebration canvas, pure CSS (no WebGL) ─── */}
       <div className="max-w-[630px] mx-auto">
-        <div className="relative celebration-canvas grain overflow-hidden pb-6">
+        <div className="relative profile-wash profile-grain overflow-hidden pb-6">
           {/* Extra color washes — all CSS, decorative only */}
-          <div className="absolute -top-14 -left-14 w-64 h-64 bg-brand-500/[0.12] rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute -top-8 right-0 w-52 h-52 bg-accent-violet/[0.12] rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute top-10 left-1/3 w-44 h-44 bg-accent-cyan/[0.10] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-14 -left-14 w-64 h-64 bg-[#FF6A3D]/[0.12] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute -top-8 right-0 w-52 h-52 bg-[#7C5CFF]/[0.12] rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute top-10 left-1/3 w-44 h-44 bg-[#22E0D6]/[0.10] rounded-full blur-3xl pointer-events-none" />
           {/* Multicolor hairline at the crest */}
-          <div className="absolute top-0 left-0 right-0 h-px gradient-celebration opacity-60 pointer-events-none" />
+          <div className="absolute top-0 left-0 right-0 h-px opacity-60 pointer-events-none" style={{ background: 'linear-gradient(100deg, #FFD98E 0%, #F5A83C 24%, #FF6A3D 50%, #E14FA0 76%, #7C5CFF 100%)' }} />
+
+          {/* Before the content, so it fades the cover and not the buttons. */}
+          <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
 
           <div className="relative px-4 pt-10 text-center">
             <div className="relative inline-block mb-4">
               <div className={`w-28 h-28 mx-auto ${
                 liveStream
-                  ? 'rounded-full p-[3px] bg-live shadow-glow'
+                  ? 'rounded-full p-[3px] bg-live'
                   : user.isCreator
-                    ? 'ring-creator shadow-glow-sm'
-                    : 'rounded-full p-[2px] bg-gradient-to-br from-brand-500/40 via-accent-violet/30 to-accent-sky/40'
+                    ? 'profile-ring'
+                    : 'rounded-full p-[2px] bg-gradient-to-br from-[#FF6A3D]/40 via-[#7C5CFF]/30 to-[#38D6FF]/40'
               }`}>
                 <div className="w-full h-full rounded-full overflow-hidden bg-surface-dark">
                   {user.avatarUrl ? (
-                    <button type="button" onClick={() => setZoomSrc(user.avatarUrl)} aria-label="View profile photo" className="block w-full h-full">
+                    <button type="button" onClick={() => (stories ? setStoryOpen(true) : setZoomSrc(user.avatarUrl))} aria-label={stories ? `Watch ${user.displayName}'s story` : 'View profile photo'} className="block w-full h-full">
                       <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                     </button>
                   ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-brand-500/25 to-accent-violet/25 flex items-center justify-center">
+                    <div className="w-full h-full bg-gradient-to-br from-[#FF6A3D]/25 to-[#7C5CFF]/25 flex items-center justify-center">
                       <span className="text-4xl font-extrabold text-white">{user.displayName.charAt(0)}</span>
                     </div>
                   )}
                 </div>
               </div>
               {liveStream && (
-                <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-live text-[11px] font-bold text-white border-2 border-surface-dark animate-glow-breathe">
-                  LIVE
+                <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-live text-[13px] leading-[16.5px] font-bold text-[#fff] border-2 border-surface-dark">
+                  Live
                 </div>
               )}
             </div>
 
-            <h1 className="text-3xl font-extrabold tracking-tight leading-[1.05] text-white mb-1 animate-rise opacity-0">{user.displayName}</h1>
+            <h1 className="font-display text-3xl font-[750] leading-[1.05] text-white mb-1 animate-rise opacity-0">{user.displayName}</h1>
             <p className="text-secondary text-sm mb-3 animate-rise opacity-0" style={{ animationDelay: '60ms' }}>@{user.username}</p>
 
             {/* Live / next-show status — the appointment-viewing hook, above everything */}
             {liveStream ? (
               <button
                 onClick={() => router.push(`/stream/${liveStream.id}`)}
-                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 mb-3 rounded-full bg-live/15 border border-live/45 shadow-glow-live animate-rise opacity-0 no-select"
+                className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 mb-3 rounded-full bg-live/15 border border-live/45 animate-rise opacity-0"
                 style={{ animationDelay: '80ms' }}
               >
-                <span className="w-2 h-2 rounded-full bg-live animate-pulse" />
-                <span className="text-white text-[13px] font-bold">LIVE now — join the room</span>
+                <span className="h-2 w-2 rounded-full bg-live-dot" />
+                <span className="text-white text-[13px] font-bold">Live now. Join the room</span>
               </button>
             ) : user.isCreator ? (
               /* Off stage is the normal state — say so plainly, and keep the
                  appointment: back-at time + one tap for the reminder. */
               <div
-                className="inline-flex items-center gap-1 min-h-[44px] px-1 mb-3 rounded-full bg-white/[0.04] border border-white/[0.10] animate-rise opacity-0 no-select"
+                className="inline-flex items-center gap-1 min-h-[44px] px-1 mb-3 rounded-full bg-white/[0.04] border border-white/[0.10] animate-rise opacity-0"
                 style={{ animationDelay: '80ms' }}
               >
-                <span className="flex items-center gap-1.5 pl-3 pr-1 text-[13px] font-bold text-secondary">
+                <span className="flex items-center gap-1.5 whitespace-nowrap pl-3 pr-1 text-[13px] font-semibold text-secondary">
                   <span className="w-1.5 h-1.5 rounded-full bg-white/30" aria-hidden />
                   Off stage
                 </span>
@@ -328,20 +347,21 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                   <>
                     <button
                       onClick={() => router.push(`/class/${nextShow.id}`)}
-                      className="min-h-[44px] px-1 text-[13px] font-medium text-tertiary hover:text-white transition-colors"
+                      className="min-h-[44px] whitespace-nowrap px-1 text-[13px] font-medium text-secondary"
                     >
                       &middot; back{' '}
                       {new Date(nextShow.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
                       {new Date(nextShow.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                     </button>
                     <button
-                      onClick={remindMe}
-                      aria-pressed={reminded}
-                      className={`min-h-[44px] px-3 ml-0.5 rounded-full text-[13px] font-bold transition-colors ${
-                        reminded ? 'text-accent-cyan' : 'text-gold-400 hover:brightness-110'
+                      onClick={reminder.toggle}
+                      aria-pressed={reminder.mine}
+                      aria-busy={reminder.busy || undefined}
+                      className={`min-h-[44px] whitespace-nowrap px-3 ml-0.5 rounded-full text-[13px] font-bold transition-opacity duration-[90ms] active:opacity-60 ${
+                        reminder.mine ? 'text-secondary' : 'text-gold-400'
                       }`}
                     >
-                      {reminded ? "You're on the list" : 'Remind me'}
+                      {reminder.mine ? 'Reminder set' : 'Remind me'}
                     </button>
                   </>
                 ) : (
@@ -355,7 +375,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             {user.isCreator && viewerPlus && (
                 <Link
                   href="/replays"
-                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-white/[0.04] border border-white/[0.10] text-[13px] font-semibold text-secondary no-select"
+                  className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 mb-3 ml-1.5 rounded-full bg-white/[0.04] border border-white/[0.10] text-[13px] font-semibold text-secondary"
                 >
                   <span className="text-gold-300"><ReplayGlyph size={14} /></span>
                   Replays
@@ -388,7 +408,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                       href={it.href}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center min-h-[36px] px-3.5 rounded-full border border-gold-400/30 bg-gold-400/[0.06] text-[13px] font-semibold text-gold-300"
+                      className="inline-flex items-center min-h-[36px] px-3.5 rounded-full border border-hairline text-[13px] font-semibold text-primary"
                     >
                       {it.label}
                     </a>
@@ -404,13 +424,13 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                 { value: formatCount(user.totalLikes || 0), label: 'Likes' },
                 { value: String(user.reelCount || 0), label: 'Reels' },
               ].map((s, i) => (
-                <TiltCard key={s.label} intensity="subtle">
+                <TiltCard key={s.label} intensity="subtle" disabled>
                   <div
-                    className="glass-couture !rounded-2xl py-3 px-2 animate-rise opacity-0"
+                    className="rounded-2xl border border-hairline bg-ink-900 py-3 px-2 animate-rise opacity-0"
                     style={{ animationDelay: `${160 + i * 60}ms` }}
                   >
                     <p className="text-white text-xl font-bold tracking-tight leading-none">{s.value}</p>
-                    <p className="text-tertiary text-[11px] tracking-[0.2em] uppercase mt-1.5">{s.label}</p>
+                    <p className="text-tertiary text-[13px] leading-[16.5px] mt-1.5">{s.label}</p>
                   </div>
                 </TiltCard>
               ))}
@@ -418,13 +438,12 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
             {/* ─── ACTION BUTTONS ─── */}
             <div className="flex items-center justify-center gap-2.5">
-              <motion.button
-                whileTap={{ scale: 0.95 }}
+              <button
                 onClick={handleFollow}
-                className={`flex-1 max-w-[150px] min-h-[44px] py-3 text-sm font-bold transition-all ${
+                className={`q-btn flex-1 max-w-[150px] !px-3 ${
                   following
-                    ? 'btn-couture-ghost !px-3 !py-3 text-primary'
-                    : 'btn-couture !px-3 !py-3'
+                    ? 'q-btn-quiet'
+                    : 'q-btn-gold'
                 }`}
               >
                 {following ? (
@@ -432,13 +451,13 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                 ) : (
                   <span className="flex items-center justify-center gap-1.5"><UserPlus className="w-4 h-4" /> Follow</span>
                 )}
-              </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.95 }}
+              </button>
+              <button
                 disabled={openingChat}
+                aria-busy={openingChat || undefined}
                 onClick={async () => {
                   const token = localStorage.getItem('token');
-                  if (!token) { router.push('/auth/login'); return; }
+                  if (!token) { goSignIn(); return; }
                   if (openingChat) return;
                   // Show the tap landed straight away; the chat opens when the
                   // server answers, and a slow answer falls back to the inbox.
@@ -457,86 +476,69 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                   } catch { await router.push('/messages'); }
                   finally { setOpeningChat(false); }
                 }}
-                className="btn-couture-ghost flex-1 max-w-[150px] min-h-[44px] !px-3 !py-3 text-sm font-medium disabled:opacity-70"
+                className="q-btn q-btn-quiet flex-1 max-w-[150px] !px-3"
               >
                 {openingChat
-                  ? <Loader2 className="w-4 h-4 inline mr-1 animate-spin" />
-                  : <MessageCircle className="w-4 h-4 inline mr-1" />} Message
-              </motion.button>
+                  ? <Loader2 className="w-4 h-4 animate-spin" />
+                  : <MessageCircle className="w-4 h-4" />} Message
+              </button>
               {giftable && (
-                <motion.button
-                  whileTap={{ scale: 0.95 }}
+                <button
                   onClick={() => {
-                    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+                    if (!localStorage.getItem('token')) { goSignIn(); return; }
                     if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
                     setShowGift(true);
                   }}
                   aria-label={`Send a gift to ${user.displayName}`}
-                  className="w-11 h-11 rounded-full bg-accent-amber/10 border border-accent-amber/30 shadow-glow-amber flex items-center justify-center flex-shrink-0"
+                  className="w-11 h-11 rounded-full bg-ink-800 text-primary flex items-center justify-center flex-shrink-0"
                 >
-                  <Gift className="w-5 h-5 text-accent-amber" />
-                </motion.button>
+                  <Gift className="w-5 h-5" />
+                </button>
               )}
               <ShareProfileButton
                 username={user.username}
                 displayName={user.displayName}
-                className="w-11 h-11 rounded-full bg-white/[0.05] border border-white/15 flex items-center justify-center flex-shrink-0 text-primary hover:text-white transition-colors"
+                className="w-11 h-11 rounded-full bg-ink-800 flex items-center justify-center flex-shrink-0 text-primary"
               />
             </div>
           </div>
-
-          <div className="absolute bottom-0 left-0 right-0 h-10 bg-gradient-to-t from-surface-dark to-transparent pointer-events-none" />
         </div>
       </div>
 
       <div className="max-w-[630px] mx-auto px-4 py-4">
 
-        {/* ─── LIVE NOW: high-urgency banner ─── */}
-        <AnimatePresence>
-          {liveStream && (
-            <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="mb-4">
-              <Link href={`/stream/${liveStream.id}`}>
-                <TiltCard intensity="subtle">
-                  <div className="glass-couture !rounded-3xl border !border-live/30 p-4 relative overflow-hidden">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-live/10 rounded-full blur-3xl pointer-events-none" />
-                    <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-live/60 to-transparent pointer-events-none" />
-                    <div className="flex items-center gap-3 relative">
-                      <div className="w-14 h-14 rounded-2xl bg-live/15 border border-live/25 flex items-center justify-center flex-shrink-0">
-                        <Radio className="w-7 h-7 text-live animate-pulse" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-live text-white animate-pulse">LIVE NOW</span>
-                          <span className="text-tertiary text-xs">{liveStream.viewerCount || 0} watching</span>
-                        </div>
-                        <p className="text-white text-base font-bold tracking-tight leading-tight truncate">{liveStream.title}</p>
-                      </div>
-                      <motion.div whileTap={{ scale: 0.9 }} className="min-h-[44px] px-6 rounded-full bg-live text-white text-xs font-bold shadow-glow flex items-center">
-                        Join
-                      </motion.div>
-                    </div>
-                  </div>
-                </TiltCard>
-              </Link>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {/* ─── Live now ─── */}
+        {liveStream && (
+          <Link href={`/stream/${liveStream.id}`} className="mb-4 flex items-center gap-3 rounded-[20px] border border-hairline bg-ink-900 p-4 transition-opacity duration-[90ms] active:opacity-60">
+            <span className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-2xl bg-ink-800">
+              <Radio aria-hidden className="h-7 w-7 text-live-dot" strokeWidth={1.9} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="mb-1 flex items-center gap-2">
+                <LiveTag />
+                {liveStream.viewerCount > 0 && <span className="text-[13px] leading-4 text-secondary">{liveStream.viewerCount} watching</span>}
+              </span>
+              <span className="t-name block truncate">{liveStream.title}</span>
+            </span>
+            <span className="q-btn q-btn-quiet">Join</span>
+          </Link>
+        )}
 
         {/* ─── CREATOR BADGES ─── */}
         {user.isCreator && (
           <div className="flex items-center justify-center gap-2 mb-4 flex-wrap">
             {(user.followerCount || 0) >= 100 && (
-              <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-brand-500/10 border border-brand-500/20 text-brand-400 text-[11px] font-bold">
+              <span className="flex items-center gap-1 px-3 py-1 rounded-full border border-hairline text-secondary text-[13px] leading-[16.5px] font-semibold">
                 <TrendingUp className="w-3 h-3" /> Trending
               </span>
             )}
             {(user.totalLikes || 0) >= 500 && (
-              <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-accent-amber/10 border border-accent-amber/25 text-accent-amber text-[11px] font-bold">
-                <Star className="w-3 h-3" /> Top Creator
+              <span className="flex items-center gap-1 px-3 py-1 rounded-full border border-hairline text-secondary text-[13px] leading-[16.5px] font-semibold">
+                <Star className="w-3 h-3" /> Top creator
               </span>
             )}
             {(user.reelCount || 0) >= 10 && (
-              <span className="flex items-center gap-1 px-3 py-1 rounded-full bg-accent-cyan/10 border border-accent-cyan/25 text-accent-cyan text-[11px] font-bold">
+              <span className="flex items-center gap-1 px-3 py-1 rounded-full border border-hairline text-secondary text-[13px] leading-[16.5px] font-semibold">
                 <Zap className="w-3 h-3" /> Active
               </span>
             )}
@@ -554,7 +556,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             creatorName={user.displayName}
             refreshKey={giftWallKey}
             onGift={() => {
-              if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+              if (!localStorage.getItem('token')) { goSignIn(); return; }
               if (liveStream) { router.push(`/stream/${liveStream.id}`); return; }
               setShowGift(true);
             }}
@@ -564,7 +566,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         {/* ─── Their posts elsewhere: imported and pasted links, newest first ─── */}
         {externalPosts.length > 0 && (
           <section className="px-4 mt-6 mb-6">
-            <p className="text-[11px] tracking-[0.24em] uppercase text-tertiary mb-2.5 px-1">From their other pages</p>
+            <p className="text-[13px] leading-[16.5px] text-tertiary mb-2.5 px-1">From their other pages</p>
             <div className="flex gap-3 overflow-x-auto pb-1 -mx-4 px-4 snap-x">
               {externalPosts.map((v) => (
                 <a
@@ -574,13 +576,13 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                   rel="noopener noreferrer"
                   className="w-44 flex-shrink-0 snap-start"
                 >
-                  <div className="relative aspect-video rounded-xl overflow-hidden border border-white/10 bg-gradient-to-br from-gold-400/20 to-brand-500/10">
+                  <div className="relative aspect-video rounded-xl overflow-hidden border border-white/10 bg-ink-900">
                     {v.thumbnailUrl ? (
                       <img src={v.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                     ) : (
-                      <span className="absolute inset-0 flex items-center justify-center text-sm font-bold text-gold-300">{({ instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' } as Record<string, string>)[v.platform] || v.platform}</span>
+                      <span className="absolute inset-0 flex items-center justify-center text-sm font-semibold text-secondary">{({ instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' } as Record<string, string>)[v.platform] || v.platform}</span>
                     )}
-                    <span className="absolute left-1.5 top-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white">{v.platform}</span>
+                    <span className="absolute left-1.5 top-1.5 rounded-md bg-black/65 px-1.5 py-0.5 text-[13px] leading-[16.5px] font-semibold text-[#fff]">{({ instagram: 'Instagram', tiktok: 'TikTok', youtube: 'YouTube' } as Record<string, string>)[v.platform] || v.platform}</span>
                   </div>
                   <p className="mt-1.5 text-[13px] leading-snug text-secondary line-clamp-2">{v.title}</p>
                 </a>
@@ -590,11 +592,11 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         )}
 
         {/* ─── CONTENT TABS: always renders ─── */}
-        <div className="flex border-b border-white/[0.06]">
+        <div className="flex border-b border-hairline">
           <button
             onClick={() => setTab('reels')}
-            className={`flex-1 min-h-[48px] py-3 text-xs font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-              tab === 'reels' ? 'border-brand-500 text-brand-400' : 'border-transparent text-tertiary'
+            className={`flex-1 min-h-[48px] py-3 text-[13px] leading-4 font-semibold flex items-center justify-center gap-1.5 border-b-2 ${
+              tab === 'reels' ? 'border-[#fff] text-primary' : 'border-transparent text-tertiary'
             }`}
           >
             <Film className="w-4 h-4" /> Reels
@@ -602,8 +604,8 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           {user.isCreator && (
             <button
               onClick={() => setTab('lives')}
-              className={`flex-1 min-h-[48px] py-3 text-xs font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-                tab === 'lives' ? 'border-brand-500 text-brand-400' : 'border-transparent text-tertiary'
+              className={`flex-1 min-h-[48px] py-3 text-[13px] leading-4 font-semibold flex items-center justify-center gap-1.5 border-b-2 ${
+                tab === 'lives' ? 'border-[#fff] text-primary' : 'border-transparent text-tertiary'
               }`}
             >
               <Radio className="w-4 h-4" /> Lives
@@ -611,8 +613,8 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           )}
           <button
             onClick={() => setTab('posts')}
-            className={`flex-1 min-h-[48px] py-3 text-xs font-bold flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-              tab === 'posts' ? 'border-brand-500 text-brand-400' : 'border-transparent text-tertiary'
+            className={`flex-1 min-h-[48px] py-3 text-[13px] leading-4 font-semibold flex items-center justify-center gap-1.5 border-b-2 ${
+              tab === 'posts' ? 'border-[#fff] text-primary' : 'border-transparent text-tertiary'
             }`}
           >
             <Grid3X3 className="w-4 h-4" /> Posts
@@ -630,9 +632,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                   ) : r.thumbnailUrl ? (
                     <img src={r.thumbnailUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center"><Play className="w-5 h-5 text-white/10" /></div>
+                    <div className="w-full h-full flex items-center justify-center"><Play className="w-5 h-5 text-tertiary" /></div>
                   )}
-                  <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-[11px] text-white font-semibold drop-shadow-sm">
+                  <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-[13px] leading-[16.5px] text-[#fff] font-semibold">
                     <Play className="w-2.5 h-2.5 fill-white" /> {formatCount(r.viewsCount || 0)}
                   </div>
                 </Link>
@@ -640,15 +642,15 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             </div>
           ) : (
             <div className="text-center py-16">
-              <Film className="w-10 h-10 text-white/10 mx-auto mb-3" />
+              <Film className="w-10 h-10 mx-auto mb-3 text-ink-600" strokeWidth={1.9} />
               <p className="text-secondary text-lg font-semibold">
-                {user.isCreator ? `${user.displayName} just got here` : 'No reels yet'}
+                No reels yet
               </p>
               <p className="text-tertiary text-sm mt-1 max-w-[260px] mx-auto leading-relaxed">
                 {user.isCreator
                   ? nextShow?.scheduledFor
-                    ? 'Their first show is on the calendar above. Follow to get a ping the moment it starts.'
-                    : 'Follow to get a ping the moment they go live.'
+                    ? 'Their next show is above. Follow and we will tell you when it starts.'
+                    : 'Follow and we will tell you when they go live.'
                   : 'Nothing posted yet.'}
               </p>
             </div>
@@ -660,7 +662,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             <PastLivesGrid lives={pastLives} unlocked={viewerPlus || viewerIsStaff} />
           ) : (
             <div className="text-center py-16">
-              <Radio className="w-10 h-10 text-white/10 mx-auto mb-3" />
+              <Radio className="w-10 h-10 mx-auto mb-3 text-ink-600" strokeWidth={1.9} />
               <p className="text-secondary text-lg font-semibold">No past lives yet</p>
               <p className="text-tertiary text-sm mt-1 max-w-[260px] mx-auto leading-relaxed">
                 When {user.displayName} goes live, the recording stays here.
@@ -680,7 +682,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             </div>
           ) : (
             <div className="text-center py-16">
-              <Grid3X3 className="w-10 h-10 text-white/10 mx-auto mb-3" />
+              <Grid3X3 className="w-10 h-10 mx-auto mb-3 text-ink-600" strokeWidth={1.9} />
               <p className="text-secondary text-lg font-semibold">No photos yet</p>
             </div>
           )
@@ -688,26 +690,26 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
         {/* ─── THE membership card — one module, after the content ─── */}
         {user.isCreator && user.creatorProfile && !mySubscription && (
-          <div className="mt-6 glass-couture p-4 relative overflow-hidden">
-            <div className="absolute -top-8 -right-8 w-28 h-28 bg-accent-violet/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="mt-6 rounded-[24px] border border-hairline bg-ink-900 p-4">
             <div className="relative">
               <VipValueCard
                 onSubscribe={() => {
-                  if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+                  if (!localStorage.getItem('token')) { goSignIn(); return; }
                   setShowSubscribe(true);
                 }}
                 creatorName={user.displayName}
+                creatorId={user.creatorProfile.id}
               />
               <button
                 onClick={() => setShowTierCompare(true)}
-                className="w-full mt-1 min-h-[44px] py-2 text-secondary text-[11px] font-medium tracking-wide hover:text-white transition-colors"
+                className="w-full mt-1 min-h-[44px] py-2 text-secondary text-[13px] leading-[16.5px] font-semibold"
               >
-                Compare all plans &rarr;
+                Compare all plans
               </button>
               {/* Lane B4: a seat someone else sits in — priced from these tiers */}
               <Link
                 href={`/gift/plus?tab=seat&creator=${user.creatorProfile.id}&for=${encodeURIComponent(String(username))}`}
-                className="block w-full min-h-[44px] py-2 text-center text-tertiary text-[11px] font-medium"
+                className="block w-full min-h-[44px] py-2 text-center text-tertiary text-[13px] leading-[16.5px] font-medium"
               >
                 Sponsor a seat for someone else
               </Link>
@@ -717,20 +719,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
 
         {/* Active membership status (members see status, not pressure) */}
         {user.isCreator && mySubscription && (
-          <div className="mt-6 flex items-center justify-between p-3.5 glass-couture !rounded-3xl">
+          <div className="mt-6 flex items-center justify-between p-3.5 rounded-[20px] border border-hairline bg-ink-900">
             <div className="flex items-center gap-2.5">
               <VipBadge tier={(mySubscription.tier?.name || 'supporter').toLowerCase()} size="md" />
-              <p className="text-accent-green/80 text-[11px] tracking-[0.18em] uppercase">Active membership</p>
+              <p className="text-secondary text-[13px] leading-[16.5px]">Active membership</p>
             </div>
             <div className="flex items-center gap-2">
               {mySubscription.tier?.name !== 'INNER_CIRCLE' && (
-                <motion.button whileTap={{ scale: 0.95 }} onClick={() => setShowSubscribe(true)} className="btn-couture min-h-[44px] !px-4 !py-2.5 text-[11px]">
+                <button onClick={() => setShowSubscribe(true)} className="q-btn q-btn-quiet !px-4">
                   Upgrade
-                </motion.button>
+                </button>
               )}
-              <motion.button whileTap={{ scale: 0.95 }} onClick={() => setShowSubscribe(true)} className="btn-couture-ghost min-h-[44px] !px-4 !py-2.5 text-[11px] font-bold">
+              <button onClick={() => setShowSubscribe(true)} className="q-btn q-btn-quiet !px-4">
                 Manage
-              </motion.button>
+              </button>
             </div>
           </div>
         )}
@@ -739,14 +741,14 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         {user.isCreator && user.creatorProfile && mySubscription && (
           <Link
             href={`/gift/plus?tab=seat&creator=${user.creatorProfile.id}&for=${encodeURIComponent(String(username))}`}
-            className="block w-full min-h-[44px] mt-2 py-2 text-center text-tertiary text-[11px] font-medium"
+            className="block w-full min-h-[44px] mt-2 py-2 text-center text-tertiary text-[13px] leading-[16.5px] font-medium"
           >
             Sponsor a seat for someone else
           </Link>
         )}
 
         {/* Joined date: always renders */}
-        <p className="text-tertiary text-[11px] text-center mt-8 mb-4">
+        <p className="text-tertiary text-[13px] leading-[16.5px] text-center mt-8 mb-4">
           Joined {new Date(user.createdAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
         </p>
       </div>
@@ -792,6 +794,15 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           />
         </>
       )}
+      <ReportSheet
+        open={showReport}
+        onClose={() => setShowReport(false)}
+        targetUserId={user.id}
+        targetCreatorId={user.creatorProfile?.id}
+        targetName={user.username}
+        onBlocked={() => router.replace('/')}
+      />
+      {storyOpen && stories && <StoryViewer groups={[stories]} initialIndex={0} onClose={() => setStoryOpen(false)} />}
       <ImageLightbox src={zoomSrc} onClose={() => setZoomSrc(null)} />
     </Layout>
   );

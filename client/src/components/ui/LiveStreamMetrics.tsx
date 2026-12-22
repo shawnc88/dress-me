@@ -1,6 +1,23 @@
-import { useState, useEffect } from 'react';
-import { Eye, Heart, MessageCircle, Gift, Share2, UserPlus, Zap } from 'lucide-react';
+import { ReactNode, useEffect, useState } from 'react';
+import { Row } from '@/components/ui/Row';
 import { apiFetch } from '@/utils/api';
+
+export interface Stat { label: string; value: ReactNode }
+
+/** Two to four figures side by side: the one stat row every creator screen uses. */
+export function StatRow({ stats, className = '' }: { stats: Stat[]; className?: string }) {
+  if (!stats.length) return null;
+  return (
+    <dl className={`flex flex-wrap gap-x-7 gap-y-4 ${className}`}>
+      {stats.map((s) => (
+        <div key={s.label} className="flex min-w-[72px] flex-col-reverse">
+          <dt className="mt-0.5 text-body text-secondary">{s.label}</dt>
+          <dd className="t-h1 tabular-nums">{s.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 interface Metrics {
   currentViewers: number;
@@ -8,57 +25,35 @@ interface Metrics {
   likes: number;
   comments: number;
   gifts: number;
-  giftThreads: number;
   shares: number;
   followConversions: number;
-  engagementScore: number;
 }
 
-export function LiveStreamMetrics({ streamId }: { streamId: string }) {
+/** The true counts for a live show. `here` is the number the room itself shows, when the caller knows it. Who is here is always told; the rest only once it is more than zero. */
+export function LiveStreamMetrics({ streamId, here }: { streamId: string; here?: number }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const fetchMetrics = () => {
+    const read = () => {
       apiFetch<{ metrics: Metrics }>(`/api/engagement/${streamId}/metrics`)
-        .then((data) => setMetrics(data.metrics))
-        .catch(() => {});
+        .then((d) => { setMetrics(d.metrics); setFailed(false); })
+        .catch(() => setFailed(true)); // keep the last true answer
     };
-
-    fetchMetrics();
-    const interval = setInterval(fetchMetrics, 10000);
-    return () => clearInterval(interval);
+    read();
+    const t = setInterval(read, 10_000);
+    return () => clearInterval(t);
   }, [streamId]);
 
-  if (!metrics) return null;
-
-  const items = [
-    { icon: Eye, label: 'Viewers', value: metrics.currentViewers, color: 'text-gold-400' },
-    { icon: Eye, label: 'Peak', value: metrics.peakViewers, color: 'text-gold-400' },
-    { icon: Heart, label: 'Likes', value: metrics.likes, color: 'text-red-400' },
-    { icon: MessageCircle, label: 'Chat', value: metrics.comments, color: 'text-gold-400' },
-    { icon: Gift, label: 'Gifts', value: metrics.gifts, color: 'text-amber-400' },
-    { icon: UserPlus, label: 'Follows', value: metrics.followConversions, color: 'text-gold-400' },
-    { icon: Share2, label: 'Shares', value: metrics.shares, color: 'text-brand-400' },
-    { icon: Zap, label: 'Score', value: metrics.engagementScore, color: 'text-yellow-400' },
+  if (!metrics) return failed ? <p className="py-4 text-body text-secondary">Can&apos;t load the counts right now.</p> : null;
+  const rows: [string, number][] = [
+    ['Most at once', metrics.peakViewers], ['Messages', metrics.comments], ['Gifts', metrics.gifts],
+    ['Likes', metrics.likes], ['New followers', metrics.followConversions], ['Shares', metrics.shares],
   ];
-
   return (
-    <div className="bg-surface-card rounded-2xl border border-white/5 p-4">
-      <h3 className="text-sm font-bold text-white mb-3 flex items-center gap-2">
-        <Zap className="w-4 h-4 text-yellow-400" />
-        Live Metrics
-      </h3>
-      <div className="grid grid-cols-4 gap-2">
-        {items.map((item) => (
-          <div key={item.label} className="text-center py-2">
-            <item.icon className={`w-4 h-4 ${item.color} mx-auto mb-1`} />
-            <p className="text-sm font-bold text-white">
-              {item.value > 999 ? `${(item.value / 1000).toFixed(1)}K` : item.value}
-            </p>
-            <p className="text-[11px] text-tertiary uppercase">{item.label}</p>
-          </div>
-        ))}
-      </div>
+    <div>
+      <Row title="Here now" value={(here ?? metrics.currentViewers).toLocaleString()} />
+      {rows.filter(([, n]) => n > 0).map(([label, n]) => <Row key={label} title={label} value={n.toLocaleString()} />)}
     </div>
   );
 }

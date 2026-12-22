@@ -20,6 +20,12 @@ export async function fetchWithTimeout(
   }
 }
 
+/** The sign-in header for a plain fetch, or nothing when signed out. */
+export function authHeaders(): Record<string, string> {
+  const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 export class ApiError extends Error {
   constructor(public statusCode: number, message: string) {
     super(message);

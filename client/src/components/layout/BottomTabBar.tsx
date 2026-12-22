@@ -1,116 +1,127 @@
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { Home, User, Radio, Clapperboard, Plus } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { haptic } from '@/utils/native';
+import { apiFetch } from '@/utils/api';
 import { useAuthStore } from '@/store/authStore';
 
 /**
- * The app's bottom navigation: one flat bar, five icons, one active colour.
- * Mounted once in _app so it persists across tabs. `floating` is the variant
- * drawn over full-bleed video (reels), where the bar sits on a black fade
- * instead of the page ground.
+ * The app's bottom navigation: five named places on the flat ground.
+ * Mounted once in _app so it persists across tabs. Its height is
+ * `--tabbar-h`; screens leave that much room at the bottom.
+ * `floating` is kept for existing callers and no longer changes anything.
  */
-export function BottomTabBar({ floating = false }: { floating?: boolean }) {
+export function BottomTabBar(_props: { floating?: boolean }) {
   const router = useRouter();
-  // Live store subscription: login/logout/avatar changes must flow in, not be
-  // a one-shot localStorage read.
   const user = useAuthStore((s) => s.user);
   const path = router.pathname;
-  const onProfile = path === '/profile';
+  const unread = useUnreadMessages(user?.id, router.asPath);
+  const onHome = path === '/' || path.startsWith('/reels') || path === '/streams';
 
   return (
     <nav
       aria-label="Main"
-      className={`fixed bottom-0 left-0 right-0 z-50 safe-area-pb ${
-        floating
-          ? 'bg-gradient-to-t from-black via-black/85 to-transparent'
-          : 'bg-surface-dark/95 backdrop-blur-xl border-t border-hairline'
-      }`}
+      className="fixed inset-x-0 bottom-0 z-50 bg-ground safe-area-pb"
+      style={{ height: 'var(--tabbar-h)' }}
     >
-      <div className="max-w-[630px] mx-auto h-[54px] flex items-stretch">
-        <TabItem
+      <div className="mx-auto grid h-[50px] max-w-[630px] grid-cols-5 px-2">
+        <Tab
           href="/"
           label="Home"
-          active={path === '/'}
-          // Already on home = snap the pager back to the feed (the home screen
-          // slides sideways to Messages/Studio; the tab is the way back).
-          onPress={() => {
-            if (path === '/') window.dispatchEvent(new Event('bwm:home-feed'));
-          }}
+          active={onHome}
+          // Already home: snap the pager back to the feed.
+          onPress={() => { if (path === '/') window.dispatchEvent(new Event('bwm:home-feed')); }}
         >
-          <Home className="w-[26px] h-[26px]" strokeWidth={path === '/' ? 2.4 : 1.7} />
-        </TabItem>
-        <TabItem href="/reels" label="Reels" active={path === '/reels' || path === '/reels/[id]'}>
-          <Clapperboard className="w-[26px] h-[26px]" strokeWidth={path.startsWith('/reels') ? 2.4 : 1.7} />
-        </TabItem>
+          <path d="M3.8 10.4 12 3.6l8.2 6.8v8.1a1.9 1.9 0 0 1-1.9 1.9H5.7a1.9 1.9 0 0 1-1.9-1.9z" />
+        </Tab>
+        <Tab href="/search" label="Search" active={path === '/search'} hollow>
+          <circle cx="10.8" cy="10.8" r="6.9" />
+          <path d="m16 16 4.6 4.6" />
+        </Tab>
         {/* Create sits in the middle, where every creator's thumb already goes. */}
         <Link
           href="/studio"
           aria-label="Create"
+          aria-current={path === '/studio' ? 'page' : undefined}
           onClick={() => haptic('light')}
-          className="flex-1 flex items-center justify-center no-select active:opacity-60 transition-opacity"
+          className="no-select flex items-start justify-center pt-[5px] transition-opacity duration-[90ms] active:opacity-60"
         >
-          <span data-guide="tab-create" className="w-[30px] h-[30px] rounded-[10px] bg-gold-400 flex items-center justify-center">
-            <Plus className="w-5 h-5 text-black" strokeWidth={2.8} />
+          <span data-guide="tab-create" className="flex h-[34px] w-[46px] items-center justify-center rounded-xl bg-[rgb(var(--fg))] text-ground">
+            <Icon><path d="M12 5.5v13M5.5 12h13" strokeWidth={2.4} /></Icon>
           </span>
         </Link>
-        <TabItem href="/streams" label="Live" active={path === '/streams'}>
-          <Radio className="w-[26px] h-[26px]" strokeWidth={path === '/streams' ? 2.4 : 1.7} />
-        </TabItem>
-        <TabItem href={user ? '/profile' : '/auth/login'} label="Profile" active={onProfile} guide="tab-profile">
-          {user ? (
-            <span
-              className={`w-[28px] h-[28px] rounded-full overflow-hidden flex items-center justify-center text-[12px] font-bold ${
-                onProfile ? 'ring-2 ring-white ring-offset-2 ring-offset-surface-dark' : 'ring-1 ring-white/25'
-              }`}
-            >
-              {user.avatarUrl ? (
-                <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
-              ) : (
-                <span className="w-full h-full bg-ink-700 text-white flex items-center justify-center">
-                  {user.displayName?.charAt(0)?.toUpperCase() || '?'}
-                </span>
-              )}
-            </span>
-          ) : (
-            <User className="w-[26px] h-[26px]" strokeWidth={1.7} />
-          )}
-        </TabItem>
+        <Tab
+          href="/messages"
+          label="Messages"
+          active={path.startsWith('/messages')}
+          badge={unread}
+        >
+          <path d="M12 4c4.9 0 8.6 3.3 8.6 7.6s-3.7 7.6-8.6 7.6c-1 0-2-.1-2.9-.4L4.6 20.4l1-3.8a7.2 7.2 0 0 1-2.2-5C3.4 7.3 7.1 4 12 4z" />
+        </Tab>
+        <Tab href={user ? '/profile' : '/auth/login'} label="You" active={path === '/profile'} guide="tab-profile">
+          <circle cx="12" cy="8" r="4.1" />
+          <path d="M4.6 20.4c.5-4 3.5-6.1 7.4-6.1s6.9 2.1 7.4 6.1z" />
+        </Tab>
       </div>
     </nav>
   );
 }
 
-function TabItem({
-  href,
-  label,
-  active,
-  onPress,
-  guide,
-  children,
+/** Unread direct messages: read on every screen change, on return to the app, and once a minute. */
+function useUnreadMessages(userId: string | undefined, where: string): number {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!userId) { setCount(0); return; }
+    let live = true;
+    const read = () => {
+      if (document.hidden) return;
+      apiFetch<{ unreadCount: number }>('/api/messages/unread/count').then((d) => { if (live) setCount(d.unreadCount || 0); }).catch(() => {});
+    };
+    read();
+    const t = setInterval(read, 60_000);
+    document.addEventListener('visibilitychange', read);
+    return () => { live = false; clearInterval(t); document.removeEventListener('visibilitychange', read); };
+  }, [userId, where]);
+  return count;
+}
+
+function Icon({ children, filled }: { children: ReactNode; filled?: boolean }) {
+  return (
+    <svg aria-hidden width="24" height="24" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      {children}
+    </svg>
+  );
+}
+
+function Tab({
+  href, label, active, onPress, guide, badge = 0, hollow, children,
 }: {
   href: string;
   label: string;
   active: boolean;
   onPress?: () => void;
   guide?: string;
-  children: React.ReactNode;
+  badge?: number;
+  /** An icon that has no filled form (a magnifying glass): it only brightens. */
+  hollow?: boolean;
+  children: ReactNode;
 }) {
   return (
     <Link
       href={href}
-      aria-label={label}
       aria-current={active ? 'page' : undefined}
       data-guide={guide}
-      onClick={() => {
-        haptic('light');
-        onPress?.();
-      }}
-      className={`flex-1 flex items-center justify-center no-select transition-[color,opacity] duration-150 active:opacity-60 ${
-        active ? 'text-white' : 'text-tertiary'
+      onClick={() => { haptic('light'); onPress?.(); }}
+      className={`no-select flex min-w-0 flex-col items-center gap-[3px] pt-[5px] transition-opacity duration-[90ms] active:opacity-60 ${
+        active ? 'text-primary' : 'text-tertiary'
       }`}
     >
-      {children}
+      <span className="relative">
+        <Icon filled={active && !hollow}>{children}</Icon>
+        {badge > 0 && <span aria-hidden className="absolute -right-px top-0 h-2 w-2 rounded-full bg-gold-400 outline outline-2 outline-[rgb(var(--ink-950))]" />}
+      </span>
+      <span className="text-micro font-[550]">{label}</span>
+      {badge > 0 && <span className="sr-only">, {badge} unread</span>}
     </Link>
   );
 }

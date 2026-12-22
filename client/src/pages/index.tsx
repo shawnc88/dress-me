@@ -1,102 +1,134 @@
 import Head from 'next/head';
 import { useRouter } from 'next/router';
-import { useEffect, useLayoutEffect, useState, useRef, useCallback } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion';
-import { FloatingActions } from '@/components/ui/FloatingActions';
-import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
-import { LiveRail } from '@/components/feed/LiveRail';
-import { ChatTicker } from '@/components/feed/ChatTicker';
+import { ClipApron, ClipMoreSheet, Note, SoundButton, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
+import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
+import { NextShowStrip } from '@/components/home/NextShowStrip';
+import { Stage } from '@/components/stage/Stage';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { Face } from '@/components/ui/Face';
+import { Row } from '@/components/ui/Row';
+import { goSignIn } from '@/lib/signIn';
+import { fetchShows, fetchWasLive, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
+import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
-import { Search, Volume2, VolumeX, MessageCircle } from 'lucide-react';
-import { fetchWithTimeout } from '@/utils/api';
+import { apiFetch } from '@/utils/api';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
-// Nothing below is on screen at first paint: three sheets that open on a tap
-// and the two side pages. They download after the feed is up instead of
-// before it.
-const GiftPanel = dynamic(() => import('@/components/video/GiftPanel').then((m) => m.GiftPanel), { ssr: false });
+// Nothing below is on screen at first paint: sheets that open on a tap and the
+// two side pages. They download after the feed is up instead of before it.
 const ReportSheet = dynamic(() => import('@/components/ui/ReportSheet').then((m) => m.ReportSheet), { ssr: false });
-const ShareSheet = dynamic(() => import('@/components/ui/ShareSheet').then((m) => m.ShareSheet), { ssr: false });
+const ReelComments = dynamic(() => import('@/features/reels/ReelComments').then((m) => m.ReelComments), { ssr: false });
+const OffStageGiftSheet = dynamic(() => import('@/components/gift/OffStageGiftSheet'), { ssr: false });
 const StudioHub = dynamic(() => import('@/components/studio/StudioHub').then((m) => m.StudioHub), { ssr: false });
 const MessagesInboxPanel = dynamic(() => import('@/components/messages/MessagesInboxPanel').then((m) => m.MessagesInboxPanel), { ssr: false });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+const SITE_URL = 'https://bewithme.live';
 
 interface FeedItem {
   id: string;
-  type: 'stream' | 'reel' | 'post';
+  /** live: a room. clip: a video. photo: a photo post. waslive: a recording of a show. */
+  kind: 'live' | 'clip' | 'photo' | 'waslive';
   creatorId: string;
+  /** The creator's user id, where the server sends it. */
+  userId?: string;
   username: string;
   displayName: string;
   avatarUrl: string | null;
-  title: string | null;
-  caption: string | null;
+  /** Caption, or a show's title. */
+  text: string | null;
   hashtags: string[];
-  muxPlaybackId: string | null;
+  playbackId: string | null;
   videoUrl: string | null;
-  /** Still frame shown until the video starts. */
-  thumbnailUrl?: string | null;
-  /** Photo posts only. */
-  imageUrl?: string | null;
-  musicTrackUrl?: string | null;
-  isLive: boolean;
-  streamId: string | null;
-  scheduledFor?: string | null;
-  viewerCount: number;
-  likesCount: number;
-  commentsCount: number;
-}
-
-// Live is the front door — a visitor lands in a live room, not a video
-// archive. For You is the fallback when nobody is live; Following is the
-// warm feed onboarding guarantees is never empty.
-type FeedTab = 'live' | 'for_you' | 'following';
-
-interface SuggestedCreator {
-  creatorId: string;
-  username: string;
-  displayName: string;
-  picture: string | null;
-}
-
-// Session-scoped feed cache: returning to Home paints the last feed instantly
-// (no full-screen splash on every tab switch) while a fresh load runs behind it.
-let feedCache: { tab: FeedTab; items: FeedItem[] } | null = null;
-
-// The app opens on Live and falls through to For You when nobody is live,
-// which is most of the time. Asking for the For You feed at the same moment as
-// the live check (instead of after it comes back empty) takes a full round
-// trip out of every cold open. This is the same request the For You tab makes,
-// held in memory for a few seconds and used once: nothing is saved to the
-// device, so the server's blocked/hidden filtering is never bypassed.
-const FOR_YOU_PREFETCH_MS = 15_000;
-let forYouPrefetch: {
-  token: string | null;
+  /** What to show until the video plays. */
+  still: string | null;
+  musicUrl: string | null;
+  musicTitle: string | null;
+  likes: number;
+  comments: number;
+  /** When it was posted, or when the show ended. */
   at: number;
-  personalized: Promise<Response>;
-  reels: Promise<Response>;
-} | null = null;
-
-function startForYouRequests(token: string | null, headers: Record<string, string>) {
-  const personalized = fetchWithTimeout(`${API_URL}/api/feed/personalized`, { headers });
-  const reels = fetchWithTimeout(`${API_URL}/api/reels?limit=40`, { headers });
-  // Whoever awaits these handles the failure; this only stops an unused one
-  // from surfacing as an unhandled rejection.
-  personalized.catch(() => {});
-  reels.catch(() => {});
-  return { token, at: Date.now(), personalized, reels };
+  show?: Show;
+  wasLive?: WasLive;
 }
 
-/** The in-flight For You requests, if they were started for this same account just now. */
-function takeForYouPrefetch(token: string | null) {
-  const p = forYouPrefetch;
-  forYouPrefetch = null;
-  if (!p || p.token !== token || Date.now() - p.at > FOR_YOU_PREFETCH_MS) return null;
-  return p;
+type FeedTab = 'for_you' | 'following' | 'live';
+const TABS: FeedTab[] = ['for_you', 'following', 'live'];
+const asTab = (v: unknown): FeedTab | null => (TABS.includes(v as FeedTab) ? (v as FeedTab) : null);
+
+interface Shows { live: Show[]; upcoming: Show[] }
+
+// Session-scoped: coming back to Home paints the last feed at once while a
+// fresh load runs behind it. Memory only, so nothing outlives a sign-out.
+let cache: { token: string | null; tab: FeedTab; feed: FeedItem[]; shows: Shows | null } | null = null;
+
+const DAY = 24 * 60 * 60 * 1000;
+const STRIP_KEY = 'bwm:next-show-strip';
+
+/** What the ranking calls each kind of card. A recording has no name there, so it is never reported. */
+const EVENT_TYPE = { live: 'stream', clip: 'reel', photo: 'post', waslive: null } as const;
+
+const liveItem = (s: Show): FeedItem => ({
+  id: s.id, kind: 'live', creatorId: s.creator.creatorId, userId: s.creator.userId, username: s.creator.username,
+  displayName: s.creator.displayName, avatarUrl: s.creator.avatarUrl, text: s.title, hashtags: [],
+  playbackId: s.playbackId, videoUrl: null, still: s.thumbnailUrl || muxStill(s.playbackId), musicUrl: null, musicTitle: null,
+  likes: 0, comments: 0, at: 0, show: s,
+});
+
+const clipItem = (r: any): FeedItem => ({
+  id: r.id, kind: 'clip', creatorId: r.creatorId, userId: r.creator?.id, username: r.creator?.username || '',
+  displayName: r.creator?.displayName || r.creator?.username || '', avatarUrl: r.creator?.avatarUrl || null,
+  text: r.caption || null, hashtags: r.hashtags || [], playbackId: r.muxPlaybackId || null, videoUrl: r.videoUrl || null,
+  still: r.thumbnailUrl || muxStill(r.muxPlaybackId), musicUrl: r.musicTrackUrl || null, musicTitle: r.musicTrackTitle || null,
+  likes: r.likesCount || 0, comments: r.commentsCount || 0, at: Date.parse(r.createdAt) || 0,
+});
+
+const photoItem = (p: any): FeedItem => ({
+  id: p.id, kind: 'photo', creatorId: p.creatorId, userId: p.creator?.id, username: p.creator?.username || '',
+  displayName: p.creator?.displayName || p.creator?.username || '', avatarUrl: p.creator?.avatarUrl || null,
+  text: p.caption || null, hashtags: [], playbackId: null, videoUrl: null, still: p.imageUrl, musicUrl: null, musicTitle: null,
+  likes: p.likesCount || 0, comments: p.commentsCount || 0, at: Date.parse(p.createdAt) || 0,
+});
+
+const wasLiveItem = (w: WasLive): FeedItem => ({
+  id: w.id, kind: 'waslive', creatorId: w.creator.creatorId, username: w.creator.username, displayName: w.creator.displayName,
+  avatarUrl: w.creator.avatarUrl, text: w.title, hashtags: [], playbackId: w.playbackId, videoUrl: null,
+  still: w.thumbnailUrl || muxStill(w.playbackId), musicUrl: null, musicTitle: null, likes: 0, comments: 0,
+  at: Date.parse(w.endedAt) || 0, wasLive: w,
+});
+
+/** Everything to watch, in order. `onLate` gets the list again if the recordings were slow. Throws when nothing answers. */
+async function fetchFeed(onLate: (items: FeedItem[]) => void): Promise<FeedItem[]> {
+  const recordings = fetchWasLive().catch(() => [] as WasLive[]);
+  const [ranked, newest] = await Promise.allSettled([
+    apiFetch('/api/feed/personalized'),
+    apiFetch('/api/reels?limit=40'),
+  ]);
+  if (ranked.status === 'rejected' && newest.status === 'rejected') throw ranked.reason;
+  const items: FeedItem[] = [];
+  const seen = new Set<string>();
+  const add = (i: FeedItem) => { if (i.username && !seen.has(i.id)) { seen.add(i.id); items.push(i); } };
+  if (ranked.status === 'fulfilled') {
+    (ranked.value.forYou || []).map(clipItem).forEach(add);
+    (ranked.value.photoPosts || [])
+      .filter((p: any) => /^(https?:\/\/|data:image\/)/.test(p.imageUrl || '') && p.creatorId)
+      .map(photoItem).forEach(add);
+  }
+  if (newest.status === 'fulfilled') (newest.value.reels || []).map(clipItem).forEach(add);
+  // The clips are here. Give the recordings a moment more, then paint without them.
+  const quick = await Promise.race([recordings, new Promise<null>((r) => setTimeout(() => r(null), 1200))]);
+  if (quick) quick.map(wasLiveItem).forEach(add);
+  else recordings.then((late) => { if (late.length) { late.map(wasLiveItem).forEach(add); onLate(mixByDate(items)); } });
+  return mixByDate(items);
 }
 
-// Horizontal pages: 0 = Messages, 1 = Feed, 2 = Studio (IG structure).
+const sameIds = (a: { id: string }[] | null | undefined, b: { id: string }[]) =>
+  !!a && a.length === b.length && a.every((x, i) => x.id === b[i].id);
+
+// Horizontal pages: 0 = Messages, 1 = Feed, 2 = Create.
 const PAGE_MESSAGES = 0;
 const PAGE_FEED = 1;
 const PAGE_STUDIO = 2;
@@ -114,11 +146,28 @@ function playOrMute(v: HTMLVideoElement) {
 export default function Home() {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
-  const [tab, setTab] = useState<FeedTab>('live');
-  // True once the person taps a tab; until then an empty Live tab hands off to For You.
-  const pickedTabRef = useRef(false);
-  const [items, setItems] = useState<FeedItem[]>([]);
-  const [loading, setLoading] = useState(true);
+
+  /* ─── What there is to watch ─────────────────────────────────────────── */
+  // null until it is known whether anyone is live: that decides where Home opens.
+  const [tab, setTab] = useState<FeedTab | null>(null);
+  const [feed, setFeed] = useState<FeedItem[] | null>(null);
+  const [shows, setShows] = useState<Shows | null>(null);
+  // Live rooms at the top of For you, fixed when the feed is loaded or the tab
+  // is opened: a room that starts must not push the clip you are watching away.
+  const [liveOnTop, setLiveOnTop] = useState<Show[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [blocked, setBlocked] = useState<Set<string>>(() => new Set());
+  const [me, setMe] = useState<ReturnType<typeof getStoredUser>>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!note) return;
+    const t = setTimeout(() => setNote(null), 2400);
+    return () => clearTimeout(t);
+  }, [note]);
+
+  const loading = tab === null || (tab === 'live' ? shows === null && !failed : feed === null && !failed);
+  const showsRef = useRef(shows); showsRef.current = shows;
+  const tabRef = useRef(tab); tabRef.current = tab;
   const [activeIndex, setActiveIndex] = useState(0);
   // The card the feed has come to rest on. It trails activeIndex by the length
   // of the snap animation, so the expensive work (building video players and
@@ -128,89 +177,71 @@ export default function Home() {
     const t = setTimeout(() => setSettledIndex(activeIndex), 340);
     return () => clearTimeout(t);
   }, [activeIndex]);
-  const [showGifts, setShowGifts] = useState(false);
-  const [showReport, setShowReport] = useState(false);
-  const [showShare, setShowShare] = useState(false);
-  const [liked, setLiked] = useState<Record<string, boolean>>({});
-  // Follow state for the action rail — was never passed in, so the Follow
-  // button gave zero feedback forever. Hydrated once, optimistic after.
-  const [followedCreators, setFollowedCreators] = useState<Record<string, boolean>>({});
+
+  /* ─── Following ──────────────────────────────────────────────────────── */
+  const [followed, setFollowed] = useState<Record<string, boolean>>({});
+  // Who the Following tab is built from: read when it opens, so unfollowing
+  // someone does not pull their clip out from under your thumb.
+  const [followedHere, setFollowedHere] = useState<string[]>([]);
+  const followedRef = useRef(followed); followedRef.current = followed;
+  const freezeFollowed = useCallback(() => {
+    setFollowedHere(Object.keys(followedRef.current).filter((id) => followedRef.current[id]));
+  }, []);
   useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    fetchWithTimeout(`${API_URL}/api/feed/following`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => {
-        if (Array.isArray(d?.following)) {
-          setFollowedCreators(Object.fromEntries(d.following.map((id: string) => [id, true])));
-        }
+    if (!localStorage.getItem('token')) return;
+    apiFetch<{ following: string[] }>('/api/feed/following')
+      .then((d) => {
+        if (!Array.isArray(d?.following)) return;
+        setFollowed(Object.fromEntries(d.following.map((id) => [id, true])));
+        setFollowedHere(d.following);
       })
       .catch(() => {});
   }, []);
-  function toggleFollow(creatorId: string) {
-    const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
-    const next = !followedCreators[creatorId];
-    setFollowedCreators(prev => ({ ...prev, [creatorId]: next }));
-    fetch(`${API_URL}/api/feed/follow`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ creatorId }),
-    })
-      .then(r => { if (!r.ok) throw new Error(); })
-      .catch(() => setFollowedCreators(prev => ({ ...prev, [creatorId]: !next })));
-  }
-  // People to follow, shown when the Following tab is empty: everyone who has
-  // posted a video, most recent first.
-  const [suggested, setSuggested] = useState<SuggestedCreator[]>([]);
-  const [followedHere, setFollowedHere] = useState(0);
-  useEffect(() => {
-    if (tab !== 'following' || suggested.length > 0) return;
-    let off = false;
-    fetchWithTimeout(`${API_URL}/api/reels?limit=40`)
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => {
-        if (off || !d) return;
-        const byId = new Map<string, SuggestedCreator>();
-        for (const r of d.reels || []) {
-          if (!r.creatorId || !r.creator?.username || byId.has(r.creatorId)) continue;
-          byId.set(r.creatorId, {
-            creatorId: r.creatorId,
-            username: r.creator.username,
-            displayName: r.creator.displayName || r.creator.username,
-            picture: r.creator.avatarUrl
-              || r.thumbnailUrl
-              || (r.muxPlaybackId ? `https://image.mux.com/${r.muxPlaybackId}/thumbnail.jpg?time=2&width=160&height=160&fit_mode=smartcrop` : null),
-          });
-        }
-        setSuggested([...byId.values()].slice(0, 8));
-      })
-      .catch(() => {});
-    return () => { off = true; };
-  }, [tab, suggested.length]);
-  // Double-tap like on the video zone — same gesture vocabulary as the reels tab.
-  const feedLastTapRef = useRef(0);
-  function likeFeedItem(item: FeedItem) {
-    const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
-    if (liked[item.id]) return; // double-tap only ever likes, never unlikes
-    setLiked(prev => ({ ...prev, [item.id]: true }));
-    if (item.type === 'reel' || item.type === 'post') {
-      fetch(`${API_URL}/api/${item.type === 'post' ? 'posts' : 'reels'}/${item.id}/like`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+  const toggleFollow = useCallback((creatorId: string) => {
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    const next = !followedRef.current[creatorId];
+    setFollowed((prev) => ({ ...prev, [creatorId]: next }));
+    apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId }) })
+      .catch(() => {
+        setFollowed((prev) => ({ ...prev, [creatorId]: !next }));
+        setNote(next ? "Follow didn't save. Try again." : "Unfollow didn't save. Try again.");
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ─── The cards in this tab ──────────────────────────────────────────── */
+  const items = useMemo<FeedItem[]>(() => {
+    const ok = (i: FeedItem) => !blocked.has(i.creatorId);
+    if (tab === 'live') return (shows?.live ?? []).map(liveItem).filter(ok);
+    const mixed = (feed ?? []).filter(ok);
+    const live = liveOnTop.map(liveItem).filter(ok);
+    if (tab === 'following') {
+      const mine = new Set(followedHere);
+      return [...live, ...mixed].filter((i) => mine.has(i.creatorId));
     }
-    fetch(`${API_URL}/api/feed/event`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ contentId: item.id, contentType: item.type, creatorId: item.creatorId, event: 'like' }),
-    }).catch(() => {});
-  }
-  // Streams that failed to play (e.g. marked LIVE but not actually broadcasting).
-  // We fall back to the poster + "starting soon" instead of Mux's stuck
-  // "video is not currently available" screen — which reads as a frozen app.
-  const [videoOffline, setVideoOffline] = useState<Record<string, boolean>>({});
-  // Tracks which items have actually reached playback (via onPlaying) so a live
-  // stream that never starts (idle, no error event) can be timed out to offline.
-  const videoPlayingRef = useRef<Record<string, boolean>>({});
+    return [...live, ...mixed];
+  }, [tab, feed, shows, liveOnTop, followedHere, blocked]);
+
+  /* ─── Likes ──────────────────────────────────────────────────────────── */
+  const [liked, setLiked] = useState<Record<string, boolean>>({});
+  const likedRef = useRef(liked); likedRef.current = liked;
+  const toggleLike = useCallback((item: FeedItem, only?: 'like') => {
+    if (item.kind !== 'clip' && item.kind !== 'photo') return;
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    const was = !!likedRef.current[item.id];
+    if (only && was) return; // a double tap likes, it never takes a like back
+    setLiked((prev) => ({ ...prev, [item.id]: !was }));
+    if (only) haptic('light');
+    apiFetch(`/api/${item.kind === 'photo' ? 'posts' : 'reels'}/${item.id}/like`, { method: 'POST' })
+      .catch(() => { setLiked((prev) => ({ ...prev, [item.id]: was })); setNote("Like didn't save. Try again."); });
+    if (!was) {
+      apiFetch('/api/feed/event', {
+        method: 'POST',
+        body: JSON.stringify({ contentId: item.id, contentType: EVENT_TYPE[item.kind], creatorId: item.creatorId, event: 'like' }),
+      }).catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* ─── The home pager ───────────────────────────────────────────────────
      The old home was a native momentum scroller (snap-y) — that's where the
@@ -247,6 +278,9 @@ export default function Home() {
   // longer make the slide stutter. `y` always holds the resting position; a
   // touch that interrupts the slide reads the live position back first.
   const feedColRef = useRef<HTMLDivElement>(null);
+  // Set when the list changed around the card on screen: the column jumps to
+  // the card's new slot instead of sliding there.
+  const jumpRef = useRef(false);
   const settleY = useCallback((idx: number, vel = 0) => {
     yAnimRef.current?.stop();
     const el = feedColRef.current;
@@ -254,6 +288,11 @@ export default function Home() {
     const to = -idx * vpRef.current.h;
     y.set(to);
     const dist = Math.abs(to - from);
+    if (jumpRef.current) {
+      jumpRef.current = false;
+      if (el) el.style.transform = `translateY(${to}px)`;
+      return;
+    }
     if (!el || reduceMotion || dist < 1 || typeof el.animate !== 'function') return;
     // A faster flick finishes sooner; a slow release eases the whole way.
     const duration = Math.round(Math.max(200, Math.min(340, 340 - Math.abs(vel) * 0.05)));
@@ -300,7 +339,7 @@ export default function Home() {
     settleX(page, flingRef.current.vx);
     flingRef.current.vx = 0;
   }, [page, vp.w, settleX]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!vp.h) return;
     settleY(activeIndex, flingRef.current.vy);
     flingRef.current.vy = 0;
@@ -340,7 +379,7 @@ export default function Home() {
     gestureRef.current = {
       id: t.identifier, startX: t.clientX, startY: t.clientY,
       baseX: x.get(), baseY: y.get(), axis: null,
-      // Regions with their own horizontal scroll (story row) keep it.
+      // Regions with their own horizontal scroll (the posters) keep it.
       exemptX: !!(e.target as HTMLElement).closest('[data-pager-exempt-x]'),
       lastX: t.clientX, lastY: t.clientY, lastT: e.timeStamp, vx: 0, vy: 0,
     };
@@ -475,14 +514,14 @@ export default function Home() {
       if (idx === activeIndex && page === PAGE_FEED) { if (v.paused) playOrMute(v); }
       else if (!v.paused) v.pause();
     });
-  }, [activeIndex, settledIndex, page]);
+  }, [activeIndex, settledIndex, page, items]);
 
   // Re-apply whenever the active card, the preference, or the horizontal page
   // changes — sliding to Messages/Studio silences the feed behind it.
   useEffect(() => {
     const t = setTimeout(() => applyFeedSound(soundOn && page === PAGE_FEED, activeIndex), 250);
     return () => clearTimeout(t);
-  }, [soundOn, activeIndex, page, applyFeedSound]);
+  }, [soundOn, activeIndex, page, items, applyFeedSound]);
   function toggleFeedSound() {
     const next = !soundOn;
     setSoundOn(next);
@@ -490,359 +529,236 @@ export default function Home() {
     // Apply inside the tap gesture — iOS only honors unmute from a user action.
     applyFeedSound(next, activeIndex);
   }
-  // Feed self-heal: when a refresh returns nothing (cold backend timing out),
-  // retry with backoff instead of leaving a stale one-item cache pinned on
-  // screen — that's the "home feed stuck on my last stream" failure.
-  const [retryTick, setRetryTick] = useState(0);
-  const retryCountRef = useRef(0);
+  /* ─── Loading ────────────────────────────────────────────────────────── */
+  const wantedTab = useRef<FeedTab | null>(null);
+  const loadFeed = useCallback(async () => {
+    try {
+      const next = await fetchFeed((late) => setFeed(late));
+      setFailed(false);
+      // Same list as before: leave the card on screen alone.
+      setFeed((prev) => (sameIds(prev, next) ? prev : next));
+      setLiveOnTop(showsRef.current?.live ?? []);
+      return true;
+    } catch {
+      setFailed(true);
+      return false;
+    }
+  }, []);
+  const loadShows = useCallback(async () => {
+    try {
+      const next = await fetchShows();
+      setShows((prev) => (prev && sameIds(prev.live, next.live) && sameIds(prev.upcoming, next.upcoming) ? prev : next));
+      return next;
+    } catch {
+      return null; // keep the last true answer
+    }
+  }, []);
 
-  // Pull-to-refresh (top card, dragged past the overscroll clamp) — branded
-  // celebration state instead of a stock spinner.
+  useEffect(() => {
+    setMe(getStoredUser());
+    const token = localStorage.getItem('token');
+    if (cache && cache.token !== token) cache = null; // signed in or out since
+    wantedTab.current = asTab(new URLSearchParams(window.location.search).get('tab'));
+    if (cache) {
+      setFeed(cache.feed);
+      setShows(cache.shows);
+      setLiveOnTop(cache.shows?.live ?? []);
+      setTab(wantedTab.current ?? cache.tab);
+    } else if (wantedTab.current) {
+      setTab(wantedTab.current);
+    }
+
+    const open = (s: Shows | null) => {
+      // Someone is live, or will be within a day: open on Live. Otherwise on people.
+      const soon = s?.upcoming.some((u) => {
+        const st = showState(u);
+        return st !== 'missed' && st !== 'ended' && !isHouseAccount(u.creator.username) && Date.parse(u.scheduledFor!) - Date.now() < DAY;
+      });
+      setTab((t) => t ?? (s && (s.live.length > 0 || soon) ? 'live' : 'for_you'));
+      if (s && !cache) setLiveOnTop((prev) => (prev.length ? prev : s.live));
+    };
+    loadShows().then(open);
+    // A slow answer must not hold the whole app back.
+    const cap = setTimeout(() => open(null), 3500);
+    let tries = 0;
+    let again: ReturnType<typeof setTimeout>;
+    const first = async () => {
+      if ((await loadFeed()) || tries >= 5) return;
+      tries += 1;
+      again = setTimeout(first, 8000);
+    };
+    first();
+    return () => { clearTimeout(cap); clearTimeout(again); };
+  }, [loadFeed, loadShows]);
+
+  // Who is live, asked again every minute, and every 15 s around a start time.
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const near = showsRef.current?.upcoming.some((u) => ['soon', 'starting'].includes(showState(u)) && Date.parse(u.scheduledFor!) - Date.now() < 5 * 60_000);
+      t = setTimeout(async () => { if (!document.hidden) await loadShows(); next(); }, near ? 15_000 : 60_000);
+    };
+    next();
+    const onVisible = () => { if (!document.hidden) loadShows(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearTimeout(t); document.removeEventListener('visibilitychange', onVisible); };
+  }, [loadShows]);
+
+  useEffect(() => {
+    if (tab && feed) cache = { token: localStorage.getItem('token'), tab, feed, shows };
+  }, [tab, feed, shows]);
+
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
-  function triggerRefresh() {
+  async function triggerRefresh() {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
     haptic('light');
-    retryCountRef.current = 0;
-    setRetryTick(t => t + 1);
-    setTimeout(() => { refreshingRef.current = false; setRefreshing(false); }, 1400);
+    await loadShows();
+    if (!(await loadFeed()) && feed) setNote("Can't reach Be With Me. Try again.");
+    refreshingRef.current = false;
+    setRefreshing(false);
   }
 
-  // Safety net: never let the launch spinner hang. Even if every boot fetch
-  // stalls (e.g. a cold backend that never responds), force the app to render
-  // after a hard cap so the reviewer/user always reaches the UI. App Store
-  // Guideline 2.1(a): "activity indicator loads indefinitely" — this is the fix.
+  const openTab = useCallback((next: FeedTab) => {
+    goToPage(PAGE_FEED);
+    if (activeIdxRef.current !== 0) { jumpRef.current = true; setActiveIndex(0); setSettledIndex(0); }
+    if (next === 'following') freezeFollowed();
+    setLiveOnTop(showsRef.current?.live ?? []);
+    setTab(next);
+  }, [goToPage, freezeFollowed]);
+  function pickTab(next: FeedTab) {
+    if (next === tab) { setActiveIndex(0); return; }
+    openTab(next);
+    // The address keeps up, so coming back from a room or a clip lands here again.
+    router.replace({ pathname: '/', query: { ...router.query, tab: next } }, undefined, { shallow: true, scroll: false });
+  }
+  // A link to /?tab=live while Home is already open.
+  const urlTab = asTab(router.query.tab);
   useEffect(() => {
-    const cap = setTimeout(() => setLoading(false), 12000);
-    return () => clearTimeout(cap);
+    if (urlTab && tabRef.current && urlTab !== tabRef.current) openTab(urlTab);
+  }, [urlTab, openTab]);
+
+  // The list changed around the card on screen (a slow recording arrived, a
+  // room ended): stay on that card wherever it is now.
+  const onScreen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const at = items.findIndex((i) => i.id === onScreen.current);
+    if (at >= 0 && at !== activeIdxRef.current) { jumpRef.current = true; setActiveIndex(at); setSettledIndex(at); }
+    else if (at < 0 && activeIdxRef.current >= items.length) setActiveIndex(0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
+  const activeItem = items[activeIndex] as FeedItem | undefined;
+  useEffect(() => { onScreen.current = activeItem?.id ?? null; }, [activeItem?.id]);
+
+  // Arrow keys step through the feed, for anyone without a touch screen.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      if (pageRef.current !== PAGE_FEED || !itemsLenRef.current || document.querySelector('[role="dialog"]')) return;
+      if ((e.target as HTMLElement).closest?.('input,textarea,select')) return;
+      e.preventDefault();
+      setActiveIndex((i) => Math.min(itemsLenRef.current - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1))));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Fetch personalized feed
-  useEffect(() => {
-    // Paint instantly from the session cache, then refresh in the background.
-    const paintedFromCache = !!(feedCache && feedCache.tab === tab && feedCache.items.length > 0);
-    if (paintedFromCache) {
-      setItems(feedCache!.items);
-      setLoading(false);
-    }
-
-    const token = localStorage.getItem('token');
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-
-    async function loadFeed() {
-      const combined: FeedItem[] = [];
-
-      // LIVE tab — the money surface: only live rooms (most viewers first)
-      // and tonight's scheduled shows. No reels, no archive.
-      if (tab === 'live') {
-        try {
-          // Not a tab the person picked = the cold-open default: get For You
-          // moving now, in case nobody is live.
-          if (!pickedTabRef.current && !forYouPrefetch) {
-            forYouPrefetch = startForYouRequests(token, headers);
-          }
-          const [liveRes, scheduledRes] = await Promise.all([
-            fetchWithTimeout(`${API_URL}/api/streams?status=LIVE&limit=20`),
-            fetchWithTimeout(`${API_URL}/api/streams?status=SCHEDULED&limit=10`),
-          ]);
-          const liveData = liveRes.ok ? await liveRes.json() : { streams: [] };
-          const schedData = scheduledRes.ok ? await scheduledRes.json() : { streams: [] };
-          const liveSorted = [...(liveData.streams || [])].sort(
-            (a: any, b: any) => (b.viewerCount || 0) - (a.viewerCount || 0)
-          );
-          // Nobody is live and the person did not ask for the Live tab: open
-          // on real video (For You) instead of an empty stage.
-          if (liveSorted.length === 0 && !pickedTabRef.current) {
-            setTab('for_you');
-            setActiveIndex(0);
-            return;
-          }
-          const dayOut = Date.now() + 24 * 60 * 60 * 1000;
-          const tonight = (schedData.streams || []).filter(
-            (s: any) => s.scheduledFor && new Date(s.scheduledFor).getTime() < dayOut
-          );
-          for (const s of [...liveSorted, ...tonight]) {
-            combined.push({
-              id: s.id, type: 'stream',
-              creatorId: s.creatorId || s.creator?.id || '',
-              username: s.creator?.user?.username || 'creator',
-              displayName: s.creator?.user?.displayName || 'Creator',
-              avatarUrl: s.creator?.user?.avatarUrl || null,
-              title: s.title, caption: s.description, hashtags: [],
-              muxPlaybackId: s.muxPlaybackId, videoUrl: null,
-              isLive: s.status === 'LIVE', streamId: s.id,
-              scheduledFor: s.scheduledFor || null,
-              viewerCount: s.viewerCount || 0, likesCount: s.peakViewers || 0, commentsCount: 0,
-            });
-          }
-        } catch {}
-        const liveResult = combined;
-        const prevL = paintedFromCache ? feedCache!.items : null;
-        const unchangedL =
-          prevL && prevL.length === liveResult.length && prevL.every((c, i) => c.id === liveResult[i].id);
-        if (liveResult.length > 0) {
-          feedCache = { tab, items: liveResult };
-          if (!unchangedL) setItems(liveResult);
-        } else if (!paintedFromCache) {
-          setItems(liveResult);
-        }
-        // An empty live tab is a true state (nobody live), not a cold-backend
-        // symptom — one gentle retry, not five.
-        if (liveResult.length === 0 && retryCountRef.current < 1) {
-          retryCountRef.current += 1;
-          setTimeout(() => setRetryTick(t => t + 1), 10000);
-        } else if (liveResult.length > 0) {
-          retryCountRef.current = 0;
-        }
-        setLoading(false);
-        return;
-      }
-
-      // Personalized feed and the public reels top-up go out together (or are
-      // already on their way from the cold-open live check).
-      const forYou = takeForYouPrefetch(token) ?? startForYouRequests(token, headers);
-
-      // Try personalized feed first
-      try {
-        const res = await forYou.personalized;
-        if (res.ok) {
-          const data = await res.json();
-          for (const s of (data.liveNow || [])) {
-            combined.push({
-              id: s.id, type: 'stream', creatorId: s.creatorId,
-              username: s.creator?.user?.username || 'creator',
-              displayName: s.creator?.user?.displayName || 'Creator',
-              avatarUrl: s.creator?.user?.avatarUrl || null,
-              title: s.title, caption: s.description, hashtags: [],
-              muxPlaybackId: s.muxPlaybackId, videoUrl: null, isLive: true, streamId: s.id,
-              viewerCount: s.viewerCount || 0, likesCount: s.peakViewers || 0, commentsCount: 0,
-            });
-          }
-          const videos: FeedItem[] = [];
-          for (const r of (data.forYou || [])) {
-            videos.push({
-              id: r.id, type: 'reel', creatorId: r.creatorId,
-              username: r.creator?.username || 'creator',
-              displayName: r.creator?.displayName || 'Creator',
-              avatarUrl: r.creator?.avatarUrl || null,
-              title: null, caption: r.caption, hashtags: r.hashtags || [],
-              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, thumbnailUrl: r.thumbnailUrl || null, isLive: false, streamId: null,
-              musicTrackUrl: r.musicTrackUrl || null,
-              viewerCount: r.viewsCount || 0, likesCount: r.likesCount || 0, commentsCount: r.commentsCount || 0,
-            });
-          }
-          const photos: FeedItem[] = (data.photoPosts || [])
-            .filter((p: any) => /^https?:\/\//.test(p.imageUrl || '') && p.creatorId)
-            .map((p: any) => ({
-              id: p.id, type: 'post' as const, creatorId: p.creatorId,
-              username: p.creator?.username || 'creator',
-              displayName: p.creator?.displayName || 'Creator',
-              avatarUrl: p.creator?.avatarUrl || null,
-              title: null, caption: p.caption || null, hashtags: [],
-              muxPlaybackId: null, videoUrl: null, imageUrl: p.imageUrl, isLive: false, streamId: null,
-              viewerCount: 0, likesCount: p.likesCount || 0, commentsCount: p.commentsCount || 0,
-            }));
-          // Videos lead; a photo follows every third one, and any left over close the feed.
-          videos.forEach((v, i) => {
-            combined.push(v);
-            if ((i + 1) % 3 === 0 && photos.length) combined.push(photos.shift()!);
-          });
-          combined.push(...photos);
-        }
-      } catch {}
-
-      // Top up a thin feed from the public reels so there is always something
-      // to swipe to, and so Following can show a followed creator's older videos.
-      if (combined.filter(i => i.type === 'reel').length < 15) {
-        try {
-          const res = await forYou.reels;
-          const data = res.ok ? await res.json() : { reels: [] };
-          for (const r of (data.reels || [])) {
-            combined.push({
-              id: r.id, type: 'reel', creatorId: r.creatorId,
-              username: r.creator?.username || 'creator',
-              displayName: r.creator?.displayName || 'Creator',
-              avatarUrl: r.creator?.avatarUrl || null,
-              title: null, caption: r.caption, hashtags: r.hashtags || [],
-              muxPlaybackId: r.muxPlaybackId, videoUrl: r.videoUrl || null, thumbnailUrl: r.thumbnailUrl || null, isLive: false, streamId: null,
-              musicTrackUrl: r.musicTrackUrl || null,
-              viewerCount: r.viewsCount || 0, likesCount: r.likesCount || 0, commentsCount: r.commentsCount || 0,
-            });
-          }
-        } catch {}
-      }
-
-      // Fallback: always try streams if no content yet
-      if (combined.length === 0) {
-        try {
-          const [liveRes, scheduledRes] = await Promise.all([
-            fetchWithTimeout(`${API_URL}/api/streams?status=LIVE&limit=20`),
-            fetchWithTimeout(`${API_URL}/api/streams?status=SCHEDULED&limit=10`),
-          ]);
-          const liveData = liveRes.ok ? await liveRes.json() : { streams: [] };
-          const schedData = scheduledRes.ok ? await scheduledRes.json() : { streams: [] };
-          for (const s of [...(liveData.streams || []), ...(schedData.streams || [])]) {
-            combined.push({
-              id: s.id, type: 'stream',
-              creatorId: s.creatorId || s.creator?.id || '',
-              username: s.creator?.user?.username || 'creator',
-              displayName: s.creator?.user?.displayName || 'Creator',
-              avatarUrl: s.creator?.user?.avatarUrl || null,
-              title: s.title, caption: s.description, hashtags: [],
-              muxPlaybackId: s.muxPlaybackId, videoUrl: null,
-              isLive: s.status === 'LIVE', streamId: s.id,
-              viewerCount: s.viewerCount || 0, likesCount: s.peakViewers || 0, commentsCount: 0,
-            });
-          }
-        } catch {}
-      }
-
-      // Deduplicate
-      const seen = new Set<string>();
-      const deduped = combined.filter(item => {
-        if (seen.has(item.id)) return false;
-        seen.add(item.id);
-        return true;
-      });
-
-      // "Following" tab: scope the feed to creators the user actually follows
-      // (previously this tab showed identical For-You content).
-      let result = deduped;
-      if (tab === 'following') {
-        const token = localStorage.getItem('token');
-        if (!token) {
-          result = [];
-        } else {
-          try {
-            const fr = await fetchWithTimeout(`${API_URL}/api/feed/following`, { headers });
-            if (fr.ok) {
-              const fd = await fr.json();
-              const followed = new Set<string>(fd.following || []);
-              result = deduped.filter(item => followed.has(item.creatorId));
-            }
-          } catch {}
-        }
-      }
-      if (result.length > 0) {
-        // Don't re-render (and yank the video mid-watch) when the refresh
-        // returns the same list the cache already painted.
-        const prev = paintedFromCache ? feedCache!.items : null;
-        const unchanged =
-          prev && prev.length === result.length && prev.every((c, i) => c.id === result[i].id);
-        feedCache = { tab, items: result };
-        if (!unchanged) setItems(result);
-      } else if (!paintedFromCache) {
-        // Empty refresh only wipes the screen if nothing is showing yet.
-        setItems(result);
-      }
-      // A feed with ≤1 item almost always means the fetches timed out against
-      // a cold backend — schedule another refresh so the feed fills itself in
-      // instead of staying frozen until the user force-quits.
-      if (result.length <= 1 && retryCountRef.current < 5) {
-        retryCountRef.current += 1;
-        setTimeout(() => setRetryTick(t => t + 1), 8000);
-      } else if (result.length > 1) {
-        retryCountRef.current = 0;
-      }
-      setLoading(false);
-    }
-
-    loadFeed();
-  }, [tab, retryTick]);
-
-  // If the list shrinks under the current position (block, tab switch race),
-  // land back on the first card instead of a void.
-  useEffect(() => {
-    if (items.length > 0 && activeIndex >= items.length) setActiveIndex(0);
-  }, [items.length, activeIndex]);
-
-  // Track engagement signal — debounced, tracks real watch time
+  /* ─── Watch time, for the ranking ────────────────────────────────────── */
   const watchStartRef = useRef(Date.now());
   const trackedRef = useRef(new Set<string>());
-
   useEffect(() => {
     watchStartRef.current = Date.now();
-
-    // Send watch time for previous item on cleanup
+    const item = activeItem;
     return () => {
       const watchTimeMs = Date.now() - watchStartRef.current;
-      const item = items[activeIndex];
-      if (!item || watchTimeMs < 1000) return;
-
-      const token = localStorage.getItem('token');
-      if (!token) return;
-
-      // Only send view event once per item per session
+      const contentType = item && EVENT_TYPE[item.kind];
+      if (!item || !contentType || watchTimeMs < 1000) return;
+      if (!localStorage.getItem('token')) return;
+      // Once per card per visit.
       if (trackedRef.current.has(item.id)) return;
       trackedRef.current.add(item.id);
-
-      fetch(`${API_URL}/api/feed/event`, {
+      apiFetch('/api/feed/event', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          contentId: item.id,
-          contentType: item.type,
-          creatorId: item.creatorId,
-          event: watchTimeMs < 2000 ? 'skip' : 'view',
-          watchTimeMs,
-        }),
+        body: JSON.stringify({ contentId: item.id, contentType, creatorId: item.creatorId, event: watchTimeMs < 2000 ? 'skip' : 'view', watchTimeMs }),
       }).catch(() => {});
     };
-  }, [activeIndex]); // items intentionally excluded to avoid stale closure issues
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeItem?.id]);
 
-  const activeItem = items[activeIndex];
+  /* ─── The next show ──────────────────────────────────────────────────── */
+  // Real people's shows first; one that did not start goes last.
+  const booked = useMemo(() => {
+    const list = (shows?.upcoming ?? []).filter((s) => s.scheduledFor && !blocked.has(s.creator.creatorId));
+    const rank = (s: Show) => (showState(s) === 'missed' ? 2 : isHouseAccount(s.creator.username) ? 1 : 0);
+    return [...list].sort((a, b) => rank(a) - rank(b));
+  }, [shows, blocked]);
+  const next = booked.find((s) => showState(s) !== 'missed') ?? null;
 
-  // If the active item hasn't reached playback within 8s — an idle live stream
-  // or a still-processing reel that never fires an error, just spins "video not
-  // available" — treat it as offline so we show the branded fallback card
-  // instead of a dead black buffer.
+  // Once per visit, on the second card. Gone when closed or swiped past.
+  const [strip, setStrip] = useState<'off' | 'ready' | 'shown'>('off');
+  useEffect(() => { try { setStrip(sessionStorage.getItem(STRIP_KEY) ? 'off' : 'ready'); } catch {} }, []);
+  const stripIndex = tab === 'for_you' ? Math.max(1, items.findIndex((i) => i.kind !== 'live')) : -1;
   useEffect(() => {
-    const item = items[activeIndex];
-    if (!item || (!item.muxPlaybackId && !item.videoUrl)) return;
-    if (videoPlayingRef.current[item.id] || videoOffline[item.id]) return;
-    const t = setTimeout(() => {
-      if (!videoPlayingRef.current[item.id]) {
-        setVideoOffline((p) => ({ ...p, [item.id]: true }));
-      }
-    }, 8000);
-    return () => clearTimeout(t);
-  }, [activeIndex, items, videoOffline]);
+    if (strip === 'ready' && next && settledIndex === stripIndex) {
+      try { sessionStorage.setItem(STRIP_KEY, '1'); } catch {}
+      setStrip('shown');
+    } else if (strip === 'shown' && settledIndex !== stripIndex) setStrip('off');
+  }, [settledIndex, stripIndex, strip, next]);
 
-  /* ─── LOADING — colorful celebration wash (pure CSS, no WebGL) ─── */
+  /* ─── Sheets, one at a time ──────────────────────────────────────────── */
+  const [sheet, setSheet] = useState<{ kind: 'more' | 'report' | 'comments' | 'gift'; item: FeedItem } | null>(null);
+  const [added, setAdded] = useState<Record<string, number>>({}); // comments written here
+  const show = (kind: 'more' | 'report' | 'comments' | 'gift') => (item: FeedItem) => setSheet({ kind, item });
+  const close = () => setSheet(null);
+  // The sheet keeps its words while it slides away.
+  const lastSheet = useRef<FeedItem | null>(null);
+  if (sheet) lastSheet.current = sheet.item;
+  const sheetItem = lastSheet.current;
+  const closeStrip = useCallback(() => setStrip('off'), []);
+
+  async function share(item: FeedItem) {
+    if (item.kind === 'clip') apiFetch(`/api/reels/${item.id}/share`, { method: 'POST' }).catch(() => {});
+    const path = item.kind === 'clip' ? `reels/${item.id}` : item.kind === 'waslive' ? `replay/${item.id}` : item.kind === 'live' ? `stream/${item.id}` : `profile/${item.username}`;
+    if (await shareLink(item.text || `${item.displayName} on Be With Me`, `${SITE_URL}/${path}`)) setNote('Link copied');
+  }
+  // The cards are memoised; this keeps what they call current without redrawing them.
+  const act = useRef<CardActions>(null!);
+  act.current = {
+    like: toggleLike,
+    follow: toggleFollow,
+    share,
+    more: show('more'),
+    comments: (item) => (item.kind === 'photo' ? router.push(`/profile/${item.username}`) : show('comments')(item)),
+    join: (item) => { haptic('light'); router.push(`/stream/${item.id}`); },
+    full: (item) => router.push(`/replay/${item.id}`),
+    sound: toggleFeedSound,
+    playing: stopIfOffScreen,
+    ready: (index, e) => {
+      const v = e.currentTarget as HTMLVideoElement;
+      if (index === activeIdxRef.current && pageRef.current === PAGE_FEED && v.paused) playOrMute(v);
+    },
+  };
+
+  const [scrolled, setScrolled] = useState(false);
+  const onScrolled = useCallback((yes: boolean) => setScrolled(yes), []);
+
+  /* ─── First load: the name, still ────────────────────────────────────── */
   if (loading) {
     return (
       <>
         <Head><title>Be With Me</title></Head>
-        <div className="fixed inset-0 celebration-canvas grain bg-ink-950 overflow-hidden flex items-center justify-center">
-          <div className="relative z-10 flex flex-col items-center pointer-events-none px-8 text-center">
-            <p className="text-[11px] uppercase tracking-[0.42em] text-tertiary mb-4 animate-blur-in">
-              Getting the room ready
-            </p>
-            <h1 className="font-sans font-extrabold tracking-tightest text-6xl text-white leading-[1.02] mb-10 animate-rise">
-              Be <span className="text-celebration">With</span> Me
-            </h1>
-            {/* Neon hairline loader — a multicolor light sweeping a hairline, not a spinner */}
-            <div className="relative h-px w-44 bg-white/10 overflow-hidden rounded-full">
-              {reduceMotion ? (
-                <div className="absolute inset-0 gradient-celebration opacity-80" />
-              ) : (
-                <motion.div
-                  className="absolute top-0 bottom-0 w-16 gradient-celebration"
-                  animate={{ x: [-64, 176] }}
-                  transition={{ repeat: Infinity, duration: 1.6, ease: 'easeInOut' }}
-                />
-              )}
-            </div>
-          </div>
-        </div>
+        <main className="fixed inset-0 flex items-center justify-center bg-ground">
+          <h1 className="t-h1 text-primary">Be With Me</h1>
+        </main>
       </>
     );
   }
+
+  const people = suggestions(feed ?? [], blocked);
+  const recording = (feed ?? []).find((i) => i.kind === 'waslive' && !blocked.has(i.creatorId));
+  const solid = scrolled || (items.length === 0 && tab !== 'live');
 
   return (
     <>
@@ -851,11 +767,10 @@ export default function Home() {
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
       </Head>
 
-      {/* ─── The pager root — no native scroll anywhere on this screen, so
-          iOS has nothing to rubber-band. All motion is spring-driven. ─── */}
+      {/* The pager root. No native scroll here, so iOS has nothing to rubber-band. */}
       <div
         ref={rootRef}
-        className="surface-cinema fixed inset-0 bg-black overflow-hidden"
+        className="fixed inset-0 overflow-hidden bg-ground"
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
@@ -863,572 +778,394 @@ export default function Home() {
       >
         <motion.div style={{ x }} className="flex h-full will-change-transform">
 
-          {/* ══ PAGE 0 — Messages (swipe right from the feed, IG-style) ══ */}
-          <div className="relative w-screen h-full flex-shrink-0 overflow-hidden bg-ink-950">
+          {/* Page 0: Messages, a swipe to the right */}
+          <div className="relative h-full w-screen flex-shrink-0 overflow-hidden bg-ground" {...away(page !== PAGE_MESSAGES)}>
             {sideMounted && (
-              <div
-                className="absolute inset-0 overflow-y-auto overscroll-contain scrollbar-hide"
-                style={{ touchAction: 'pan-y' }}
-              >
+              <div className="scrollbar-hide absolute inset-0 overflow-y-auto overscroll-contain" style={{ touchAction: 'pan-y' }}>
                 <MessagesInboxPanel embedded onBack={() => goToPage(PAGE_FEED)} />
               </div>
             )}
           </div>
 
-          {/* ══ PAGE 1 — the feed: a controlled vertical pager ══ */}
-          <div
+          {/* Page 1: Home */}
+          <main
             ref={containerRef}
-            className="relative w-screen h-full flex-shrink-0 overflow-hidden bg-black"
+            className="relative h-full w-screen flex-shrink-0 overflow-hidden bg-ground"
             style={{ touchAction: 'none' }}
             onWheel={onFeedWheel}
+            {...away(page !== PAGE_FEED)}
           >
-            {items.length === 0 && tab === 'following' && suggested.length > 0 ? (
-              /* ─── FOLLOWING, EMPTY — people to follow, one tap each ─── */
-              <div className="absolute inset-0 celebration-canvas grain bg-ink-950 overflow-y-auto safe-area-pt safe-area-pb" style={{ touchAction: 'pan-y' }}>
-                <div className="relative z-10 mx-auto w-full max-w-[440px] px-5 pt-[200px] pb-[120px]">
-                  <p className="text-[11px] uppercase tracking-[0.42em] text-secondary mb-2">Following</p>
-                  <h2 className="font-sans font-extrabold tracking-tightest text-[30px] text-white leading-[1.08] mb-2">
-                    Pick a few people to <span className="text-celebration">follow</span>
-                  </h2>
-                  <p className="text-secondary text-sm leading-relaxed mb-6">
-                    Their videos and lives show up here.
-                  </p>
-                  <ul className="flex flex-col gap-2.5">
-                    {suggested.map((c) => {
-                      const on = !!followedCreators[c.creatorId];
-                      return (
-                        <li key={c.creatorId} className="flex items-center gap-3 rounded-2xl bg-white/[0.05] border border-white/10 px-3 py-2.5">
-                          <button
-                            onClick={() => router.push(`/profile/${c.username}`)}
-                            className="flex items-center gap-3 min-w-0 flex-1 text-left min-h-[48px]"
-                          >
-                            <span className="w-12 h-12 rounded-full overflow-hidden ring-2 ring-white/20 bg-ink-800 flex-shrink-0 flex items-center justify-center text-lg font-extrabold text-primary">
-                              {c.picture ? (
-                                <img src={c.picture} alt="" className="w-full h-full object-cover" />
-                              ) : (
-                                c.displayName.charAt(0).toUpperCase()
-                              )}
-                            </span>
-                            <span className="min-w-0">
-                              <span className="block text-[15px] font-bold text-white truncate">{c.displayName}</span>
-                              <span className="block text-[13px] text-accent-cyan truncate">@{c.username}</span>
-                            </span>
-                          </button>
-                          <button
-                            onClick={() => { toggleFollow(c.creatorId); setFollowedHere(n => n + (on ? -1 : 1)); }}
-                            aria-pressed={on}
-                            className={`flex-shrink-0 rounded-full px-5 min-h-[40px] text-sm font-bold transition-all duration-200 active:scale-[0.96] ${
-                              on ? 'bg-white/10 text-secondary border border-white/15' : 'bg-white text-black'
-                            }`}
-                          >
-                            {on ? 'Following' : 'Follow'}
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {followedHere > 0 && (
-                    <button
-                      onClick={() => { retryCountRef.current = 0; setRetryTick(t => t + 1); }}
-                      className="btn-couture min-h-[48px] text-sm w-full mt-6"
-                    >
-                      Show my feed
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : items.length === 0 ? (
-              /* ─── EMPTY — celebration moment; header stays so the tabs still work ─── */
-              <div className="absolute inset-0 celebration-canvas grain bg-ink-950 overflow-hidden flex flex-col items-center justify-center text-center px-8 safe-area-pt safe-area-pb">
-                <div className="relative z-10 flex flex-col items-center">
-                  <p className="text-[11px] uppercase tracking-[0.42em] text-secondary mb-3 animate-rise">
-                    {tab === 'following' ? 'Following' : tab === 'live' ? 'Live' : 'For You'}
-                  </p>
-                  {tab === 'following' ? (
-                    <h2 className="font-sans font-extrabold tracking-tightest text-[40px] text-white leading-[1.05] mb-4 animate-rise">
-                      You&apos;re not following<br />anyone <span className="text-celebration">yet</span>
-                    </h2>
-                  ) : (
-                    <h2 className="font-sans font-extrabold tracking-tightest text-[40px] text-white leading-[1.05] mb-4 animate-rise">
-                      No one&apos;s live<br />right now &mdash; <span className="text-celebration">be the first</span>
-                    </h2>
-                  )}
-                  <p className="text-secondary text-sm leading-relaxed max-w-[280px] mb-9">
-                    {tab === 'following'
-                      ? 'Follow a few creators and this tab becomes your personal front row.'
-                      : tab === 'live'
-                      ? 'The stage is open. Check For You while you wait, or schedule your own show.'
-                      : "The room's quiet for a minute. Catch up on reels or find your next favorite creator."}
-                  </p>
-                  <div className="flex items-center gap-3">
-                    <button
-                      onClick={() => router.push('/reels')}
-                      className="btn-couture min-h-[44px] text-sm"
-                    >
-                      Watch Reels
-                    </button>
-                    <button
-                      onClick={() => router.push('/search')}
-                      className="relative rounded-full px-7 py-3.5 min-h-[44px] text-sm font-semibold text-primary backdrop-blur-xl transition-all duration-300 active:scale-[0.97] border border-accent-cyan/40 hover:border-accent-cyan/70 hover:text-white hover:shadow-glow-cyan bg-white/[0.04]"
-                    >
-                      Find Creators
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ) : (
+            <h1 className="sr-only">Be With Me</h1>
+            {items.length > 0 ? (
               <motion.div ref={feedColRef} style={{ y }} className="absolute inset-x-0 top-0 will-change-transform">
                 {items.map((item, index) => (
                   <div
-                    key={`${item.id}-${index}`}
-                    data-index={index}
+                    key={item.id}
                     data-feed-idx={index}
-                    className="relative w-full h-[100dvh]"
-                    style={vp.h ? { height: vp.h } : undefined}
+                    // Its own frame: the Stage inside positions itself against this card.
+                    className="relative h-[100dvh] w-full"
+                    style={{ transform: 'translateZ(0)', ...(vp.h ? { height: vp.h } : {}) }}
+                    {...away(index !== activeIndex)}
                   >
                     {/* Only cards around the one on screen are built; the rest are
                         empty slots that keep the column's height. */}
-                    {(Math.abs(index - settledIndex) <= 2 || Math.abs(index - activeIndex) <= 1) && (<>
-                    {/* Video — full bleed; double-tap = like (players are pointer-events-none,
-                        so empty-area taps land here) */}
-                    <div
-                      className="absolute inset-0"
-                      onClick={() => {
-                        const now = Date.now();
-                        if (now - feedLastTapRef.current < 300) {
-                          feedLastTapRef.current = 0;
-                          likeFeedItem(item);
-                        } else {
-                          feedLastTapRef.current = now;
-                        }
-                      }}
-                    >
-                      {/* Branded neon base — ALWAYS present so a feed item is NEVER a
-                          blank/black screen (an unplayable/processing asset must still
-                          read as a designed app screen, App Store Guideline 2.1(a)). */}
-                      <div className="absolute inset-0 celebration-canvas" />
-
-                      {/* Large, soft creator avatar backdrop — gives the fallback a face
-                          and colour instead of a dark void when no video is playing. */}
-                      {item.avatarUrl && !(item.muxPlaybackId && !(item.type === 'stream' && !item.isLive)) && (
-                        <img
-                          src={item.avatarUrl}
-                          alt=""
-                          aria-hidden
-                          onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
-                          className="absolute inset-0 w-full h-full object-cover opacity-40 blur-2xl scale-125"
-                        />
-                      )}
-
-                      {/* Photo post: the whole picture, uncropped, over a soft blur of itself. */}
-                      {item.type === 'post' && item.imageUrl && (
-                        <>
-                          <img src={item.imageUrl} alt="" aria-hidden className="absolute inset-0 w-full h-full object-cover blur-2xl scale-110 opacity-60" />
-                          <img
-                            src={item.imageUrl}
-                            alt={item.caption || `Photo by ${item.displayName}`}
-                            loading={Math.abs(index - settledIndex) <= 2 ? 'eager' : 'lazy'}
-                            className="absolute inset-0 w-full h-full object-contain"
-                          />
-                        </>
-                      )}
-
-                      {/* Poster (Mux thumbnail); hides itself if the asset has no thumb yet. */}
-                      {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && (
-                        <img
-                          src={`https://image.mux.com/${item.muxPlaybackId}/thumbnail.jpg?time=2&width=720&height=1280&fit_mode=crop`}
-                          alt=""
-                          onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      )}
-
-                      {/* Still frame for a direct-URL reel. Stays under the video, so a
-                          clip that is slow, refused or broken shows its picture, not an
-                          empty screen. */}
-                      {!item.muxPlaybackId && item.videoUrl && item.thumbnailUrl && (
-                        <img
-                          src={item.thumbnailUrl}
-                          alt=""
-                          onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }}
-                          className="absolute inset-0 w-full h-full object-cover"
-                        />
-                      )}
-
-                      {/* Player — only near the active index, and only until it errors.
-                          A live stream that isn't actually broadcasting fires onError →
-                          we drop to the poster instead of Mux's stuck loading screen. */}
-                      {item.muxPlaybackId && !(item.type === 'stream' && !item.isLive) && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && !videoOffline[item.id] && (
-                        <MuxPlayer
-                          playbackId={item.muxPlaybackId}
-                          {...(item.isLive ? {} : { minResolution: '720p' as const })}
-                          streamType={item.isLive ? 'live' : 'on-demand'}
-                          autoPlay={index === activeIndex ? 'muted' : false}
-                          playsInline
-                          loop={!item.isLive}
-                          {...(item.isLive ? { targetLiveWindow: 6 } : {})}
-                          onPlaying={(e: any) => { videoPlayingRef.current[item.id] = true; stopIfOffScreen(index, e); }}
-                          onError={() => setVideoOffline((p) => ({ ...p, [item.id]: true }))}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', '--media-object-fit': 'cover', pointerEvents: 'none' } as any}
-                        />
-                      )}
-
-                      {/* Direct-URL reel (no Mux asset) — plays a plain <video>. */}
-                      {!item.muxPlaybackId && item.videoUrl && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && !videoOffline[item.id] && (
-                        <video
-                          src={item.videoUrl}
-                          poster={item.thumbnailUrl || undefined}
-                          preload="auto"
-                          autoPlay={index === activeIndex}
-                          muted={!!item.musicTrackUrl || !(soundOn && index === activeIndex)}
-                          playsInline
-                          loop
-                          onCanPlay={(e) => { if (index === activeIdxRef.current && pageRef.current === PAGE_FEED && e.currentTarget.paused) playOrMute(e.currentTarget); }}
-                          onPlaying={(e: any) => { videoPlayingRef.current[item.id] = true; stopIfOffScreen(index, e); }}
-                          onError={() => setVideoOffline((p) => ({ ...p, [item.id]: true }))}
-                          className="absolute inset-0 w-full h-full object-cover pointer-events-none"
-                        />
-                      )}
-
-                      {/* Library music — replaces the reel's original audio */}
-                      {item.musicTrackUrl && (Math.abs(index - settledIndex) <= 1 || index === activeIndex) && (
-                        <audio data-feed-music src={item.musicTrackUrl} loop preload="none" muted />
-                      )}
-
-                      {/* Branded fallback card — shows whenever there's no playable video
-                          (no asset, still processing, or errored) for BOTH live streams
-                          and reels. Guarantees the screen always reads as the app, never
-                          a black page. */}
-                      {item.type !== 'post' && ((!item.muxPlaybackId && !item.videoUrl) || (videoOffline[item.id] && !(item.videoUrl && item.thumbnailUrl && !item.muxPlaybackId)) || (item.type === 'stream' && !item.isLive)) && (
-                        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-10 pointer-events-none">
-                          <div className="w-20 h-20 rounded-full overflow-hidden border-2 border-white/20 shadow-glow mb-5 bg-white/5">
-                            {item.avatarUrl ? (
-                              <img src={item.avatarUrl} alt="" className="w-full h-full object-cover" />
-                            ) : (
-                              <div className="w-full h-full flex items-center justify-center text-2xl font-extrabold text-primary">
-                                {item.displayName?.charAt(0) || '✦'}
-                              </div>
-                            )}
-                          </div>
-                          <p className="font-sans font-extrabold tracking-tight text-2xl text-white mb-2">
-                            {item.displayName}
-                          </p>
-                          <span className="inline-flex items-center gap-2 rounded-full bg-black/40 backdrop-blur-md border border-white/15 px-4 py-2 text-sm font-semibold text-primary">
-                            {item.isLive ? (
-                              <><span className="w-2 h-2 rounded-full bg-live animate-pulse" /> Live starting soon</>
-                            ) : item.type === 'stream' && item.scheduledFor ? (
-                              <>
-                                Starts{' '}
-                                {new Date(item.scheduledFor).toDateString() === new Date().toDateString()
-                                  ? 'today'
-                                  : new Date(item.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' })}{' '}
-                                {new Date(item.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                              </>
-                            ) : item.type === 'stream' ? (
-                              <>Not live right now</>
-                            ) : (
-                              <>This video can&apos;t play right now</>
-                            )}
-                          </span>
-                          <p className="mt-8 text-[11px] uppercase tracking-[0.4em] text-decorative">Be With Me</p>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Cinematic scrims — deep ink gradients for legibility over footage */}
-                    <div className="absolute inset-0 pointer-events-none">
-                      <div className="absolute top-0 left-0 right-0 h-40 bg-gradient-to-b from-ink-950/75 via-ink-950/30 to-transparent" />
-                      <div className="absolute bottom-0 left-0 right-0 h-[26rem] bg-gradient-to-t from-ink-950 via-ink-950/55 to-transparent" />
-                      {/* whisper of side vignette so the action rail reads on bright footage */}
-                      <div className="absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-ink-950/35 to-transparent" />
-                    </div>
-
-                    {/* Right action rail — TikTok thumb-reach ergonomics */}
-                    <div className="absolute right-2 bottom-[172px] z-30">
-                      <FloatingActions
+                    {(Math.abs(index - settledIndex) <= 2 || Math.abs(index - activeIndex) <= 1) && (
+                      <FeedCard
+                        item={item}
+                        index={index}
+                        active={index === activeIndex}
+                        near={Math.abs(index - settledIndex) <= 1 || index === activeIndex}
+                        soundOn={soundOn}
                         liked={!!liked[item.id]}
-                        followed={!!followedCreators[item.creatorId]}
-                        likeCount={item.likesCount + (liked[item.id] ? 1 : 0)}
-                        commentCount={item.commentsCount}
-                        onLike={() => {
-                          const token = localStorage.getItem('token');
-                          if (!token) { router.push('/auth/login'); return; }
-                          const nowLiked = !liked[item.id];
-                          setLiked(prev => ({ ...prev, [item.id]: nowLiked }));
-                          // Reels persist through the real like API; the analytics
-                          // event alone never changed the count for anyone.
-                          if (item.type === 'reel' || item.type === 'post') {
-                            fetch(`${API_URL}/api/${item.type === 'post' ? 'posts' : 'reels'}/${item.id}/like`, {
-                              method: 'POST',
-                              headers: { Authorization: `Bearer ${token}` },
-                            }).catch(() => setLiked(prev => ({ ...prev, [item.id]: !nowLiked })));
-                          }
-                          fetch(`${API_URL}/api/feed/event`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                            body: JSON.stringify({ contentId: item.id, contentType: item.type, creatorId: item.creatorId, event: 'like' }),
-                          }).catch(() => {});
-                        }}
-                        onComment={() => {
-                          if (item.streamId) router.push(`/stream/${item.streamId}`);
-                          else if (item.type === 'post') router.push(`/profile/${item.username}`);
-                          else router.push(`/reels/${item.id}`);
-                        }}
-                        onGift={item.streamId ? () => setShowGifts(true) : undefined}
-                        onShare={() => setShowShare(true)}
-                        onMore={() => setShowReport(true)}
-                        onFollow={() => {
-                          const token = localStorage.getItem('token');
-                          if (!token) { router.push('/auth/login'); return; }
-                          const next = !followedCreators[item.creatorId];
-                          setFollowedCreators(prev => ({ ...prev, [item.creatorId]: next }));
-                          fetch(`${API_URL}/api/feed/follow`, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                            body: JSON.stringify({ creatorId: item.creatorId }),
-                          })
-                            .then(r => { if (!r.ok) throw new Error(); })
-                            .catch(() => setFollowedCreators(prev => ({ ...prev, [item.creatorId]: !next })));
-                        }}
-                        showFollow
+                        following={!!followed[item.creatorId]}
+                        own={!!me && me.id === item.userId}
+                        extraComments={added[item.id] || 0}
+                        act={act}
+                        next={item.kind === 'live' ? next : null}
+                        strip={strip !== 'off' && index === stripIndex ? next : null}
+                        onCloseStrip={closeStrip}
                       />
-                    </div>
-
-                    {/* Bottom info — name as a bold headline, handle as a cool-cyan byline */}
-                    <div className="absolute bottom-[86px] left-0 right-[68px] z-20 px-4 safe-area-pb">
-                      {/* Creator — avatar + bold display name, tap → profile */}
-                      <button
-                        onClick={() => router.push(`/profile/${item.username}`)}
-                        className="flex items-center gap-2.5 mb-1.5 max-w-full text-left"
-                      >
-                        <span className="w-11 h-11 rounded-full overflow-hidden ring-2 ring-white/30 bg-ink-800 flex-shrink-0 shadow-glow">
-                          {item.avatarUrl ? (
-                            <img src={item.avatarUrl} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <span className="w-full h-full flex items-center justify-center text-base font-bold text-primary">
-                              {item.displayName.charAt(0)}
-                            </span>
-                          )}
-                        </span>
-                        <span className="font-sans font-bold tracking-tight text-[21px] text-white text-shadow-lg truncate">
-                          {item.displayName}
-                        </span>
-                      </button>
-                      <div className="flex items-center gap-2 mb-2">
-                        <p className="text-accent-cyan text-[13px] font-semibold tracking-wide text-shadow">
-                          @{item.username}
-                        </p>
-                        {item.isLive && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-live/20 border border-live/50 backdrop-blur-md shadow-glow-live leading-none">
-                            <span className="w-1.5 h-1.5 rounded-full bg-live animate-pulse" />
-                            <span className="text-[11px] font-bold tracking-[0.18em] text-white">LIVE</span>
-                          </span>
-                        )}
-                        {!item.isLive && item.type === 'stream' && item.scheduledFor && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-accent-cyan/15 border border-accent-cyan/40 backdrop-blur-md leading-none">
-                            <span className="text-[11px] font-bold tracking-[0.14em] text-accent-cyan">SCHEDULED</span>
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Caption */}
-                      {(item.title || item.caption) && (
-                        <p className="text-primary text-[13px] leading-[19px] mb-2 line-clamp-2 text-shadow">
-                          {item.title || item.caption}
-                        </p>
-                      )}
-
-                      {/* Hashtags — cool blue accent */}
-                      {item.hashtags.length > 0 && (
-                        <p className="text-accent-blue/90 text-[12px] tracking-wide mb-2 text-shadow">
-                          {item.hashtags.slice(0, 4).map(tag => `#${tag}`).join('  ')}
-                        </p>
-                      )}
-
-                      {/* Live chat ticker — the room's last few voices, only on the
-                          active card (it polls). A talking room sells itself. */}
-                      {item.isLive && item.streamId && index === activeIndex && (
-                        <ChatTicker streamId={item.streamId} />
-                      )}
-
-                      {/* Scheduled tonight — time chip; tap → landing page with RSVP */}
-                      {!item.isLive && item.type === 'stream' && item.scheduledFor && (
-                        <motion.button
-                          whileTap={{ scale: 0.97 }}
-                          onClick={() => router.push(`/class/${item.streamId || item.id}`)}
-                          className="relative w-full min-h-[44px] py-3 rounded-2xl overflow-hidden bg-white/[0.07] backdrop-blur-md border border-accent-cyan/40 text-white text-[13px] font-bold flex items-center justify-center gap-2 mb-3"
-                        >
-                          <span className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent-cyan/70 to-transparent pointer-events-none" />
-                          <span className="text-accent-cyan text-[14px] font-extrabold tracking-tight">
-                            {new Date(item.scheduledFor).toDateString() === new Date().toDateString() ? 'Tonight' : 'Coming up'}{' '}
-                            {new Date(item.scheduledFor).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
-                          </span>
-                          <span className="text-primary font-medium">&middot; I&apos;m going</span>
-                        </motion.button>
-                      )}
-
-                      {/* Join Live CTA — glass, pink→violet live energy, unmistakably tappable */}
-                      {item.isLive && item.streamId && (
-                        <motion.button
-                          whileTap={{ scale: 0.97 }}
-                          onClick={() => router.push(`/stream/${item.streamId}`)}
-                          className="glimmer relative w-full min-h-[44px] py-3 rounded-2xl overflow-hidden bg-gradient-to-r from-brand-500/90 via-brand-600/85 to-violet-deep/85 backdrop-blur-md border border-white/20 shadow-glow text-white text-[13px] font-bold flex items-center justify-center gap-2 mb-3"
-                        >
-                          <span className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-accent-cyan/70 to-transparent pointer-events-none" />
-                          <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                          <span className="text-[14px] font-extrabold tracking-tight">Join Live</span>
-                          <span className="text-primary font-medium">&middot; {item.viewerCount} watching</span>
-                        </motion.button>
-                      )}
-
-                      {/* Sound bar — hairline glass */}
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-4 h-4 rounded-full bg-white/10 border border-white/10 flex items-center justify-center flex-shrink-0">
-                          <span className="text-[11px] text-secondary">&#9835;</span>
-                        </div>
-                        <div className="overflow-hidden flex-1">
-                          <p className="text-tertiary text-[12px] whitespace-nowrap tracking-wide">
-                            Original Sound &mdash; {item.displayName}
-                          </p>
-                        </div>
-                        <div className="w-8 h-8 rounded-xl overflow-hidden flex-shrink-0 border border-white/25 bg-ink-800">
-                          {item.avatarUrl ? (
-                            <img src={item.avatarUrl} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full bg-gradient-to-br from-brand-500 to-violet-deep" />
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    </>)}
+                    )}
                   </div>
                 ))}
               </motion.div>
-            )}
-
-            {/* ─── Sound control — the feed autoplays muted (browser rule), so this
-                pill is the one obvious way in. Big when muted, compact once on. ─── */}
-            {items.length > 0 && (
-              <button
-                onClick={toggleFeedSound}
-                aria-label={soundOn ? 'Mute' : 'Turn sound on'}
-                className={`absolute z-40 no-select ${
-                  soundOn
-                    ? 'top-[76px] right-3 w-11 h-11 rounded-full bg-ink-950/60 backdrop-blur-xl border border-white/15 flex items-center justify-center'
-                    : 'left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 px-5 py-3 min-h-[46px] rounded-full bg-ink-950/75 backdrop-blur-xl border border-white/25 flex items-center gap-2'
-                }`}
-              >
-                {soundOn ? (
-                  <Volume2 className="w-4 h-4 text-primary" />
-                ) : (
-                  <>
-                    <VolumeX className="w-4 h-4 text-white" />
-                    <span className="text-white text-sm font-bold">Tap for sound</span>
-                  </>
-                )}
-              </button>
-            )}
-
-            {/* ─── Pull-to-refresh — the brand orb, never a stock spinner ─── */}
-            {refreshing && (
-              <div className="absolute top-36 left-1/2 -translate-x-1/2 z-40 pointer-events-none" aria-hidden>
-                <div className="relative w-12 h-12">
-                  <div className="absolute inset-0 rounded-full gradient-celebration opacity-40 blur-xl animate-glow-breathe" />
-                  <div className="absolute inset-2 rounded-full neon-hairline animate-float" />
-                </div>
-              </div>
-            )}
-
-            {/* ─── Top Header — rides the panel, slides away with it ─── */}
-            <div className="absolute top-0 left-0 right-0 z-50 safe-area-pt pointer-events-none">
-              {/* Live Rail — live rings, viewer counts, tonight's shows, stories.
-                  Scrolls horizontally on its own — exempt from paging */}
-              <div className="pointer-events-auto" data-pager-exempt-x>
-                <LiveRail />
-              </div>
-              <div className="flex items-center justify-center py-2 relative">
-                <div className="flex items-center pointer-events-auto">
-                  {([
-                    ['live', 'Live'],
-                    ['for_you', 'For You'],
-                    ['following', 'Following'],
-                  ] as [FeedTab, string][]).map(([id, label], i) => (
-                    <div key={id} className="flex items-center">
-                      {i > 0 && <div className="w-px h-3.5 bg-gradient-to-b from-transparent via-white/30 to-transparent mx-0.5" />}
-                      <button
-                        onClick={() => { pickedTabRef.current = true; setTab(id); setActiveIndex(0); }}
-                        className={`relative px-3.5 py-2 min-h-[44px] text-[15px] tracking-wide transition-all duration-300 ${
-                          tab === id ? 'text-white font-bold text-shadow' : 'text-tertiary font-medium'
-                        }`}
-                      >
-                        {id === 'live' && (
-                          <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1.5 align-middle ${tab === 'live' ? 'bg-live animate-pulse' : 'bg-white/30'}`} />
-                        )}
-                        {label}
-                        {tab === id && (
-                          <motion.div
-                            layoutId="feed-tab-underline"
-                            className="absolute bottom-0 left-1/2 -translate-x-1/2 h-[2px] w-7 rounded-full bg-white pointer-events-none"
-                            transition={
-                              reduceMotion
-                                ? { duration: 0 }
-                                : { type: 'spring', stiffness: 300, damping: 25 }
+            ) : tab === 'live' && shows ? (
+              <LiveTab
+                shows={next ? booked : []}
+                wasLive={recording?.wasLive ?? null}
+                tiles={(feed ?? []).filter((i) => i.kind !== 'photo' && !blocked.has(i.creatorId) && (next || i !== recording)).map(tileOf)}
+                creator={me?.role === 'CREATOR' || me?.role === 'ADMIN'}
+                active={page === PAGE_FEED}
+                onScrolled={onScrolled}
+                onNote={setNote}
+              />
+            ) : (
+              <div className="absolute inset-0 overflow-y-auto overscroll-contain" style={{ touchAction: 'pan-y', paddingBottom: 'calc(var(--tabbar-h) + 20px)' }}>
+                <div className="mx-auto max-w-[430px] px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 58px)' }}>
+                  {failed && !feed ? (
+                    <EmptyLine title="Can't reach Be With Me." detail="Check your connection." action={{ label: refreshing ? 'Trying' : 'Try again', onClick: triggerRefresh }} />
+                  ) : tab === 'following' ? (
+                    <>
+                      <EmptyLine title="Follow a few people" detail="Their clips and shows come here." className="!pb-3" />
+                      {!me && <Row title="Sign in" detail="To follow people and get told when they start" href="/auth/login" />}
+                      {people.map((p) => {
+                        const on = !!followed[p.creatorId];
+                        return (
+                          <Row
+                            key={p.creatorId}
+                            leading={<button type="button" onClick={() => router.push(`/profile/${p.username}`)} aria-label={`${p.displayName}'s profile`} className="active:opacity-60"><Face name={p.displayName} src={p.avatarUrl} /></button>}
+                            title={p.displayName}
+                            detail={`@${p.username}`}
+                            trailing={
+                              <button type="button" onClick={() => { haptic('light'); toggleFollow(p.creatorId); }} aria-pressed={on} aria-label={on ? `Following ${p.displayName}` : `Follow ${p.displayName}`} className={`q-btn q-btn-sm q-btn-quiet flex-none ${on ? '!text-secondary' : ''}`}>
+                                {on ? 'Following' : 'Follow'}
+                              </button>
                             }
                           />
-                        )}
-                      </button>
-                    </div>
-                  ))}
+                        );
+                      })}
+                      {people.some((p) => followed[p.creatorId]) && (
+                        <button type="button" onClick={freezeFollowed} className="q-btn q-btn-lg q-btn-gold mt-5 w-full">Show what they made</button>
+                      )}
+                    </>
+                  ) : (
+                    <EmptyLine title="Nothing to watch yet" detail="New clips and shows come here." action={{ label: 'Find people', href: '/search' }} />
+                  )}
                 </div>
-                {/* DMs — the left page; the icon slides you there like IG */}
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  onClick={() => goToPage(PAGE_MESSAGES)}
-                  className="absolute left-2 pointer-events-auto w-11 h-11 flex items-center justify-center"
-                  aria-label="Messages"
-                >
-                  <MessageCircle className="w-5 h-5 text-white drop-shadow-lg" />
-                </motion.button>
-                {/* Create lives in the bottom bar (the gold +); a second + here sat on top of "Following". */}
-                <motion.button
-                  whileTap={{ scale: 0.9 }}
-                  onClick={() => router.push('/search')}
-                  className="absolute right-2 pointer-events-auto w-11 h-11 flex items-center justify-center"
-                  aria-label="Search"
-                >
-                  <Search className="w-5 h-5 text-white drop-shadow-lg" />
-                </motion.button>
+              </div>
+            )}
+
+            {refreshing && items.length > 0 && (
+              <p role="status" className="pointer-events-none absolute inset-x-0 z-40 text-center text-body font-semibold text-[#fff]" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 72px)' }}>Refreshing</p>
+            )}
+
+            {/* The top row, at one height in every state. */}
+            <div className={`absolute inset-x-0 top-0 z-50 ${solid ? 'bg-ground' : 'pointer-events-none'}`}>
+              <div role="tablist" aria-label="Home" className="pointer-events-auto mx-auto flex h-[58px] max-w-[430px] items-start px-1.5 pt-[7px]" style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}>
+                <TopTab on={tab === 'for_you'} onClick={() => pickTab('for_you')} label="For you" />
+                <TopTab on={tab === 'following'} onClick={() => pickTab('following')} label="Following" />
+                <TopTab on={tab === 'live'} onClick={() => pickTab('live')} label="Live" live={!!shows?.live.length} when={next?.scheduledFor} right />
               </div>
             </div>
-          </div>
+          </main>
 
-          {/* ══ PAGE 2 — Studio create hub (swipe left from the feed) ══ */}
-          <div className="relative w-screen h-full flex-shrink-0 overflow-hidden bg-ink-950">
+          {/* Page 2: Create, a swipe to the left */}
+          <div className="relative h-full w-screen flex-shrink-0 overflow-hidden bg-ground" {...away(page !== PAGE_STUDIO)}>
             {sideMounted && <StudioHub onClose={() => goToPage(PAGE_FEED)} />}
           </div>
         </motion.div>
       </div>
 
-      {/* Bottom tab bar renders once in _app so it persists across tabs. */}
+      {/* The tab bar is drawn once, in _app. */}
 
-      {/* Sheets */}
-      <GlassBottomSheet open={showGifts} onClose={() => setShowGifts(false)} title="Send a Gift">
-        {activeItem?.streamId && <GiftPanel streamId={activeItem.streamId} onClose={() => setShowGifts(false)} />}
-      </GlassBottomSheet>
-      <ShareSheet open={showShare} onClose={() => setShowShare(false)} streamId={activeItem?.streamId || undefined} creatorName={activeItem?.username} title={activeItem?.title || undefined} />
-      <ReportSheet
-        open={showReport}
-        onClose={() => setShowReport(false)}
-        targetCreatorId={activeItem?.creatorId || undefined}
-        targetStreamId={activeItem?.type === 'stream' ? activeItem?.streamId || undefined : undefined}
-        targetReelId={activeItem?.type === 'reel' ? activeItem?.id : undefined}
-        targetName={activeItem?.username}
-        onBlocked={({ creatorId }) => {
-          if (!creatorId) return;
-          setItems((prev) => prev.filter((it) => it.creatorId !== creatorId));
-          setActiveIndex(0);
-        }}
-      />
+      {sheetItem && (
+        <>
+          <ClipMoreSheet
+            open={sheet?.kind === 'more'}
+            onClose={close}
+            name={sheetItem.displayName}
+            username={sheetItem.username}
+            title={sheetItem.kind === 'waslive' || sheetItem.kind === 'live' ? sheetItem.text : null}
+            caption={sheetItem.kind === 'clip' || sheetItem.kind === 'photo' ? sheetItem.text : sheetItem.wasLive ? wasLiveLabel(sheetItem.wasLive.endedAt) : null}
+            hashtags={sheetItem.hashtags}
+            music={sheetItem.musicTitle}
+            onGift={sheetItem.kind === 'clip' && sheetItem.userId && sheetItem.userId !== me?.id ? () => {
+              if (!localStorage.getItem('token')) { goSignIn(); return; }
+              setSheet({ kind: 'gift', item: sheetItem });
+            } : undefined}
+            onReport={() => setSheet({ kind: 'report', item: sheetItem })}
+          />
+          <ReportSheet
+            open={sheet?.kind === 'report'}
+            onClose={close}
+            targetCreatorId={sheetItem.creatorId}
+            targetStreamId={sheetItem.kind === 'live' || sheetItem.kind === 'waslive' ? sheetItem.id : undefined}
+            targetReelId={sheetItem.kind === 'clip' ? sheetItem.id : undefined}
+            targetName={sheetItem.username}
+            onBlocked={({ creatorId }) => { if (creatorId) { setBlocked((b) => new Set(b).add(creatorId)); setActiveIndex(0); } }}
+          />
+          {sheetItem.kind === 'clip' && (
+            <ReelComments
+              open={sheet?.kind === 'comments'}
+              reelId={sheetItem.id}
+              onClose={close}
+              onAdded={() => setAdded((a) => ({ ...a, [sheetItem.id]: (a[sheetItem.id] || 0) + 1 }))}
+            />
+          )}
+          {sheetItem.kind === 'clip' && sheetItem.userId && (
+            <OffStageGiftSheet
+              open={sheet?.kind === 'gift'}
+              onClose={close}
+              creatorId={sheetItem.creatorId}
+              creatorUserId={sheetItem.userId}
+              creatorName={sheetItem.displayName}
+              creatorAvatarUrl={sheetItem.avatarUrl}
+              surface="reel"
+              postId={sheetItem.id}
+            />
+          )}
+        </>
+      )}
+      <Note>{note}</Note>
     </>
   );
 }
+
+/** Off screen: out of reach for the keyboard and for screen readers. */
+const away = (yes: boolean) => (yes ? ({ inert: '', 'aria-hidden': true } as Record<string, unknown>) : {});
+
+const tileOf = (i: FeedItem): Tile => ({
+  id: i.id,
+  href: i.kind === 'waslive' ? `/replay/${i.id}` : `/reels/${i.id}`,
+  name: i.displayName,
+  still: i.still,
+  label: i.wasLive ? wasLiveLabel(i.wasLive.endedAt) : undefined,
+});
+
+/** People to follow: whoever posted lately, our own channels only when there is nobody else. */
+function suggestions(feed: FeedItem[], blocked: Set<string>) {
+  const by = new Map<string, FeedItem>();
+  for (const i of feed) if (!by.has(i.creatorId) && !blocked.has(i.creatorId)) by.set(i.creatorId, i);
+  const all = [...by.values()];
+  const real = all.filter((i) => !isHouseAccount(i.username));
+  return (real.length ? real : all).slice(0, 8);
+}
+
+function TopTab({ label, on, onClick, right, live, when }: {
+  label: string; on: boolean; onClick: () => void; right?: boolean;
+  /** Someone is live: a red dot. */
+  live?: boolean;
+  /** Otherwise the next start, as a second line. */
+  when?: string | null;
+}) {
+  const t = !live && when ? formatShow(when) : null;
+  const day = t && when ? (t.distance === 'today' ? 'Today' : new Date(when).toLocaleDateString(undefined, { weekday: 'short' })) : '';
+  return (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={on}
+      aria-label={live ? `${label}, someone is live now` : t ? `${label}, next show ${t.spokenDay} at ${t.time}` : undefined}
+      onClick={onClick}
+      className={`no-select relative h-11 px-2.5 text-[17px] leading-[22px] active:opacity-60 ${right ? 'ml-auto text-right' : ''} ${on ? 'font-bold text-[#fff]' : 'font-semibold text-[rgb(255_255_255/.72)]'}`}
+    >
+      {live && <span aria-hidden className="mr-[7px] inline-block h-2 w-2 rounded-full align-[1px]" style={{ background: 'var(--live-dot)' }} />}
+      {label}
+      {t && <span aria-hidden className="absolute right-2.5 top-[33px] whitespace-nowrap text-[13px] font-medium leading-4 text-[rgb(255_255_255/.72)]">{day} {t.time}</span>}
+    </button>
+  );
+}
+
+interface CardActions {
+  like: (item: FeedItem, only?: 'like') => void;
+  follow: (creatorId: string) => void;
+  share: (item: FeedItem) => void;
+  more: (item: FeedItem) => void;
+  comments: (item: FeedItem) => void;
+  join: (item: FeedItem) => void;
+  full: (item: FeedItem) => void;
+  sound: () => void;
+  playing: (index: number, e: any) => void;
+  ready: (index: number, e: any) => void;
+}
+
+interface FeedCardProps {
+  item: FeedItem;
+  index: number;
+  active: boolean;
+  /** Close enough to load its video. */
+  near: boolean;
+  soundOn: boolean;
+  liked: boolean;
+  following: boolean;
+  own: boolean;
+  extraComments: number;
+  act: { current: CardActions };
+  next: Show | null;
+  strip: Show | null;
+  onCloseStrip: () => void;
+}
+
+/** One card: the picture on top, one strip of words and actions beneath it. */
+const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, liked, following, own, extraComments, act, next, strip, onCloseStrip }: FeedCardProps) {
+  const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  // A sideways clip or photo is shown whole on the ground colour, never cropped
+  // or blurred. Shows fill the frame: they go out 1280x720 with the person in the middle.
+  const show = item.kind === 'live' || item.kind === 'waslive';
+  const [wide, setWide] = useState(item.kind === 'photo');
+  const [stillGone, setStillGone] = useState(!item.still);
+  // A photo close to the frame's own shape fills it; squarer ones are kept whole.
+  const measure = (w: number, h: number) => { if (w && h && !show) setWide(item.kind === 'photo' ? w / h > 0.7 : w > h); };
+  const playable = !!(item.playbackId || item.videoUrl);
+  const fit = wide ? 'object-contain' : 'object-cover';
+
+  // A video that has not started after 8 s (a room that is not sending yet, a
+  // clip still being processed) stops trying: its picture stays.
+  useEffect(() => {
+    if (!active || !playable || playing || failed) return;
+    const t = setTimeout(() => setFailed(true), 8000);
+    return () => clearTimeout(t);
+  }, [active, playable, playing, failed]);
+
+  const lastTap = useRef(0);
+  const onTap = () => {
+    if (item.kind === 'live') { act.current.join(item); return; }
+    const now = Date.now();
+    if (now - lastTap.current < 300) { lastTap.current = 0; act.current.like(item, 'like'); }
+    else lastTap.current = now;
+  };
+  const onPlaying = (e: any) => {
+    setPlaying(true);
+    const host = e?.currentTarget ?? e?.target;
+    const v = host?.shadowRoot?.querySelector?.('video') || host;
+    measure(v?.videoWidth, v?.videoHeight);
+    act.current.playing(index, e);
+  };
+
+  const media = (
+    <div className="absolute inset-0" onClick={onTap}>
+      {!stillGone && item.still && !(playing && wide) && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={item.still}
+          alt={item.kind === 'photo' ? item.text || `Photo by ${item.displayName}` : ''}
+          draggable={false}
+          onLoad={(e) => measure(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+          onError={() => setStillGone(true)}
+          className={`absolute inset-0 h-full w-full ${fit}`}
+        />
+      )}
+      {near && !failed && (item.playbackId ? (
+        <MuxPlayer
+          playbackId={item.playbackId}
+          {...(item.kind === 'live' ? { streamType: 'live' as const, targetLiveWindow: 6 } : { streamType: 'on-demand' as const, minResolution: '720p' as const, loop: true })}
+          autoPlay={active ? 'muted' : false}
+          playsInline
+          onPlaying={onPlaying}
+          onError={() => setFailed(true)}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', '--media-object-fit': wide ? 'contain' : 'cover', '--controls': 'none', '--media-background-color': 'transparent', pointerEvents: 'none' } as any}
+        />
+      ) : item.videoUrl ? (
+        <video
+          src={item.videoUrl}
+          poster={item.still || undefined}
+          preload="auto"
+          autoPlay={active}
+          muted={!!item.musicUrl || !(soundOn && active)}
+          playsInline
+          loop
+          onCanPlay={(e) => act.current.ready(index, e)}
+          onPlaying={onPlaying}
+          onError={() => setFailed(true)}
+          className={`pointer-events-none absolute inset-0 h-full w-full ${fit}`}
+        />
+      ) : null)}
+      {/* Library music in place of the clip's own sound */}
+      {item.musicUrl && near && <audio data-feed-music src={item.musicUrl} loop preload="none" muted />}
+      <div className="scrim-top" />
+    </div>
+  );
+
+  const canHear = playable && !failed;
+  const sound = canHear ? <SoundButton on={soundOn} quiet={wide} onClick={() => act.current.sound()} /> : null;
+
+  if (item.kind === 'live' && item.show) {
+    return (
+      <LivePreview
+        show={item.show}
+        active={active}
+        media={media}
+        blank={stillGone && (failed || !playable)}
+        sound={sound}
+        next={next}
+        onJoin={() => act.current.join(item)}
+        onMore={() => act.current.more(item)}
+      />
+    );
+  }
+
+  const w = item.wasLive;
+  const broken = item.kind !== 'photo' && !w && (failed || !playable);
+  return (
+    <Stage
+      mode="watch"
+      tabBar
+      contain={wide}
+      media={media}
+      bottomScrim={broken}
+      onPicture={
+        <div className="flex flex-col gap-3">
+          <div className="flex items-end gap-3">
+            {w && (
+              <div className="flex flex-col items-start gap-2">
+                <span className={`rounded-[7px] ${wide ? 'bg-ink-800' : 'bg-[rgb(7_6_14/.58)]'} px-2 text-[13px] font-bold leading-[22px] text-[#fff]`}>{wasLiveLabel(w.endedAt)}</span>
+                <button type="button" onClick={() => act.current.full(item)} className={`q-btn ${wide ? 'q-btn-quiet' : 'q-btn-video'}`}>Watch full</button>
+              </div>
+            )}
+            {broken && <p role="status" className="min-w-0 flex-1 text-body text-[#fff]">This video can&apos;t play right now</p>}
+            {sound}
+          </div>
+          {strip && <NextShowStrip show={strip} onClose={onCloseStrip} />}
+        </div>
+      }
+      apron={
+        <ClipApron
+          name={item.displayName}
+          username={item.username}
+          avatarUrl={item.avatarUrl}
+          line={w ? `${w.title}, ${lengthLabel(w.seconds)}` : item.text}
+          following={following}
+          onFollow={own ? undefined : () => act.current.follow(item.creatorId)}
+          liked={liked}
+          likes={item.likes + (liked ? 1 : 0)}
+          onLike={w ? undefined : () => act.current.like(item)}
+          comments={item.comments + extraComments}
+          onComment={w ? undefined : () => act.current.comments(item)}
+          onShare={() => act.current.share(item)}
+          onMore={() => act.current.more(item)}
+        />
+      }
+    />
+  );
+});

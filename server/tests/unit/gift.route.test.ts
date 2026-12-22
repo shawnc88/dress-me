@@ -48,6 +48,7 @@ vi.mock('../../src/utils/prisma', () => {
     },
     gift: {
       create: h.giftCreate,
+      findUnique: vi.fn(async () => null),
       aggregate: vi.fn(async () => ({ _sum: { threads: 0 } })),
       findFirst: vi.fn(async () => null),
       findMany: vi.fn(async () => []),
@@ -300,9 +301,11 @@ describe('POST /gift — off-live', () => {
     expect(h.emits.find((e) => e.event === 'gift-received')).toBeUndefined();
   });
 
-  it('never holds a live gift, and emits gift-received to the stream room', async () => {
+  it('holds a live gift for LIVE_HOLD_DAYS, and emits gift-received to the stream room', async () => {
     const res = await sendGift({ streamId: 'st_1', giftType: 'rose' });
-    expect(res.body.gift.holdUntil).toBeNull();
+    const days = (new Date(res.body.gift.holdUntil).getTime() - Date.now()) / 86_400_000;
+    expect(days).toBeGreaterThan(13.9);
+    expect(days).toBeLessThanOrEqual(14);
     const live = h.emits.find((e) => e.event === 'gift-received');
     expect(live?.room).toBe('stream:st_1');
     expect(live?.payload.senderPlus).toBe(true);

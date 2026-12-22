@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { connectSocket, getSocket } from '@/utils/socket';
 import PlusBadge from '@/components/plus/PlusBadge';
 
 /**
- * ChatPin — one message held at the top of chat for 60 seconds.
+ * ChatPin: one message held at the top of chat for 60 seconds.
  *
  * A Plus member can pin their own message once a day. The countdown is a real
  * timer on a real expiry, not urgency theatre: when it reaches zero the slot
@@ -82,32 +81,15 @@ export function ChatPin({ streamId }: { streamId: string }) {
   const seconds = Math.ceil(left / 1000);
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 
+  if (!pin) return null;
   return (
-    <AnimatePresence>
-      {pin && (
-        <motion.div
-          key={pin.pinId}
-          initial={{ opacity: 0, y: -8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-          transition={{ duration: 0.2 }}
-          aria-live="polite"
-          className="mb-2 flex items-start gap-2 rounded-2xl bg-ink-950/70 px-3 py-2 backdrop-blur-xl"
-          style={{ boxShadow: 'inset 3px 0 0 0 #F5C044, 0 0 18px rgba(245,192,68,0.14)' }}
-        >
-          <span className="mt-0.5 shrink-0">
-            <PlusBadge size="sm" />
-          </span>
-          <p className="min-w-0 flex-1 text-[13px] leading-snug text-primary">
-            <span className="font-bold text-gold-300">{pin.displayName}</span>{' '}
-            {pin.content}
-          </p>
-          <span className="shrink-0 text-[11px] font-semibold tabular-nums text-tertiary">
-            Pinned · {clock}
-          </span>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <div role="status" className="flex items-start gap-2.5 rounded-[14px] bg-ink-900 px-3.5 py-2.5 text-body">
+      {pin.plus && <PlusBadge size="sm" className="mt-[3px]" />}
+      <p className="line-clamp-2 min-w-0 flex-1 break-words text-secondary">
+        <span className="font-[650] text-primary">{pin.displayName}</span> {pin.content}
+      </p>
+      <span className="flex-none text-label tabular-nums text-tertiary" aria-hidden>{clock}</span>
+    </div>
   );
 }
 

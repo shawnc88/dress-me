@@ -1,3 +1,4 @@
+import { stripDataUrlMetadata } from './imagePrivacy';
 import { PrismaClient } from '@prisma/client';
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
@@ -90,14 +91,16 @@ export async function avatarColumnFor(
     return null;
   }
   if (!value.startsWith('data:')) return value;
-  await rawPrisma.storedImage.upsert({ where: { id }, create: { id, data: value }, update: { data: value } });
-  return STORED + versionOf(value);
+  const clean = stripDataUrlMetadata(value);
+  await rawPrisma.storedImage.upsert({ where: { id }, create: { id, data: clean }, update: { data: clean } });
+  return STORED + versionOf(clean);
 }
 
 /** Save a new photo post's picture; returns what to write in Post.imageUrl. */
 export async function savePostImage(postId: string, dataUrl: string): Promise<string> {
   const id = `post:${postId}`;
-  await rawPrisma.storedImage.upsert({ where: { id }, create: { id, data: dataUrl }, update: { data: dataUrl } });
+  const clean = stripDataUrlMetadata(dataUrl);
+  await rawPrisma.storedImage.upsert({ where: { id }, create: { id, data: clean }, update: { data: clean } });
   return STORED;
 }
 
@@ -113,7 +116,8 @@ export async function loadStoredImage(key: string, column: string | null | undef
   if (!column) return null;
   if (!column.startsWith(STORED)) return column;
   const row = await rawPrisma.storedImage.findUnique({ where: { id: key }, select: { data: true } });
-  return row?.data ?? null;
+  // Pictures saved before uploads were cleaned still carry where they were taken.
+  return row?.data ? stripDataUrlMetadata(row.data) : null;
 }
 
 export const prisma = rawPrisma.$extends({

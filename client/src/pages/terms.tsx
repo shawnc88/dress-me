@@ -1,5 +1,6 @@
 import Head from 'next/head';
 import { Layout } from '@/components/layout/Layout';
+import { GIFT_HOLD_DAYS } from '@/lib/money';
 
 export default function Terms() {
   return (
@@ -12,13 +13,13 @@ export default function Terms() {
         {/* ─── Slim celebration header — chrome only, body stays readable ─── */}
         <header className="relative overflow-hidden celebration-canvas rounded-4xl border border-white/10 px-6 py-7 sm:px-8 mb-6 animate-rise">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px gradient-celebration opacity-70" />
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-tertiary mb-2">
+          <p className="text-[13px] font-semibold uppercase tracking-[0.22em] text-tertiary mb-2">
             The ground rules
           </p>
           <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">
             Terms of <span className="text-celebration">Service</span>
           </h1>
-          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: April 19, 2026</p>
+          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 22, 2026</p>
         </header>
 
         {/* ─── Long-form body — subtle glass, high-contrast, easy to read ─── */}
@@ -115,7 +116,7 @@ export default function Terms() {
             details.</p>
             <p className="mb-2"><strong>Platform fee.</strong> We retain a platform fee (currently 20%)
             on creator subscription revenue. Creator payouts are subject to
-            applicable taxes and Stripe processing schedules.</p>
+            applicable taxes and the payout terms in Section 7.</p>
             <p><strong>Refunds.</strong> Digital purchases are generally non-refundable
             once delivered. iOS refund requests must be submitted through Apple.
             For Stripe web purchases, email{' '}
@@ -129,7 +130,9 @@ export default function Terms() {
               <li>You are an independent content creator, not our employee, agent, or partner.</li>
               <li>You are responsible for all taxes on earnings you receive.</li>
               <li>You must comply with these Terms and the Content + Safety Policy. Severe or repeat violations may forfeit accrued earnings, at our reasonable discretion and consistent with law.</li>
-              <li>Payouts go through Stripe Connect or Apple&apos;s payout mechanism; you must complete required KYC / tax forms before funds are released.</li>
+              <li>Gifts are pending for {GIFT_HOLD_DAYS} days after they are sent, then become available to withdraw. Gifts already available before this wait was introduced are not affected.</li>
+              <li>Payouts are made on request, by hand, via Wise, Payoneer, or bank transfer, once you have at least $10 available. We may ask for identity or tax information before funds are released.</li>
+              <li>If a payment behind a gift is refunded, disputed, or revoked, we may review the affected payout request before sending it.</li>
               <li>You own your content and audience relationships. We don&apos;t claim exclusivity.</li>
             </ul>
           </Section>

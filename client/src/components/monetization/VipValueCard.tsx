@@ -1,128 +1,94 @@
-import { motion } from 'framer-motion';
-import { Crown, Sparkles, Video, Lock, Shield, Users } from 'lucide-react';
-import { TiltCard } from '@/components/3d/couture/TiltCard';
+import { useEffect, useState } from 'react';
+import { Crown, Lock, Users, Video } from 'lucide-react';
+import { apiFetch } from '@/utils/api';
 
 interface Props {
   onSubscribe: () => void;
   creatorName: string;
+  /** Whose memberships to list. Without it no prices are shown. */
+  creatorId?: string;
 }
 
-// Tier colors match the Live Effects catalog (src/lib/liveEffects/catalog.ts):
-// SUPPORTER = sky #38D6FF, VIP = violet #7C5CFF, INNER_CIRCLE = amber #FFB020.
-const TIERS = [
-  {
-    name: 'Supporter',
-    price: '$4.99/mo',
-    icon: Shield,
-    color: 'text-accent-sky',
-    dot: 'bg-accent-sky',
-    frame: 'border border-accent-sky/25 shadow-glow-cyan',
-    benefits: ['Subscriber badge in chat', 'Support your favorite creator', 'Priority notifications'],
-    highlight: false,
-    elite: false,
-  },
-  {
-    name: 'VIP',
-    price: '$19.99/mo',
-    icon: Crown,
-    color: 'text-accent-violet',
-    dot: 'bg-accent-violet',
-    frame: 'border border-accent-violet/30 shadow-glow-violet',
-    benefits: ['VIP badge in chat & profile', 'Suite selection priority', 'Exclusive content access', 'Direct message access'],
-    highlight: true,
-    elite: false,
-  },
-  {
-    name: 'Inner Circle',
-    price: '$39.99/mo',
-    icon: Sparkles,
-    color: 'text-accent-amber',
-    dot: 'bg-accent-amber',
-    frame: 'border border-accent-amber/30 shadow-glow-amber',
-    benefits: ['Inner Circle badge', 'First access to Suite', 'Exclusive live streams', 'Behind-the-scenes content', 'Higher chance to join Be With Me Suite'],
-    highlight: false,
-    elite: true,
-  },
+export interface CreatorTier {
+  id: string;
+  name: string;
+  priceCents: number;
+  benefits: string[];
+  description?: string | null;
+}
+
+export const TIER_LOOK: Record<string, { label: string; color: string }> = {
+  SUPPORTER: { label: 'Supporter', color: '#7FDCFF' },
+  VIP: { label: 'VIP', color: '#B3A3FF' },
+  INNER_CIRCLE: { label: 'Inner Circle', color: '#F5C044' },
+};
+
+/** The creator's own memberships and prices, as they set them. Null until loaded. */
+export function useCreatorTiers(creatorId: string | undefined, enabled = true) {
+  const [tiers, setTiers] = useState<CreatorTier[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!creatorId || !enabled) return;
+    let live = true;
+    setTiers(null);
+    setFailed(false);
+    apiFetch<{ tiers?: CreatorTier[] }>(`/api/creator-tiers/${creatorId}`)
+      .then((d) => { if (live) setTiers(d.tiers || []); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [creatorId, enabled, attempt]);
+  return { tiers, failed, retry: () => setAttempt((n) => n + 1) };
+}
+
+const INCLUDED = [
+  { icon: Video, label: 'Join them live', desc: 'Be picked for the Suite, on camera' },
+  { icon: Crown, label: 'A badge in chat', desc: 'Beside your name' },
+  { icon: Lock, label: 'Members posts', desc: 'For members only' },
+  { icon: Users, label: 'Picked sooner', desc: 'For the Suite' },
 ];
 
-export function VipValueCard({ onSubscribe, creatorName }: Props) {
+/** The membership card on a creator's profile. */
+export function VipValueCard({ onSubscribe, creatorName, creatorId }: Props) {
+  const { tiers } = useCreatorTiers(creatorId);
   return (
     <div className="space-y-3">
-      {/* Invitation — warm, universal */}
-      <div className="mb-3 animate-rise opacity-0">
-        <p className="text-[11px] tracking-[0.28em] uppercase text-tertiary mb-1">Memberships</p>
-        <h3 className="text-2xl font-extrabold tracking-tight leading-[1.05] text-white">
-          Get closer to <span className="text-celebration">{creatorName}</span>
-        </h3>
+      <div className="mb-3">
+        <p className="mb-1 text-[13px] leading-[16.5px] text-secondary">Memberships</p>
+        <h3 className="font-display text-2xl font-[750] leading-[1.05] text-primary">Get closer to {creatorName}</h3>
       </div>
 
-      {/* Key value props — glass tilt tiles */}
-      <div className="grid grid-cols-2 gap-2.5 mb-4">
-        {[
-          { icon: Video, label: 'Join Suite Live', desc: 'FaceTime-style with creator', color: 'text-accent-sky' },
-          { icon: Crown, label: 'VIP Badge', desc: 'Stand out in chat', color: 'text-accent-violet' },
-          { icon: Lock, label: 'Exclusive Content', desc: 'Subscriber-only access', color: 'text-brand-400' },
-          { icon: Users, label: 'Priority Selection', desc: 'First pick for Suite', color: 'text-accent-green' },
-        ].map((item, i) => (
-          <TiltCard key={item.label} intensity="subtle">
-            <div
-              className="glass-couture !rounded-2xl p-3 animate-rise opacity-0"
-              style={{ animationDelay: `${i * 70}ms` }}
-            >
-              <item.icon className={`w-4 h-4 ${item.color} mb-1.5`} />
-              <p className="text-white text-[11px] font-bold">{item.label}</p>
-              <p className="text-tertiary text-[11px] mt-0.5">{item.desc}</p>
-            </div>
-          </TiltCard>
+      <div className="mb-4 grid grid-cols-2 items-start gap-2.5">
+        {INCLUDED.map((item) => (
+          <div key={item.label} className="rounded-2xl border border-hairline p-3">
+            <item.icon aria-hidden className="mb-1.5 h-4 w-4 text-secondary" strokeWidth={1.9} />
+            <p className="text-[13px] font-semibold leading-[16.5px] text-primary">{item.label}</p>
+            <p className="mt-0.5 text-[13px] leading-[16.5px] text-secondary">{item.desc}</p>
+          </div>
         ))}
       </div>
 
-      {/* Tier comparison mini */}
       <div className="space-y-2.5">
-        {TIERS.map((tier, i) => {
-          const Icon = tier.icon;
+        {(tiers ?? ['SUPPORTER', 'VIP', 'INNER_CIRCLE'].map((name): CreatorTier => ({ id: name, name, priceCents: 0, benefits: [] }))).map((t) => {
+          const look = TIER_LOOK[t.name] || { label: t.name, color: 'var(--text-primary)' };
           return (
-            <div
-              key={tier.name}
-              className={`relative overflow-hidden rounded-2xl bg-white/[0.03] backdrop-blur-xl p-3.5 ${tier.frame} animate-rise opacity-0`}
-              style={{ animationDelay: `${180 + i * 90}ms` }}
-            >
-              {tier.elite && (
-                <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-accent-amber/60 to-transparent pointer-events-none" />
-              )}
-              <div className="flex items-center justify-between mb-1.5">
-                <div className="flex items-center gap-2">
-                  <Icon className={`w-3.5 h-3.5 ${tier.color}`} />
-                  <span className={`text-base font-bold tracking-tight leading-none ${tier.color}`}>
-                    {tier.name}
-                  </span>
-                  {tier.highlight && (
-                    <span className="px-1.5 py-0.5 rounded-full bg-accent-violet/15 border border-accent-violet/30 text-accent-violet text-[11px] font-bold tracking-wider uppercase">
-                      Popular
-                    </span>
-                  )}
-                </div>
-                <span className={`text-[11px] font-semibold ${tier.elite ? 'text-accent-amber' : 'text-tertiary'}`}>{tier.price}</span>
+            <div key={t.id} className="min-h-[91.5px] rounded-2xl border border-hairline p-3.5">
+              <div className="mb-1.5 flex items-center justify-between gap-3">
+                <span className="text-base font-bold leading-none" style={{ color: look.color }}>{look.label}</span>
+                {tiers && <span className="text-[13px] font-semibold leading-[16.5px] tabular-nums text-primary">${(t.priceCents / 100).toFixed(2)} a month</span>}
               </div>
-              <div className="flex flex-wrap gap-x-2.5 gap-y-1">
-                {tier.benefits.slice(0, 3).map(b => (
-                  <span key={b} className="text-tertiary text-[11px] flex items-center gap-1">
-                    <span className={`w-1 h-1 rounded-full ${tier.dot} flex-shrink-0`} /> {b}
-                  </span>
-                ))}
-              </div>
+              {tiers ? (
+                <ul className="space-y-1">
+                  {(t.benefits.length ? t.benefits.slice(0, 2) : t.description ? [t.description] : []).map((b) => <li key={b} className="text-[13px] leading-[16.5px] text-secondary">{b}</li>)}
+                </ul>
+              ) : null}
             </div>
           );
         })}
       </div>
 
-      <motion.button
-        whileTap={{ scale: 0.95 }}
-        onClick={onSubscribe}
-        className="btn-couture w-full min-h-[48px] text-sm"
-      >
-        Become a member
-      </motion.button>
+      {/* Follow is the gold button on a profile. */}
+      <button type="button" onClick={onSubscribe} className="q-btn q-btn-quiet w-full !min-h-[48px]">Become a member</button>
     </div>
   );
 }

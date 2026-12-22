@@ -1,16 +1,36 @@
 import Link from 'next/link';
 import { ReactNode, useState, useEffect } from 'react';
 import { useRouter } from 'next/router';
-import { ChevronLeft, Search, Send, Shield } from 'lucide-react';
+import { ChevronLeft, Shield } from 'lucide-react';
 import { goBack, isRootScreen, parentOf } from '@/lib/back';
 import { NotificationBell } from '@/components/ui/NotificationBell';
 import { StreakBanner } from '@/components/ui/StreakBanner';
 
-export function Layout({ children }: { children: ReactNode }) {
+interface LayoutProps {
+  children: ReactNode;
+  /** Name of the screen, in the header. Leave it out when the page has its own heading. */
+  title?: string;
+  /** One control at the right of the header, in place of the bell. */
+  action?: ReactNode;
+  /** Pinned above the tab bar: the screen's main button. */
+  footer?: ReactNode;
+}
+
+/** The legal pages are the only ones that link to each other at the bottom. */
+const LEGAL = [
+  { href: '/terms', label: 'Terms' },
+  { href: '/privacy', label: 'Privacy' },
+  { href: '/safety', label: 'Content policy' },
+  { href: '/giveaway-rules', label: 'Giveaway rules' },
+  { href: '/support', label: 'Support' },
+];
+
+/** Page frame for lists and forms: a 52px header, the page, and room for the tab bar. */
+export function Layout({ children, title, action, footer }: LayoutProps) {
   const [user, setUser] = useState<any>(null);
   const router = useRouter();
   // Every screen that isn't a tab of its own gets a way back, top left.
-  const showBack = !isRootScreen(router.pathname);
+  const root = isRootScreen(router.pathname);
 
   useEffect(() => {
     const stored = localStorage.getItem('user');
@@ -19,80 +39,61 @@ export function Layout({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const staff = user?.role === 'ADMIN' || user?.role === 'MODERATOR';
+
   return (
-    <div>
-      <div className="min-h-screen bg-surface-dark">
-        {/* ─── Top bar: wordmark left, three quiet actions right ─── */}
-        <nav className="sticky top-0 z-50 bg-surface-dark/90 backdrop-blur-xl border-b border-hairline">
-          <div className={`max-w-[630px] mx-auto ${showBack ? 'pl-1' : 'pl-4'} pr-1.5 h-[52px] flex items-center gap-1`}>
-            {showBack && (
-              <button
-                type="button"
-                onClick={() => goBack(parentOf(router.pathname))}
-                className="top-action flex-shrink-0"
-                aria-label="Back"
-              >
-                <ChevronLeft className="w-[26px] h-[26px]" strokeWidth={2} />
-              </button>
+    <div className="min-h-screen bg-ground">
+      <header className="sticky top-0 z-50 border-b border-transparent bg-ground">
+        <div className={`mx-auto flex h-[52px] max-w-[630px] items-center gap-1 pr-1.5 ${root ? 'pl-4' : 'pl-1'}`}>
+          {!root && (
+            <button type="button" onClick={() => goBack(parentOf(router.pathname))} className="top-action flex-none" aria-label="Back">
+              <ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} />
+            </button>
+          )}
+          {title ? (
+            <h1 className="t-h2 mr-auto min-w-0 truncate text-primary">{title}</h1>
+          ) : root ? (
+            <Link href="/" className="t-h2 no-select mr-auto flex min-h-[44px] min-w-0 items-center text-primary" aria-label="Be With Me, home"><span className="truncate">Be With Me</span></Link>
+          ) : (
+            <span className="mr-auto" />
+          )}
+
+          <div className="flex flex-none items-center">
+            {action}
+            {root && user && staff && (
+              <Link href="/admin" className="top-action" aria-label="Admin">
+                <Shield className="h-[22px] w-[22px]" strokeWidth={1.9} />
+              </Link>
             )}
-            <Link href="/" className="no-select min-w-0 mr-auto" aria-label="Be With Me, home">
-              <span className="font-display text-[23px] font-bold tracking-[-0.035em] leading-none text-white whitespace-nowrap">
-                Be With Me
-              </span>
-            </Link>
-
-            <div className="flex items-center flex-shrink-0">
-              {user ? (
-                <>
-                  {(user?.role === 'ADMIN' || user?.role === 'MODERATOR') && (
-                    <Link href="/admin" className="top-action" aria-label="Admin">
-                      <Shield className="w-[22px] h-[22px]" strokeWidth={1.8} />
-                    </Link>
-                  )}
-                  <Link href="/search" className="top-action" aria-label="Search">
-                    <Search className="w-[23px] h-[23px]" strokeWidth={1.8} />
-                  </Link>
-                  <NotificationBell />
-                  <Link href="/messages" className="top-action" aria-label="Messages">
-                    <Send className="w-[22px] h-[22px]" strokeWidth={1.8} />
-                  </Link>
-                </>
-              ) : (
-                <div className="flex items-center gap-2 pr-2.5">
-                  <Link href="/auth/login" className="min-h-[44px] px-2 flex items-center text-[14px] font-semibold text-secondary hover:text-white transition-colors">
-                    Log in
-                  </Link>
-                  <Link href="/auth/signup" className="q-btn q-btn-gold !min-h-[36px] !px-4">
-                    Sign up
-                  </Link>
-                </div>
-              )}
-            </div>
+            {root && user && !action && <NotificationBell />}
+            {!user && !action && (
+              <div className="flex items-center gap-1 pr-2.5">
+                <Link href="/auth/login" className="flex min-h-[44px] items-center px-2.5 text-body font-semibold text-secondary">Log in</Link>
+                <Link href="/auth/signup" className="q-btn q-btn-sm q-btn-quiet">Sign up</Link>
+              </div>
+            )}
           </div>
-        </nav>
-
-        {/* ─── Streak Banner (auto-shows on daily check-in) ─── */}
-        <StreakBanner />
-
-        {/* ─── Main content ─── */}
-        <main className="pb-24">{children}</main>
-
-        {/* ─── Legal Links ─── */}
-        <div className="pb-28 border-t border-white/5 py-6 px-4">
-          <div className="max-w-[630px] mx-auto flex flex-wrap items-center justify-center gap-4 text-xs text-decorative">
-            <Link href="/terms" className="hover:text-primary transition-colors">Terms</Link>
-            <span className="text-white/20">·</span>
-            <Link href="/privacy" className="hover:text-primary transition-colors">Privacy</Link>
-            <span className="text-white/20">·</span>
-            <Link href="/safety" className="hover:text-primary transition-colors">Content Policy</Link>
-            <span className="text-white/20">·</span>
-            <Link href="/giveaway-rules" className="hover:text-primary transition-colors">Giveaway Rules</Link>
-          </div>
-          <p className="text-center text-[11px] text-white/20 mt-2">&copy; {new Date().getFullYear()} Be With Me</p>
         </div>
+      </header>
 
-        {/* Bottom tab bar renders once in _app so it persists across tabs. */}
-      </div>
+      {/* Shows by itself on the daily check-in. */}
+      <StreakBanner />
+
+      <main style={{ paddingBottom: `calc(var(--tabbar-h) + ${footer ? 96 : 28}px)` }}>{children}</main>
+
+      {footer && (
+        <div className="fixed inset-x-0 z-40 bg-ground" style={{ bottom: 'var(--tabbar-h)' }}>
+          <div className="mx-auto max-w-[630px] px-4 py-3">{footer}</div>
+        </div>
+      )}
+
+      {LEGAL.some((l) => l.href === router.pathname) && (
+        <nav aria-label="Legal" className="mx-auto max-w-[630px] border-t border-hairline px-4 pt-3" style={{ paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}>
+          {LEGAL.filter((l) => l.href !== router.pathname).map((l) => (
+            <Link key={l.href} href={l.href} className="flex min-h-[44px] items-center text-body text-secondary">{l.label}</Link>
+          ))}
+        </nav>
+      )}
     </div>
   );
 }

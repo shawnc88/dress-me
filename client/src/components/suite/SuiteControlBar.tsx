@@ -1,11 +1,10 @@
-import { useState, useCallback, useEffect } from 'react';
-import { motion } from 'framer-motion';
+import { useState, useCallback } from 'react';
 import {
   useLocalParticipant,
   useRoomContext,
 } from '@livekit/components-react';
-import { Track, createLocalVideoTrack, facingModeFromLocalTrack, LocalTrackPublication, TrackEvent } from 'livekit-client';
-import { Mic, MicOff, Video, VideoOff, RotateCcw, PhoneOff, Wifi, WifiOff } from 'lucide-react';
+import { Track, createLocalVideoTrack, facingModeFromLocalTrack } from 'livekit-client';
+import { Mic, MicOff, SwitchCamera, Video, VideoOff } from 'lucide-react';
 
 interface SuiteControlBarProps {
   role: 'host' | 'selected_guest';
@@ -80,70 +79,29 @@ export function SuiteControlBar({ role, onLeave, suiteId, streamId }: SuiteContr
   }, [room, onLeave, role, streamId]);
 
   return (
-    <div className="flex items-center justify-center gap-4 py-4 px-6 bg-black/90 border-t border-white/5 safe-area-bottom">
-      {/* Mic toggle */}
-      <ControlButton
-        icon={micEnabled ? Mic : MicOff}
-        active={micEnabled}
-        onClick={toggleMic}
-        label={micEnabled ? 'Mute' : 'Unmute'}
-      />
-
-      {/* Camera toggle */}
-      <ControlButton
-        icon={camEnabled ? Video : VideoOff}
-        active={camEnabled}
-        onClick={toggleCam}
-        label={camEnabled ? 'Camera Off' : 'Camera On'}
-      />
-
-      {/* Flip camera */}
-      <ControlButton
-        icon={RotateCcw}
-        active={true}
-        onClick={flipCamera}
-        label="Flip"
-        disabled={flipping}
-      />
-
-      {/* End call */}
-      <motion.button
-        whileTap={{ scale: 0.9 }}
-        onClick={handleLeave}
-        className="w-14 h-14 rounded-full bg-red-500 flex items-center justify-center shadow-lg shadow-red-500/30"
-      >
-        <PhoneOff className="w-6 h-6 text-white" />
-      </motion.button>
+    <div className="flex flex-none items-center gap-2.5 bg-ground px-4 pt-3" style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))' }}>
+      <ControlButton icon={micEnabled ? Mic : MicOff} on={micEnabled} onClick={toggleMic} label={micEnabled ? 'Mute' : 'Unmute'} />
+      <ControlButton icon={camEnabled ? Video : VideoOff} on={camEnabled} onClick={toggleCam} label={camEnabled ? 'Turn camera off' : 'Turn camera on'} />
+      <ControlButton icon={SwitchCamera} on onClick={flipCamera} label="Switch camera" disabled={flipping} />
+      <button type="button" onClick={handleLeave} className="q-btn q-btn-live ml-auto">{role === 'host' ? 'End' : 'Leave'}</button>
     </div>
   );
 }
 
-function ControlButton({
-  icon: Icon,
-  active,
-  onClick,
-  label,
-  disabled,
-}: {
-  icon: any;
-  active: boolean;
-  onClick: () => void;
-  label: string;
-  disabled?: boolean;
+/** Off is shown as a filled light button with a crossed icon, never by colour alone. */
+function ControlButton({ icon: Icon, on, onClick, label, disabled }: {
+  icon: typeof Mic; on: boolean; onClick: () => void; label: string; disabled?: boolean;
 }) {
   return (
-    <motion.button
-      whileTap={{ scale: 0.9 }}
+    <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`w-12 h-12 rounded-full flex items-center justify-center transition-colors ${
-        active
-          ? 'bg-white/10 text-white'
-          : 'bg-red-500/20 text-red-400 border border-red-500/30'
-      } disabled:opacity-50`}
+      aria-label={label}
       title={label}
+      className={`flex h-12 w-12 flex-none items-center justify-center rounded-full active:opacity-60 disabled:opacity-50 ${on ? 'bg-ink-800 text-primary' : 'bg-[rgb(var(--fg))] text-ground'}`}
     >
-      <Icon className="w-5 h-5" />
-    </motion.button>
+      <Icon aria-hidden className="h-6 w-6" strokeWidth={1.9} />
+    </button>
   );
 }

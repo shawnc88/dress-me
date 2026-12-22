@@ -1,29 +1,23 @@
 /**
  * /claim/[code] — the unwrap.
  *
- * This page is a ceremony, not a receipt. The seal is the signature: a wax disc
- * sitting on the card's top edge that glows, cracks along its hairline, and
- * lets the card lift. Then Plus is simply on — the claim is fired the moment
- * the preview says this gift is yours, before any tap, because the animation is
- * for feeling and not for consent (spec Part 3 §2.4).
- *
- * Reduced motion: no seal sequence at all. The same copy cross-fades in over
- * the same beat, so nobody waits longer for less.
+ * One card. The membership is claimed the moment the preview says this gift is
+ * yours, before any tap. The card lifts once; reduced motion just fades.
  *
  * Contract: GET /api/plus/grants/:code → preview · POST /api/plus/claim/:code →
  * { plus, until }. Every shape is read defensively — the server lane may add
  * fields, and a line we don't have (the chat flair) is omitted rather than
  * invented.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackButton } from '@/components/ui/BackButton';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { motion, useReducedMotion } from 'framer-motion';
-import { Heart, Loader2, MessageCircle } from 'lucide-react';
-import { Portrait } from '@/components/gift/primitives';
-import { HaloGlyph } from '@/components/plus/PlusGlyphs';
+import { Face } from '@/components/ui/Face';
+import { goSignIn } from '@/lib/signIn';
+import { currencyAmount } from '@/lib/currency';
 import { invalidatePlus } from '@/lib/plus';
 import { track } from '@/lib/analytics';
 import { haptic } from '@/utils/native';
@@ -122,6 +116,8 @@ export default function ClaimGiftPage() {
   const [blockedCopy, setBlockedCopy] = useState<{ title: string; body: string } | null>(null);
   const [needsLogin, setNeedsLogin] = useState(false);
   const [thanking, setThanking] = useState(false);
+  // The claim call failed: say so, never that the membership is on.
+  const [failed, setFailed] = useState(false);
   const claimedRef = useRef(false);
   // The preview is read exactly once per code. Re-reading it after the claim
   // lands would answer CLAIMED and overwrite the ceremony with "already
@@ -170,8 +166,8 @@ export default function ClaimGiftPage() {
         if (errCode === 'NOT_RECIPIENT' || errCode === 'NOT_YOUR_GIFT' || res.status === 403) {
           setPhase('blocked');
           setBlockedCopy({
-            title: 'This gift is addressed to someone else.',
-            body: 'Ask whoever sent it to point it at your account.',
+            title: 'This gift is for someone else.',
+            body: 'Ask the person who sent it to check who it was for.',
           });
           return;
         }
@@ -179,17 +175,15 @@ export default function ClaimGiftPage() {
           setPhase('blocked');
           setBlockedCopy({
             title: preview.expiresAt
-              ? `This gift expired on ${longDate(preview.expiresAt)} — the sender was refunded.`
-              : 'This gift expired — the sender was refunded.',
-            body: 'Nothing was lost. They can send another any time.',
+              ? `This gift expired on ${longDate(preview.expiresAt)}.`
+              : 'This gift expired.',
+            body: 'The person who sent it got their money back.',
           });
           return;
         }
-        // The months may still have landed server-side; say nothing that
-        // contradicts /api/plus/me, which the hub reads next.
-        setUntil(preview.until ?? null);
+        setFailed(true);
       } catch {
-        setUntil(preview.until ?? null);
+        setFailed(true);
       }
     },
     [code],
@@ -216,7 +210,7 @@ export default function ClaimGiftPage() {
           setPhase('blocked');
           setBlockedCopy({
             title: 'A gift is waiting for you.',
-            body: 'Log in and this link opens it — nothing expires in the meantime.',
+            body: 'Log in, then open this link again.',
           });
           return;
         }
@@ -226,15 +220,15 @@ export default function ClaimGiftPage() {
           setPhase('blocked');
           setBlockedCopy(
             errCode === 'GRANT_EXPIRED' || res.status === 410
-              ? { title: 'This gift expired — the sender was refunded.', body: 'Nothing was lost.' }
-              : { title: "We couldn't find that gift.", body: 'Check the link, or ask the sender to resend it.' },
+              ? { title: 'This gift expired.', body: 'The person who sent it got their money back.' }
+              : { title: "Can't find that gift.", body: 'Check the link, or ask the person who sent it.' },
           );
           return;
         }
         const preview = normalizeGrant(await res.json().catch(() => null));
         if (!preview) {
           setPhase('blocked');
-          setBlockedCopy({ title: "We couldn't find that gift.", body: 'Check the link, or ask the sender to resend it.' });
+          setBlockedCopy({ title: "Can't find that gift.", body: 'Check the link, or ask the person who sent it.' });
           return;
         }
         setGrant(preview);
@@ -244,9 +238,9 @@ export default function ClaimGiftPage() {
           setPhase('blocked');
           setBlockedCopy({
             title: preview.expiresAt
-              ? `This gift expired on ${longDate(preview.expiresAt)} — the sender was refunded.`
-              : 'This gift expired — the sender was refunded.',
-            body: 'Nothing was lost. They can send another any time.',
+              ? `This gift expired on ${longDate(preview.expiresAt)}.`
+              : 'This gift expired.',
+            body: 'The person who sent it got their money back.',
           });
           return;
         }
@@ -258,20 +252,20 @@ export default function ClaimGiftPage() {
           if (!mine) {
             setPhase('blocked');
             setBlockedCopy({
-              title: 'This gift is addressed to someone else.',
-              body: 'Ask whoever sent it to point it at your account.',
+              title: 'This gift is for someone else.',
+              body: 'Ask the person who sent it to check who it was for.',
             });
             return;
           }
           setPhase('blocked');
-          setBlockedCopy({ title: 'Already unwrapped.', body: 'Your membership is on — have a look at what it opens.' });
+          setBlockedCopy({ title: 'You opened this already.', body: 'Your membership is on.' });
           return;
         }
         if (preview.forYou === false || (preview.recipientUserId && me?.id && preview.recipientUserId !== me.id)) {
           setPhase('blocked');
           setBlockedCopy({
-            title: 'This gift is addressed to someone else.',
-            body: 'Ask whoever sent it to point it at your account.',
+            title: 'This gift is for someone else.',
+            body: 'Ask the person who sent it to check who it was for.',
           });
           return;
         }
@@ -282,7 +276,7 @@ export default function ClaimGiftPage() {
       .catch(() => {
         if (!alive) return;
         setPhase('blocked');
-        setBlockedCopy({ title: 'No connection.', body: 'Open the link again when you’re back online — the gift keeps.' });
+        setBlockedCopy({ title: "Can't connect.", body: 'Open the link again when you are back online.' });
       });
 
     return () => { alive = false; };
@@ -322,246 +316,88 @@ export default function ClaimGiftPage() {
     setThanking(false);
   }, [thanking, grant?.granterUserId, router]);
 
-  const sparks = useMemo(
-    () => [
-      { left: '14%', top: '19%', s: 5 }, { left: '26%', top: '15%', s: 3 },
-      { left: '84%', top: '21%', s: 5 }, { left: '76%', top: '16%', s: 3 },
-      { left: '11%', top: '60%', s: 3 }, { left: '91%', top: '55%', s: 5 },
-      { left: '53%', top: '74%', s: 3 }, { left: '32%', top: '70%', s: 3 },
-    ],
-    [],
-  );
-
   const open = phase === 'open';
 
+  const months = grant?.months || 1;
   return (
     <>
-      <Head><title>{granter ? `A gift from ${granterFirst}` : 'A gift'} · Be With Me</title></Head>
+      <Head><title>{`${granter ? `A gift from ${granterFirst}` : 'A gift'} - Be With Me`}</title></Head>
       <BackButton />
 
-      <div
-        className="relative min-h-screen overflow-hidden bg-base surface-cinema"
-        style={{
-          background:
-            'radial-gradient(60% 40% at 50% 34%,rgba(245,192,68,0.30) 0%,rgba(245,192,68,0.06) 50%,transparent 75%),' +
-            'radial-gradient(90% 70% at 88% 100%,rgba(124,92,255,0.22),transparent 60%),' +
-            'radial-gradient(90% 70% at 10% 100%,rgba(255,106,61,0.16),transparent 60%),' +
-            'linear-gradient(180deg,#1A1430 0%,#0D0B18 50%,#07060E 100%)',
-        }}
-      >
-        {/* Gold sparks — ambience only, and only once the card is open */}
-        {open && !reduce && sparks.map((s, i) => (
-          <motion.span
-            key={i}
-            initial={{ opacity: 0, scale: 0.4 }}
-            animate={{ opacity: [0, 1, 0.65], scale: 1 }}
-            transition={{ duration: 0.5, delay: 0.1 + i * 0.045 }}
-            className="pointer-events-none absolute rounded-full"
-            style={{
-              left: s.left,
-              top: s.top,
-              width: s.s,
-              height: s.s,
-              background: '#FFE9BE',
-              boxShadow: '0 0 10px 2px rgba(245,192,68,0.75)',
-            }}
-            aria-hidden
-          />
-        ))}
-
+      <div className="min-h-[100dvh] bg-ground text-primary">
         <div
-          className="relative mx-auto flex min-h-screen max-w-[520px] flex-col px-6"
-          style={{
-            paddingTop: 'calc(env(safe-area-inset-top, 0px) + 56px)',
-            paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 28px)',
-          }}
+          className="mx-auto flex min-h-[100dvh] max-w-[460px] flex-col px-4"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 72px)', paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}
         >
           {phase === 'loading' ? (
-            <div className="flex flex-1 items-center justify-center">
-              <Loader2 className="h-5 w-5 animate-spin text-gold-300" aria-label="Opening your gift" />
-            </div>
+            <div role="status" aria-label="Opening your gift" className="h-64 rounded-[20px] bg-ink-900" />
           ) : phase === 'blocked' ? (
-            /* ─── Nothing to unwrap — one fact, one way forward ─── */
-            <div className="flex flex-1 flex-col items-center justify-center text-center">
-              <span className="text-gold-300 opacity-70"><HaloGlyph size={34} /></span>
-              <h1 className="mt-4 font-display text-[26px] italic leading-tight text-white">
-                {blockedCopy?.title}
-              </h1>
-              <p className="mx-auto mt-2 max-w-[34ch] text-[14px] leading-relaxed text-tertiary">
-                {blockedCopy?.body}
-              </p>
+            /* ─── Nothing to open: one fact, one way forward ─── */
+            <>
+              <h1 className="t-h1">{blockedCopy?.title}</h1>
+              <p className="mt-2 text-chat text-secondary">{blockedCopy?.body}</p>
               {needsLogin ? (
-                <button
-                  onClick={() => router.push('/auth/login')}
-                  className="glimmer btn-couture no-select mt-6 flex min-h-[52px] w-full items-center justify-center overflow-hidden text-[15px]"
-                >
-                  Log in to unwrap it
-                </button>
+                <button type="button" onClick={() => goSignIn()} className="q-btn q-btn-gold q-btn-lg mt-6 w-full">Log in to open it</button>
               ) : (
-                <Link
-                  href="/profile"
-                  className="btn-couture-ghost no-select mt-6 flex min-h-[48px] w-full items-center justify-center text-[14px]"
-                >
-                  Go to your profile
-                </Link>
+                <Link href="/profile" className="q-btn q-btn-quiet mt-6 self-start">Go to your profile</Link>
               )}
-            </div>
+            </>
           ) : (
             <>
-              {/* From */}
+              <p className="flex items-center gap-2.5 text-chat text-secondary">
+                <Face name={granter || 'Someone'} src={grant?.granterAvatarUrl ?? null} size={36} />
+                <span>From <b className="font-semibold text-primary">{granter || 'someone'}</b></span>
+              </p>
+
               <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.4 }}
-                className="flex flex-col items-center gap-2"
+                initial={reduce ? { opacity: 0 } : { opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: reduce ? 0.12 : 0.28, ease: [0.2, 0.8, 0.2, 1] }}
+                className="mt-5 rounded-[20px] bg-ink-900 p-5"
               >
-                <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-tertiary">
-                  A gift from
-                </span>
-                <b className="flex items-center gap-2 text-[14px] font-bold text-white">
-                  <Portrait src={grant?.granterAvatarUrl ?? null} size={28} accent="#F5C044" />
-                  {granter || 'Someone'}
-                </b>
-              </motion.div>
-
-              {/* ─── The card ─── */}
-              <motion.div
-                initial={reduce ? { opacity: 0 } : { opacity: 0, y: 26, scale: 0.97 }}
-                animate={open ? { opacity: 1, y: 0, scale: 1 } : { opacity: 1, y: 10, scale: 0.985 }}
-                transition={reduce ? { duration: 0.3 } : { type: 'spring', damping: 24, stiffness: 180 }}
-                className="relative mt-11 rounded-[26px] px-6 pb-6 pt-12 text-center"
-                style={{
-                  background: 'linear-gradient(180deg,rgba(30,25,53,0.96),rgba(13,11,24,0.98))',
-                  boxShadow:
-                    'inset 0 0 0 1px rgba(245,192,68,0.55), 0 0 0 1px rgba(255,255,255,0.04),' +
-                    '0 40px 90px -20px rgba(0,0,0,0.8), 0 0 70px rgba(245,192,68,0.18)',
-                }}
-              >
-                <span
-                  className="pointer-events-none absolute inset-2 rounded-[20px]"
-                  style={{ boxShadow: 'inset 0 0 0 1px rgba(245,192,68,0.18)' }}
-                  aria-hidden
-                />
-
-                {/* The seal — glows, then cracks along its hairline */}
-                <motion.span
-                  className="absolute -top-[30px] left-1/2 flex h-[62px] w-[62px] -translate-x-1/2 items-center justify-center rounded-full"
-                  style={{
-                    background: 'radial-gradient(120% 120% at 30% 25%,#FFE9BE,#F5C044 45%,#C8821C)',
-                    boxShadow:
-                      '0 10px 26px -6px rgba(245,176,68,0.7), 0 0 0 3px #07060E, 0 0 0 4px rgba(245,192,68,0.5)',
-                    color: '#2A1804',
-                  }}
-                  animate={
-                    reduce
-                      ? undefined
-                      : open
-                        ? { scale: 1, rotate: 0 }
-                        : { scale: [1, 1.06, 1], boxShadow: '0 10px 26px -6px rgba(245,176,68,0.9), 0 0 0 3px #07060E, 0 0 0 4px rgba(245,192,68,0.8)' }
-                  }
-                  transition={{ duration: 0.4, repeat: open ? 0 : Infinity }}
-                  aria-hidden
-                >
-                  <Heart className="h-7 w-7" />
-                  {/* The crack: a dark hairline that widens once it gives way */}
-                  <motion.i
-                    className="absolute left-2 right-2 top-1/2 block origin-center"
-                    style={{
-                      height: 2,
-                      transform: 'rotate(-14deg)',
-                      background:
-                        'linear-gradient(90deg,transparent,rgba(42,24,4,0.55) 20%,rgba(42,24,4,0.75) 50%,rgba(42,24,4,0.55) 80%,transparent)',
-                    }}
-                    animate={reduce ? undefined : open ? { scaleY: 2.4, opacity: 1 } : { scaleY: 1, opacity: 0.6 }}
-                    transition={{ duration: 0.3 }}
-                  />
-                </motion.span>
-
-                <motion.div animate={{ opacity: open ? 1 : 0.35 }} transition={{ duration: reduce ? 0.3 : 0.45 }}>
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.24em] text-gold-400">
-                    {product} · {grant?.months || 1} month{(grant?.months || 1) === 1 ? '' : 's'}
-                  </span>
-                  <h1 className="mt-2.5 font-display text-[34px] italic leading-none tracking-[-0.01em] text-white">
-                    {myFirst ? `It's yours, ${myFirst}` : "It's yours"}
-                  </h1>
-                  <p className="mt-2 text-[15px] font-bold text-white">
-                    {grant?.extended ? 'Added on top' : 'Starts now'}
-                    {longDate(until) ? (
-                      <>
-                        {' · '}runs to <span className="text-gold-300">{longDate(until)}</span>
-                      </>
-                    ) : null}
+                <p className="text-body font-semibold text-gold-400">{product}, {months} month{months === 1 ? '' : 's'}</p>
+                <h1 className="t-h1 mt-1.5">{myFirst ? `It's yours, ${myFirst}` : "It's yours"}</h1>
+                {!needsLogin && !failed && (
+                  <p className="mt-2 text-chat text-secondary">
+                    {grant?.extended ? 'Added to what you had' : 'Starts now'}
+                    {longDate(until) ? `. Yours until ${longDate(until)}.` : '.'}
                   </p>
-                  {grant?.message && (
-                    <q className="mt-4 block text-[15px] leading-[1.5] text-secondary">{grant.message}</q>
-                  )}
-                  {granter && (
-                    <p className="mt-2 font-display text-[15px] italic text-tertiary">— {granterFirst}</p>
-                  )}
-                </motion.div>
+                )}
+                {grant?.message && <p className="mt-4 whitespace-pre-wrap break-words border-t border-hairline pt-4 text-[17px] leading-[23px]">{grant.message}</p>}
               </motion.div>
-
-              {/* What's actually on now */}
-              <motion.p
-                initial={{ opacity: 0 }}
-                animate={{ opacity: open ? 1 : 0 }}
-                transition={{ duration: 0.4, delay: reduce ? 0 : 0.15 }}
-                role="status"
-                className="mt-7 text-center text-[13px] font-semibold text-secondary"
-              >
-                <i
-                  className="mr-1.5 inline-block h-[7px] w-[7px] rounded-full bg-gold-400 align-middle"
-                  style={{ boxShadow: '0 0 10px #F5C044' }}
-                  aria-hidden
-                />
-                <b className="font-extrabold text-white">
-                  {grant?.kind === 'PLUS' ? 'Plus is on.' : 'Your seat is on.'}
-                </b>{' '}
-                {grant?.kind === 'PLUS'
-                  ? 'Halo unlocked · 500 Threads landed · gold badge.'
-                  : `You're in${grant?.creatorName ? ` ${grant.creatorName}'s` : ''} members-only rooms.`}
-              </motion.p>
 
               {needsLogin ? (
-                <div className="mt-4">
+                <div className="mt-6">
+                  <button type="button" onClick={() => goSignIn()} className="q-btn q-btn-gold q-btn-lg w-full">Log in to open it</button>
+                  <p className="mt-3 text-body text-secondary">Then open this link again.</p>
+                </div>
+              ) : failed ? (
+                <div role="alert" className="mt-6">
+                  <p className="text-chat text-live">Your gift didn&apos;t open. It&apos;s still here.</p>
                   <button
-                    onClick={() => router.push('/auth/login')}
-                    className="glimmer btn-couture no-select flex w-full min-h-[52px] items-center justify-center overflow-hidden text-[15px]"
+                    type="button"
+                    onClick={() => { if (!grant) return; setFailed(false); claimedRef.current = false; claim(grant); }}
+                    className="q-btn q-btn-gold q-btn-lg mt-4 w-full"
                   >
-                    Log in to unwrap it
+                    Try again
                   </button>
-                  <p className="mt-2 text-center text-[11px] text-tertiary">
-                    The gift keeps — this link opens it once you&apos;re in.
-                  </p>
                 </div>
               ) : (
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: open ? 1 : 0 }}
-                  transition={{ duration: 0.4, delay: reduce ? 0 : 0.2 }}
-                  className="mt-4 flex flex-col gap-2"
-                >
-                  <Link
-                    href="/profile"
-                    className="glimmer btn-couture no-select flex min-h-[52px] items-center justify-center gap-2 overflow-hidden text-[15px]"
-                  >
-                    <HaloGlyph size={18} glow={false} />
-                    See what&apos;s new
-                  </Link>
+                <motion.div initial={{ opacity: 0 }} animate={{ opacity: open ? 1 : 0 }} transition={{ duration: 0.2 }} className="mt-6">
+                  <p role="status" className="text-chat text-secondary">
+                    <b className="font-semibold text-primary">{grant?.kind === 'PLUS' ? 'Plus is on.' : 'Your membership is on.'}</b>{' '}
+                    {grant?.kind === 'PLUS'
+                      ? `You have ${currencyAmount(500)} more, a gold badge, and the Halo gift to send.`
+                      : `You can go into ${grant?.creatorName ? `${grant.creatorName}'s` : 'the'} members-only rooms.`}
+                  </p>
+                  <Link href="/profile" className="q-btn q-btn-gold q-btn-lg mt-5 w-full">See it on your profile</Link>
                   {granter && (
-                    <button
-                      onClick={thank}
-                      disabled={thanking}
-                      className="btn-couture-ghost no-select flex min-h-[48px] items-center justify-center gap-2 text-[14px] disabled:opacity-60"
-                    >
-                      {thanking ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
-                      Thank {granterFirst}
+                    <button type="button" onClick={thank} disabled={thanking} aria-busy={thanking || undefined} className="q-btn q-btn-quiet mt-2.5 w-full !min-h-[48px]">
+                      {thanking ? 'Opening' : `Thank ${granterFirst}`}
                     </button>
                   )}
                 </motion.div>
               )}
-
-              <div className="flex-1" />
             </>
           )}
         </div>

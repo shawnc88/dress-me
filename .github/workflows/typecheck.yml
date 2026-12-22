@@ -17,6 +17,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: cd server && npm ci && npx prisma generate
+      # client-iap.test.ts loads the site's purchase code, which needs its packages
+      - run: cd client && npm ci --ignore-scripts
       - run: npx vitest run tests/unit
 
   server:

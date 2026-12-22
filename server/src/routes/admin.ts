@@ -2,7 +2,10 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
+import { AppError } from '../middleware/error';
 import { invalidateHiddenCreators } from '../utils/moderation';
+import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
+import { openPayoutReview } from '../services/paymentLedger';
 
 export const adminRouter = Router();
 
@@ -26,8 +29,21 @@ adminRouter.post('/bootstrap', authenticate, async (req: Request, res: Response,
   }
 });
 
+// A token keeps the role it was issued with, so a demoted admin would stay one
+// until it expires. Everything below works from the role in the database.
+async function loadCurrentRole(req: Request, _res: Response, next: NextFunction) {
+  try {
+    const me = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { role: true } });
+    if (!me) throw new AppError(401, 'Account not found');
+    req.user = { ...req.user!, role: me.role };
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
 // All admin routes require ADMIN or MODERATOR role
-adminRouter.use(authenticate, requireRole('ADMIN', 'MODERATOR'));
+adminRouter.use(authenticate, loadCurrentRole, requireRole('ADMIN', 'MODERATOR'));
 
 // GET /api/admin/dashboard — Overview stats
 adminRouter.get('/dashboard', async (_req: Request, res: Response, next: NextFunction) => {
@@ -141,6 +157,9 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
         hiddenFromPublic: true,
         threadBalance: true,
         createdAt: true,
+        creatorProfile: {
+          select: { streams: { where: { status: 'LIVE' }, select: { id: true }, orderBy: { startedAt: 'desc' }, take: 1 } },
+        },
         _count: { select: { posts: true, sentGifts: true, chatMessages: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -152,7 +171,7 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
     const items = hasMore ? users.slice(0, limit) : users;
 
     res.json({
-      users: items,
+      users: items.map(({ creatorProfile, ...u }) => ({ ...u, liveStreamId: creatorProfile?.streams[0]?.id ?? null })),
       nextCursor: hasMore ? items[items.length - 1].id : null,
     });
   } catch (err) {
@@ -198,11 +217,18 @@ adminRouter.patch('/users/:id/role', async (req: Request, res: Response, next: N
       return res.status(403).json({ error: 'Only admins can promote to admin' });
     }
 
-    const user = await prisma.user.update({
-      where: { id: req.params.id },
+    // An ADMIN's role is only changed by another ADMIN. The condition sits in
+    // the write, so a promotion landing at the same moment is respected.
+    const { count } = await prisma.user.updateMany({
+      where: { id: req.params.id, ...(req.user!.role === 'ADMIN' ? {} : { role: { not: 'ADMIN' as const } }) },
       data: { role: role as any },
+    });
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
       select: { id: true, username: true, displayName: true, role: true },
     });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    if (count === 0) return res.status(403).json({ error: 'Only admins can change an admin' });
 
     res.json({ user });
   } catch (err) {
@@ -210,7 +236,32 @@ adminRouter.patch('/users/:id/role', async (req: Request, res: Response, next: N
   }
 });
 
-// DELETE /api/admin/users/:id — Delete a user (admin only)
+/** Has money ever moved through this account, in either direction? */
+async function hasMoneyHistory(userId: string): Promise<boolean> {
+  const creator = await prisma.creatorProfile.findUnique({
+    where: { userId },
+    select: { id: true, threadBalance: true, totalEarnings: true },
+  });
+  if (creator && (creator.threadBalance > 0 || creator.totalEarnings > 0)) return true;
+  const creatorId = creator?.id ?? '';
+  const counts = await Promise.all([
+    prisma.gift.count({ where: { OR: [{ senderId: userId }, { creatorId }] } }),
+    prisma.threadPurchase.count({ where: { userId } }),
+    prisma.payoutRequest.count({ where: { creatorId } }),
+    prisma.giftPoolContribution.count({ where: { userId } }),
+    prisma.fanSubscription.count({ where: { OR: [{ userId }, { creatorId }] } }),
+    prisma.subscription.count({ where: { userId, providerSubscriptionId: { not: null } } }),
+    prisma.plusGrant.count({ where: { OR: [{ granterId: userId }, { recipientUserId: userId }] } }),
+    prisma.fanSubGrant.count({ where: { OR: [{ granterId: userId }, { recipientUserId: userId }, { creatorId }] } }),
+    prisma.threadDrop.count({ where: { userId } }),
+    prisma.creatorEarning.count({ where: { OR: [{ userId }, { creatorId }] } }),
+  ]);
+  return counts.some((c) => c > 0);
+}
+
+// DELETE /api/admin/users/:id — Delete a user (admin only). An account money
+// has moved through is anonymized instead: its gifts carry the withdrawal hold
+// and are how a later refund is traced, so those rows have to stay.
 adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.params.id;
@@ -220,6 +271,51 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
       return res.status(400).json({ error: 'Cannot delete yourself via admin' });
     }
 
+    const target = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { creatorProfile: { select: { id: true } } },
+    });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    const keepLedger = await hasMoneyHistory(userId);
+    const creatorId = target.creatorProfile?.id ?? '';
+    if (keepLedger) {
+      await cancelStripeBilling(userId, creatorId);
+      await endEntitlements(prisma, userId, creatorId);
+    }
+
+    const marker = `deleted_${userId.slice(-10)}_${Date.now().toString(36)}`;
+    const removeAccount = keepLedger
+      ? [
+          prisma.reel.deleteMany({ where: { creatorId } }),
+          prisma.stream.updateMany({
+            where: { creator: { userId }, status: { in: ['LIVE', 'SCHEDULED'] } },
+            data: { status: 'ENDED' },
+          }),
+          prisma.creatorProfile.updateMany({
+            where: { userId },
+            data: { isLive: false, isOnboarded: false, category: 'deleted', socialLinks: null as any },
+          }),
+          prisma.user.update({
+            where: { id: userId },
+            data: {
+              email: `${marker}@deleted.local`,
+              username: marker.slice(0, 30),
+              displayName: 'Deleted user',
+              bio: null,
+              avatarUrl: null,
+              passwordHash: 'DELETED', // not a valid bcrypt hash — login will always fail
+              deletedAt: new Date(),
+              role: 'VIEWER',
+              threadBalance: 0,
+            },
+          }),
+        ]
+      : [
+          prisma.appleAccountToken.deleteMany({ where: { userId } }),
+          prisma.creatorProfile.deleteMany({ where: { userId } }),
+          prisma.user.delete({ where: { id: userId } }),
+        ];
+
     await prisma.$transaction([
       prisma.postComment.deleteMany({ where: { userId } }),
       prisma.postLike.deleteMany({ where: { userId } }),
@@ -228,7 +324,6 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
       prisma.raffleEntry.deleteMany({ where: { subscriberUserId: userId } }),
       prisma.raffleWinner.deleteMany({ where: { subscriberUserId: userId } }),
       prisma.chatMessage.deleteMany({ where: { userId } }),
-      prisma.gift.deleteMany({ where: { senderId: userId } }),
       prisma.notification.deleteMany({ where: { userId } }),
       prisma.feedEvent.deleteMany({ where: { userId } }),
       prisma.userFollow.deleteMany({ where: { followerId: userId } }),
@@ -237,11 +332,10 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
       prisma.userBlock.deleteMany({ where: { blockedId: userId } }),
       prisma.report.deleteMany({ where: { reporterId: userId } }),
       prisma.subscription.deleteMany({ where: { userId } }),
-      prisma.creatorProfile.deleteMany({ where: { userId } }),
-      prisma.user.delete({ where: { id: userId } }),
+      ...removeAccount,
     ]);
 
-    res.json({ deleted: true });
+    res.json({ deleted: true, anonymized: keepLedger });
   } catch (err) {
     next(err);
   }
@@ -371,6 +465,58 @@ adminRouter.post('/seed-channels', async (req: Request, res: Response, next: Nex
 // ─── Payout queue (settled by hand via Wise/Payoneer) ──────────────────────
 // Money ops are ADMIN-only — moderators can see the rest of /admin but not this.
 
+interface GiftSourceRow {
+  creatorId: string;
+  giftedThreads: number;
+  unpaidThreads: number;
+  senders: number;
+  unpaidSenders: number;
+}
+
+/**
+ * Where a creator's gifts came from. "Unpaid" = the sender has no coin
+ * purchase that stands: never bought, fully refunded, disputed, or a sandbox
+ * test buy. Free coins exist, so this is a hint to look, not a verdict.
+ */
+async function giftSources(creatorIds: string[]): Promise<Map<string, GiftSourceRow>> {
+  if (creatorIds.length === 0) return new Map();
+  const rows = await prisma.$queryRaw<GiftSourceRow[]>`
+    SELECT g."creatorId",
+           SUM(g."threads")::float8 AS "giftedThreads",
+           COALESCE(SUM(g."threads") FILTER (WHERE p."userId" IS NULL), 0)::float8 AS "unpaidThreads",
+           COUNT(DISTINCT g."senderId")::int AS "senders",
+           (COUNT(DISTINCT g."senderId") FILTER (WHERE p."userId" IS NULL))::int AS "unpaidSenders"
+    FROM "Gift" g
+    LEFT JOIN (
+      SELECT DISTINCT "userId" FROM "ThreadPurchase"
+      WHERE "status" IN ('completed', 'partially_refunded')
+        AND LOWER(COALESCE("environment", '')) NOT IN ('sandbox', 'xcode', 'localtesting', 'test')
+    ) p ON p."userId" = g."senderId"
+    WHERE g."creatorId" = ANY(${creatorIds})
+    GROUP BY g."creatorId"`;
+  return new Map(rows.map((r) => [r.creatorId, r]));
+}
+
+/**
+ * How many of these flags' Threads sit behind a hold that was still running at
+ * `asOf`. A payout request made then could not include them.
+ */
+async function heldBehindFlags(
+  client: { gift: { groupBy: Function } },
+  creatorId: string,
+  buyerIds: Array<string | null>,
+  asOf: Date,
+): Promise<Map<string, number>> {
+  const senders = [...new Set(buyerIds.filter((id): id is string => !!id))];
+  if (senders.length === 0) return new Map();
+  const rows: Array<{ senderId: string; _sum: { threads: number | null } }> = await client.gift.groupBy({
+    by: ['senderId'],
+    where: { creatorId, senderId: { in: senders }, holdUntil: { gt: asOf } },
+    _sum: { threads: true },
+  });
+  return new Map(rows.map((r) => [r.senderId, r._sum.threads ?? 0]));
+}
+
 // GET /api/admin/payouts?status=PENDING — queue + recent history
 adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -386,8 +532,41 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
       select: { id: true, user: { select: { username: true, displayName: true, email: true } } },
     });
     const creatorMap = new Map(creators.map(c => [c.id, c.user]));
+    const pendingCreators = [...new Set(requests.filter(r => r.status === 'PENDING').map(r => r.creatorId))];
+    const [sources, flags] = await Promise.all([
+      giftSources(pendingCreators),
+      prisma.payoutReviewFlag.findMany({
+        where: { creatorId: { in: pendingCreators }, status: 'OPEN' },
+        orderBy: { createdAt: 'asc' },
+        select: { creatorId: true, paymentKey: true, buyerId: true, reason: true, amountCents: true, threads: true, createdAt: true },
+      }),
+    ]);
+    // One PENDING request per creator, so this runs once for each.
+    const held = new Map<string, Map<string, number>>();
+    for (const r of requests) {
+      const buyers = r.status === 'PENDING' ? flags.filter(f => f.creatorId === r.creatorId).map(f => f.buyerId) : [];
+      if (buyers.length) held.set(r.id, await heldBehindFlags(prisma, r.creatorId, buyers, r.createdAt));
+    }
     res.json({
-      requests: requests.map(r => ({ ...r, creator: creatorMap.get(r.creatorId) || null })),
+      requests: requests.map(r => {
+        const creator = creatorMap.get(r.creatorId) || null;
+        if (r.status !== 'PENDING') return { ...r, creator };
+        // Read from the flags themselves: a refund can land after the request.
+        const reviewFlags = flags
+          .filter(f => f.creatorId === r.creatorId)
+          .map(({ buyerId, ...f }) => ({
+            ...f,
+            heldThreads: Math.min(f.threads, held.get(r.id)?.get(buyerId ?? '') ?? 0),
+          }));
+        return {
+          ...r,
+          creator,
+          giftSources: sources.get(r.creatorId) || null,
+          reviewFlags,
+          needsReview: reviewFlags.length > 0,
+          reviewAmountCents: reviewFlags.reduce((s, f) => s + f.amountCents, 0),
+        };
+      }),
       pendingTotalCents: requests.filter(r => r.status === 'PENDING').reduce((s, r) => s + r.amountCents, 0),
     });
   } catch (err) {
@@ -395,24 +574,55 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
   }
 });
 
-// POST /api/admin/payouts/:id/paid — record the sent transfer
+// POST /api/admin/payouts/:id/paid — record the sent transfer. With open refund
+// flags the admin sends back the flagged amount they saw; if it has grown
+// since, the request is refused so they look again.
 adminRouter.post('/payouts/:id/paid', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (req.user!.role !== 'ADMIN') return res.status(403).json({ error: 'Admin only' });
     const reference = typeof req.body?.reference === 'string' ? req.body.reference.slice(0, 120) : null;
+    const acknowledgedCents = typeof req.body?.acknowledgedReviewCents === 'number' ? req.body.acknowledgedReviewCents : null;
     const updated = await prisma.$transaction(async (tx) => {
       const reqRow = await tx.payoutRequest.findUnique({ where: { id: req.params.id } });
-      if (!reqRow) throw new Error('Payout request not found');
-      if (reqRow.status !== 'PENDING') throw new Error(`Already ${reqRow.status}`);
+      if (!reqRow) throw new AppError(404, 'Payout request not found');
+      // Holds the creator's payout lock, so no refund flag can slip in below.
+      const review = await openPayoutReview(tx, reqRow.creatorId);
+      const now = new Date();
+      // Settling is one conditional write: of two clicks, only one can win.
+      const { count } = await tx.payoutRequest.updateMany({
+        where: { id: reqRow.id, status: 'PENDING' },
+        data: {
+          status: 'PAID',
+          reference,
+          paidAt: now,
+          ...review,
+          ...(review.needsReview ? { reviewedAt: now, reviewedBy: req.user!.userId } : {}),
+        },
+      });
+      if (count === 0) throw new AppError(409, 'This payout was already settled.').withCode('ALREADY_SETTLED');
+      if (review.needsReview) {
+        if (acknowledgedCents !== review.reviewAmountCents) {
+          throw new AppError(409, 'Some of these earnings came from refunded, disputed or test payments. Review before paying.')
+            .withCode('REVIEW_REQUIRED', { reviewAmountCents: review.reviewAmountCents, reviewReason: review.reviewReason });
+        }
+        // Gifts still on hold when this was requested are not in it. Their
+        // flags stay open for the request that does include them.
+        const open = await tx.payoutReviewFlag.findMany({
+          where: { creatorId: reqRow.creatorId, status: 'OPEN' },
+          select: { id: true, buyerId: true },
+        });
+        const held = await heldBehindFlags(tx, reqRow.creatorId, open.map((f) => f.buyerId), reqRow.createdAt);
+        await tx.payoutReviewFlag.updateMany({
+          where: { id: { in: open.filter((f) => !held.get(f.buyerId ?? '')).map((f) => f.id) } },
+          data: { status: 'RESOLVED', resolvedBy: req.user!.userId, resolvedAt: now, note: `Paid with request ${reqRow.id}` },
+        });
+      }
       // totalEarnings = realized, paid-out money — credited here, not at request time.
-      await tx.creatorProfile.update({
+      await tx.creatorProfile.updateMany({
         where: { id: reqRow.creatorId },
         data: { totalEarnings: { increment: reqRow.amountCents } },
       });
-      return tx.payoutRequest.update({
-        where: { id: reqRow.id },
-        data: { status: 'PAID', reference, paidAt: new Date() },
-      });
+      return tx.payoutRequest.findUnique({ where: { id: reqRow.id } });
     });
     res.json({ ok: true, request: updated });
   } catch (err) {
@@ -427,16 +637,17 @@ adminRouter.post('/payouts/:id/reject', async (req: Request, res: Response, next
     const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 300) : null;
     const updated = await prisma.$transaction(async (tx) => {
       const reqRow = await tx.payoutRequest.findUnique({ where: { id: req.params.id } });
-      if (!reqRow) throw new Error('Payout request not found');
-      if (reqRow.status !== 'PENDING') throw new Error(`Already ${reqRow.status}`);
-      await tx.creatorProfile.update({
+      if (!reqRow) throw new AppError(404, 'Payout request not found');
+      const { count } = await tx.payoutRequest.updateMany({
+        where: { id: reqRow.id, status: 'PENDING' },
+        data: { status: 'REJECTED', note },
+      });
+      if (count === 0) throw new AppError(409, 'This payout was already settled.').withCode('ALREADY_SETTLED');
+      await tx.creatorProfile.updateMany({
         where: { id: reqRow.creatorId },
         data: { threadBalance: { increment: reqRow.threads } },
       });
-      return tx.payoutRequest.update({
-        where: { id: reqRow.id },
-        data: { status: 'REJECTED', note },
-      });
+      return tx.payoutRequest.findUnique({ where: { id: reqRow.id } });
     });
     res.json({ ok: true, request: updated });
   } catch (err) {

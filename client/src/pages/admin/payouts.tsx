@@ -20,6 +20,16 @@ interface PayoutRow {
   createdAt: string;
   paidAt: string | null;
   creator: { username: string; displayName: string; email: string } | null;
+  needsReview?: boolean;
+  reviewAmountCents?: number;
+  // Pending requests only.
+  reviewFlags?: Array<{ paymentKey: string; reason: string; amountCents: number; threads: number; heldThreads?: number; createdAt: string }>;
+  giftSources?: {
+    giftedThreads: number;
+    unpaidThreads: number;
+    senders: number;
+    unpaidSenders: number;
+  } | null;
 }
 
 export default function AdminPayouts() {
@@ -29,6 +39,7 @@ export default function AdminPayouts() {
   const [pendingTotal, setPendingTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [refInputs, setRefInputs] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
@@ -48,25 +59,36 @@ export default function AdminPayouts() {
     load();
   }, [currentUser, load, router]);
 
-  async function markPaid(id: string) {
+  async function markPaid(row: PayoutRow) {
+    const { id } = row;
+    const flagged = row.needsReview ? row.reviewAmountCents ?? 0 : null;
+    if (flagged !== null && !confirm(
+      `$${(flagged / 100).toFixed(2)} of this creator's earnings came from refunded, disputed or test payments. Mark the full $${(row.amountCents / 100).toFixed(2)} as paid anyway?`,
+    )) return;
     setActionId(id);
+    setError(null);
     try {
       await apiFetch(`/api/admin/payouts/${id}/paid`, {
         method: 'POST',
-        body: JSON.stringify({ reference: refInputs[id] || undefined }),
+        body: JSON.stringify({ reference: refInputs[id] || undefined, acknowledgedReviewCents: flagged ?? undefined }),
       });
-      await load();
-    } catch {}
+    } catch (err: any) {
+      setError(err?.message || 'That did not save. Check the request and try again.');
+    }
+    await load();
     setActionId(null);
   }
 
   async function reject(id: string) {
     if (!confirm('Reject this payout and return the threads to the creator?')) return;
     setActionId(id);
+    setError(null);
     try {
       await apiFetch(`/api/admin/payouts/${id}/reject`, { method: 'POST', body: JSON.stringify({}) });
-      await load();
-    } catch {}
+    } catch (err: any) {
+      setError(err?.message || 'That did not save. Check the request and try again.');
+    }
+    await load();
     setActionId(null);
   }
 
@@ -99,6 +121,8 @@ export default function AdminPayouts() {
           </div>
         </div>
 
+        {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
+
         {loading && <p className="text-tertiary text-sm text-center py-10">Loading…</p>}
 
         {!loading && pending.length === 0 && (
@@ -130,6 +154,29 @@ export default function AdminPayouts() {
                 <Copy className="w-4 h-4" />
               </button>
             </div>
+            {!!r.reviewFlags?.length && (
+              <div className="rounded-2xl bg-red-400/[0.08] border border-red-400/30 px-3.5 py-3 space-y-1">
+                <p className="text-red-400 text-sm font-bold">
+                  Review first: ${((r.reviewAmountCents ?? 0) / 100).toFixed(2)} came from refunded, disputed or test payments
+                </p>
+                {r.reviewFlags.map(f => (
+                  <p key={f.paymentKey} className="text-secondary text-[12px]">
+                    ${(f.amountCents / 100).toFixed(2)} · {f.reason} · {new Date(f.createdAt).toLocaleDateString()}
+                    {!!f.heldThreads && ` · ${f.heldThreads.toLocaleString()} of ${f.threads.toLocaleString()} threads were still on hold, so they are not in this request`}
+                  </p>
+                ))}
+              </div>
+            )}
+            {r.giftSources && r.giftSources.giftedThreads > 0 && (
+              <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] px-3.5 py-3">
+                <p className="text-white text-[13px] font-semibold">
+                  {Math.round((r.giftSources.unpaidThreads / r.giftSources.giftedThreads) * 100)}% of all their gifts came from accounts with no standing coin purchase
+                </p>
+                <p className="text-tertiary text-[12px] mt-0.5">
+                  {r.giftSources.unpaidThreads.toLocaleString()} of {r.giftSources.giftedThreads.toLocaleString()} threads · {r.giftSources.unpaidSenders} of {r.giftSources.senders} senders. Free coins count here too, so check who sent them before paying.
+                </p>
+              </div>
+            )}
             <input
               value={refInputs[r.id] || ''}
               onChange={e => setRefInputs(p => ({ ...p, [r.id]: e.target.value }))}
@@ -139,7 +186,7 @@ export default function AdminPayouts() {
             <div className="flex gap-2">
               <motion.button
                 whileTap={{ scale: 0.97 }}
-                onClick={() => markPaid(r.id)}
+                onClick={() => markPaid(r)}
                 disabled={actionId === r.id}
                 className="flex-1 min-h-[44px] rounded-full bg-accent-green text-ink-950 text-sm font-bold flex items-center justify-center gap-2 no-select disabled:opacity-50"
               >

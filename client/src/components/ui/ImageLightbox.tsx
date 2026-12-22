@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
@@ -15,15 +15,24 @@ interface Props {
  * press Escape to close; the image itself allows native pinch-zoom.
  */
 export function ImageLightbox({ src, onClose, alt = '' }: Props) {
+  const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!src) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const before = document.activeElement as HTMLElement | null;
+    const raf = requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }));
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      // Close is the only control here.
+      if (e.key === 'Tab') { e.preventDefault(); closeRef.current?.focus(); }
+    };
     window.addEventListener('keydown', onKey);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
+      if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, [src, onClose]);
 
@@ -40,27 +49,21 @@ export function ImageLightbox({ src, onClose, alt = '' }: Props) {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
+          transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/95 backdrop-blur-sm"
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-ground"
         >
-          <motion.img
-            src={src}
-            alt={alt}
-            initial={{ scale: 0.92 }}
-            animate={{ scale: 1 }}
-            exit={{ scale: 0.96 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 30 }}
-            className="max-h-[100dvh] max-w-full object-contain"
-            style={{ touchAction: 'pinch-zoom' }}
-          />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={alt} className="max-h-[100dvh] max-w-full object-contain" style={{ touchAction: 'pinch-zoom' }} />
           <button
+            ref={closeRef}
             type="button"
             onClick={onClose}
             aria-label="Close photo"
-            className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white safe-area-pt"
+            className="q-btn q-btn-icon q-btn-video absolute right-2.5"
+            style={{ top: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
           >
-            <X className="h-5 w-5" />
+            <X className="h-6 w-6" strokeWidth={1.9} />
           </button>
         </motion.div>
       )}

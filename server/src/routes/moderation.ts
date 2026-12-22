@@ -1,18 +1,13 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import Stripe from 'stripe';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
-import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { creatorIdToUserId } from '../utils/moderation';
+import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { sendModerationAlert } from '../services/email';
 
 export const moderationRouter = Router();
-
-const stripe = env.STRIPE_SECRET_KEY
-  ? new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2024-06-20' })
-  : null;
 
 // POST /api/moderation/report — Report a user or stream
 moderationRouter.post('/report', authenticate, async (req: Request, res: Response, next: NextFunction) => {
@@ -144,51 +139,9 @@ moderationRouter.delete('/account', authenticate, async (req: Request, res: Resp
   try {
     const userId = req.user!.userId;
 
-    if (stripe) {
-      const payerSubs = await prisma.fanSubscription.findMany({
-        where: { userId, provider: 'STRIPE', status: { in: ['ACTIVE', 'PAST_DUE'] }, providerSubscriptionId: { not: null } },
-        select: { providerSubscriptionId: true },
-      });
-      for (const s of payerSubs) {
-        if (!s.providerSubscriptionId) continue;
-        try {
-          await stripe.subscriptions.cancel(s.providerSubscriptionId);
-        } catch (err: any) {
-          if (err?.code !== 'resource_missing') {
-            logger.error(`Stripe cancel failed for ${s.providerSubscriptionId}: ${err.message}`);
-          }
-        }
-      }
-    }
-
     const creator = await prisma.creatorProfile.findUnique({ where: { userId } });
-    if (creator) {
-      if (stripe) {
-        const recipientSubs = await prisma.fanSubscription.findMany({
-          where: { creatorId: creator.id, provider: 'STRIPE', status: { in: ['ACTIVE', 'PAST_DUE'] }, providerSubscriptionId: { not: null } },
-          select: { providerSubscriptionId: true },
-        });
-        for (const s of recipientSubs) {
-          if (!s.providerSubscriptionId) continue;
-          try {
-            await stripe.subscriptions.cancel(s.providerSubscriptionId);
-          } catch (err: any) {
-            if (err?.code !== 'resource_missing') {
-              logger.error(`Stripe cancel failed for ${s.providerSubscriptionId}: ${err.message}`);
-            }
-          }
-        }
-      }
-      await prisma.fanSubscription.updateMany({
-        where: { creatorId: creator.id, status: { in: ['ACTIVE', 'PAST_DUE', 'INCOMPLETE'] } },
-        data: { status: 'CANCELED', endsAt: new Date() },
-      });
-    }
-
-    await prisma.fanSubscription.updateMany({
-      where: { userId, status: { in: ['ACTIVE', 'PAST_DUE', 'INCOMPLETE'] } },
-      data: { status: 'CANCELED', endsAt: new Date() },
-    });
+    await cancelStripeBilling(userId, creator?.id);
+    await endEntitlements(prisma, userId, creator?.id);
 
     const marker = `deleted_${userId.slice(-10)}_${Date.now().toString(36)}`;
     await prisma.user.update({
@@ -200,6 +153,7 @@ moderationRouter.delete('/account', authenticate, async (req: Request, res: Resp
         bio: null,
         avatarUrl: null,
         passwordHash: 'DELETED',
+        deletedAt: new Date(),
         role: 'VIEWER',
         threadBalance: 0,
       },

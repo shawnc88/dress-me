@@ -30,7 +30,7 @@ export function PlusWordmark({
   return (
     <div className={className}>
       {eyebrow && (
-        <span className="block text-[11px] font-semibold uppercase tracking-[0.18em] text-tertiary">
+        <span className="block mb-1 text-[13px] font-semibold text-secondary">
           Be With Me
         </span>
       )}
@@ -48,7 +48,7 @@ export function PlusWordmark({
    Gold is allowed here as the one exception to "gift art uses the other
    hues": Halo is Plus's own object. */
 
-export function HaloGlyph({ size = 28, className = '', glow = true }: { size?: number; className?: string; glow?: boolean }) {
+export function HaloGlyph({ size = 28, className = '' }: { size?: number; className?: string; /** No longer used: flat. */ glow?: boolean }) {
   return (
     <svg
       viewBox="0 0 32 32"
@@ -56,7 +56,6 @@ export function HaloGlyph({ size = 28, className = '', glow = true }: { size?: n
       height={size}
       aria-hidden="true"
       className={`shrink-0 ${className}`}
-      style={glow ? { filter: 'drop-shadow(0 0 8px rgba(245,192,68,0.55))' } : undefined}
     >
       <defs>
         <linearGradient id="plus-halo-g" x1="0" y1="0" x2="1" y2="1">
@@ -122,9 +121,7 @@ export function CalendarGlyph({ size = 16, className = '' }: { size?: number; cl
 }
 
 /* ── Portrait tile ──────────────────────────────────────────────────────────
-   Creator tiles are PORTRAITS, never letter avatars. When there's no photo we
-   draw a lit silhouette instead — the same figure the mockups use — so an
-   empty shelf still reads like people rather than like missing data. */
+   The photo, or their initial when there is none. */
 
 export function PortraitSilhouette({
   avatarUrl,
@@ -147,26 +144,8 @@ export function PortraitSilhouette({
     );
   }
   return (
-    <div
-      aria-hidden="true"
-      className={`absolute inset-0 overflow-hidden ${rounded ? 'rounded-full' : ''} ${className}`}
-      style={{ background: 'linear-gradient(160deg, #241a3a 0%, #120e22 60%, #0b0814 100%)' }}
-    >
-      {/* key light */}
-      <div
-        className="absolute inset-0"
-        style={{ background: 'radial-gradient(60% 45% at 68% 18%, rgba(255,217,142,0.22), transparent 70%)' }}
-      />
-      {/* head */}
-      <div
-        className="absolute left-1/2 -translate-x-1/2 rounded-full"
-        style={{ top: '16%', width: '30%', aspectRatio: '1', background: '#0c0915', boxShadow: '-2px -1px 0 0 rgba(255,235,200,0.26)' }}
-      />
-      {/* shoulders */}
-      <div
-        className="absolute left-1/2 -translate-x-1/2"
-        style={{ top: '50%', width: '84%', height: '70%', borderRadius: '50% 50% 0 0 / 62% 62% 0 0', background: '#0c0915', boxShadow: '-3px -2px 0 0 rgba(255,235,200,0.2)' }}
-      />
+    <div aria-hidden="true" className={`absolute inset-0 flex items-center justify-center overflow-hidden bg-ink-800 font-semibold text-primary ${rounded ? 'rounded-full' : ''} ${className}`}>
+      {(name || '').trim().charAt(0).toUpperCase()}
     </div>
   );
 }

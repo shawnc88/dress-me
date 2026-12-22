@@ -19,6 +19,8 @@ interface AdminUser {
   threadBalance: number;
   hiddenFromPublic?: boolean;
   createdAt: string;
+  /** The room this person is in right now, if they are live. */
+  liveStreamId?: string | null;
   _count: { posts: number; sentGifts: number; chatMessages: number };
 }
 
@@ -188,7 +190,9 @@ export default function AdminUsers() {
                       {/* Info */}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <p className="text-sm font-bold text-white truncate">{u.displayName}</p>
+                          <Link href={`/profile/${u.username}`} className="text-sm font-bold text-white truncate hover:underline">
+                            {u.displayName}
+                          </Link>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${style.bg} ${style.color} ${style.border}`}>
                             {u.role}
                           </span>
@@ -208,6 +212,14 @@ export default function AdminUsers() {
                           <span>{u._count.posts} posts</span>
                           <span>{u._count.chatMessages} msgs</span>
                         </div>
+                        {u.liveStreamId && (
+                          <Link
+                            href={`/stream/${u.liveStreamId}`}
+                            className="mt-2 inline-flex items-center min-h-[44px] px-4 rounded-xl bg-live text-white text-xs font-bold"
+                          >
+                            Live now. Enter room
+                          </Link>
+                        )}
                       </div>
 
                       {/* Actions */}

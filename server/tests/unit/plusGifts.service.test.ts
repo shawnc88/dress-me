@@ -38,6 +38,10 @@ vi.mock('../../src/utils/prisma', () => {
       }),
       create: vi.fn(async ({ data }: any) => ({ ...data, id: 'grant_new', createdAt: new Date() })),
       update: h.grantUpdate,
+      updateMany: vi.fn(async (args: any) => {
+        await h.grantUpdate(args);
+        return { count: 1 };
+      }),
     },
     fanSubGrant: {
       findUnique: vi.fn(async () => null),
@@ -63,6 +67,7 @@ vi.mock('../../src/utils/prisma', () => {
     chatPin: { count: vi.fn(async () => 0) },
     replayView: { count: vi.fn(async () => 0) },
   };
+  client.$executeRaw = vi.fn(async () => 0); // advisory locks
   client.$transaction = async (fn: any) => fn(client);
   return { prisma: client };
 });

@@ -5,7 +5,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
 import { getActiveFanSubGrant } from '../services/fanGrants';
-import { getBlockedCreatorIds } from '../utils/moderation';
+import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { threadsToCents } from '../utils/revenue';
 
 export const replayRouter = Router();
@@ -20,6 +20,8 @@ const REPLAY_WINDOW_DAYS = 14;
 // A show's recording is open to everyone for this long after it ends; past
 // that it is the Plus library.
 export const FREE_REPLAY_DAYS = 14;
+/** A show that ended. Mux's "recording ready" message can move it on to ARCHIVED. */
+const OVER = ['ENDED', 'ARCHIVED'] as const;
 const MAX_PER_CREATOR = 20;
 const PREVIEW_COUNT = 6;
 
@@ -81,7 +83,7 @@ async function loadReplays(
   const streams = await prisma.stream.findMany({
     where: {
       ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since }, streamType: 'PUBLIC' as const }),
-      status: 'ENDED',
+      status: { in: [...OVER] },
       replayUrl: { not: null },
       // Hidden and deleted accounts stay out of every shelf.
       creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
@@ -124,6 +126,64 @@ async function loadReplays(
   }
   return rows;
 }
+
+const RECENT_MIN_SECONDS = 60;
+const RECENT_MAX_PER_CREATOR = 2;
+
+// GET /api/replays/recent?limit= — "Was live": open shows anyone may watch
+// again. Works signed out; a signed-in viewer never sees a blocked creator.
+replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const limit = Math.min(20, Math.max(1, Math.floor(Number(req.query.limit)) || 20));
+    const blocked = await getBlockedCreatorIds(req.user?.userId);
+    const rows = await prisma.stream.findMany({
+      where: {
+        streamType: 'PUBLIC',
+        status: { in: [...OVER] },
+        replayUrl: { not: null },
+        startedAt: { not: null },
+        endedAt: { gte: new Date(Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000) },
+        ...(blocked.size > 0 ? { creatorId: { notIn: [...blocked] } } : {}),
+        creator: {
+          user: {
+            hiddenFromPublic: false,
+            // The house accounts have their own shelf; this one is real people.
+            NOT: [{ username: { startsWith: 'deleted_' } }, { username: { startsWith: 'bwm.' } }],
+          },
+        },
+      },
+      orderBy: { endedAt: 'desc' },
+      take: 200,
+      select: {
+        id: true, title: true, startedAt: true, endedAt: true, replayUrl: true, thumbnailUrl: true, creatorId: true,
+        creator: { select: { user: { select: { username: true, displayName: true, avatarUrl: true } } } },
+      },
+    });
+
+    const perCreator = new Map<string, number>();
+    const replays = [];
+    for (const s of rows) {
+      const seconds = Math.floor((s.endedAt!.getTime() - s.startedAt!.getTime()) / 1000);
+      if (seconds < RECENT_MIN_SECONDS) continue;
+      const used = perCreator.get(s.creatorId) || 0;
+      if (used >= RECENT_MAX_PER_CREATOR) continue;
+      perCreator.set(s.creatorId, used + 1);
+      replays.push({
+        id: s.id,
+        title: s.title,
+        endedAt: s.endedAt!.toISOString(),
+        seconds,
+        playbackId: /stream\.mux\.com\/([^./?]+)/.exec(s.replayUrl || '')?.[1] ?? null,
+        thumbnailUrl: s.thumbnailUrl || stillFrom(s.replayUrl),
+        creator: { creatorId: s.creatorId, ...s.creator.user },
+      });
+      if (replays.length >= limit) break;
+    }
+    res.json({ replays });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // GET /api/replays?following=1&limit=
 replayRouter.get('/', authenticate, async (req: Request, res: Response, next: NextFunction) => {
@@ -189,7 +249,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
         },
       },
     });
-    if (!stream || !stream.replayUrl || stream.status !== 'ENDED') {
+    if (!stream || !stream.replayUrl || !OVER.some((s) => s === stream.status)) {
       throw new AppError(404, 'Replay not found');
     }
     if (stream.creator?.user?.hiddenFromPublic) throw new AppError(404, 'Replay not found');
@@ -245,7 +305,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
     const gifterUsers = ranked.length
       ? await prisma.user.findMany({
           where: {
-            id: { in: ranked.map(([id]) => id) },
+            id: { in: ranked.map(([id]) => id), notIn: [...(await getBlockedUserIds(userId))] },
             hiddenFromPublic: false,
             avatarUrl: { not: null },
             username: { not: { startsWith: 'deleted_' } },

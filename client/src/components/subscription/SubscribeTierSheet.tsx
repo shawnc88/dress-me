@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { X, Loader2, ShieldCheck, RotateCcw, XCircle, AlertTriangle } from 'lucide-react';
 import { CreatorTierCard } from './CreatorTierCard';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { apiFetch } from '@/utils/api';
 import {
   isIAPAvailable,
@@ -349,322 +349,171 @@ export function SubscribeTierSheet({
   const isSubscribed = currentSubStatus === 'ACTIVE';
   const isCanceling = currentSubCancelAtPeriodEnd;
 
-  return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={onClose}
-            className="fixed inset-0 bg-black/70 backdrop-blur-md z-[60]"
-          />
+  const tierName = (name: string) => ({ SUPPORTER: 'Supporter', VIP: 'VIP', INNER_CIRCLE: 'Inner Circle' } as Record<string, string>)[name] || name;
+  const backFromSwitch = () => { if (switching) return; setSwitchTarget(null); setSwitchFrom(null); };
 
-          <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-            className="fixed bottom-0 left-0 right-0 z-[60] max-h-[90vh] overflow-y-auto rounded-t-[28px] celebration-canvas grain border-t border-white/10 shadow-couture"
-          >
-            {/* Multicolor hairline crest along the sheet's top edge */}
-            <div className="absolute top-0 left-0 right-0 h-px gradient-celebration opacity-60 pointer-events-none" />
-            {/* Ambient paywall glow — pure CSS, no WebGL under an open sheet */}
-            <div className="absolute -top-16 left-1/2 -translate-x-1/2 w-72 h-56 bg-brand-500/10 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute top-10 right-0 w-48 h-48 bg-accent-violet/10 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute top-24 left-0 w-40 h-40 bg-accent-cyan/[0.08] rounded-full blur-3xl pointer-events-none" />
-
-            <div className="relative flex justify-center pt-3 pb-1">
-              <div className="w-10 h-1 rounded-full bg-white/20" />
-            </div>
-
-            <div className="relative px-5 pb-8 safe-area-pb md:max-w-2xl md:mx-auto">
-              {/* Header */}
-              <div className="flex items-start justify-between mb-2 gap-3">
-                <div className="min-w-0 animate-rise opacity-0">
-                  <h2 className="text-2xl font-extrabold tracking-tight leading-[1.05] text-white">
-                    {isSubscribed ? (
-                      <>Manage your membership</>
-                    ) : (
-                      <>Get closer to <span className="text-celebration">{creatorName}</span></>
-                    )}
-                  </h2>
-                  <p className="text-tertiary text-xs mt-1.5">
-                    {isSubscribed ? `Subscribed to ${creatorName}` : 'Pick the membership that fits you'}
-                  </p>
-                </div>
+  // Moving a membership from another creator (iOS, every slot taken): same
+  // sheet, one question.
+  if (switchTarget) {
+    return (
+      <GlassBottomSheet open={isOpen} onClose={backFromSwitch} title="Switch your membership?" maxHeight="88dvh">
+        {myMemberships.length > 1 && (
+          <div role="radiogroup" aria-label="Which membership to move" className="mb-3">
+            <p className="mb-1 text-body text-secondary">Which one should move?</p>
+            {myMemberships.map((m) => {
+              const on = switchFrom?.creatorId === m.creatorId;
+              return (
                 <button
-                  onClick={onClose}
-                  aria-label="Close"
-                  className="w-11 h-11 -mt-1 -mr-1.5 rounded-full flex items-center justify-center flex-shrink-0"
+                  key={m.creatorId}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={() => setSwitchFrom(m)}
+                  disabled={switching}
+                  className="flex min-h-[56px] w-full items-center gap-3 border-t border-hairline text-left first-of-type:border-t-0"
                 >
-                  <span className="w-8 h-8 rounded-full bg-white/[0.07] border border-white/10 flex items-center justify-center">
-                    <X className="w-4 h-4 text-secondary" />
-                  </span>
+                  <span aria-hidden className={`h-5 w-5 flex-none rounded-full border-2 ${on ? 'border-gold-400 bg-gold-400' : 'border-[var(--text-tertiary)]'}`} />
+                  <span className="t-name min-w-0 flex-1 truncate">{m.creatorName}</span>
+                  <span className="text-body text-secondary">{tierName(m.tierName)}</span>
                 </button>
-              </div>
+              );
+            })}
+          </div>
+        )}
+        <p className="text-chat text-secondary">
+          {!switchFrom
+            ? `Pick which membership to move to ${creatorName}.`
+            : switchTarget.name === switchFrom.tierName
+              ? `Your membership is with ${switchFrom.creatorName} now. Move it to ${creatorName}? Your billing stays the same and you won't be charged again.`
+              : `Your membership is with ${switchFrom.creatorName} now. Move it to ${creatorName} and change your plan? Apple will adjust your billing.`}
+        </p>
+        <div className="mt-5 flex gap-2">
+          <button type="button" onClick={backFromSwitch} disabled={switching} className="q-btn q-btn-quiet flex-1 !min-h-[48px]">Keep it</button>
+          <button type="button" onClick={handleConfirmSwitch} disabled={switching || !switchFrom} aria-busy={switching || undefined} className="q-btn q-btn-gold flex-1 !min-h-[48px]">
+            {switching ? 'Switching' : 'Switch'}
+          </button>
+        </div>
+      </GlassBottomSheet>
+    );
+  }
 
-              {/* Security / provider badge */}
-              <div className="flex items-center gap-1.5 mb-5 text-emerald-400/60 text-[11px]">
-                <ShieldCheck className="w-3 h-3" />
-                <span>Secure payment. Cancel anytime.</span>
-              </div>
+  const nearlyFull = useAppleIAP && myMemberships.length > 0
+    && !myMemberships.some(m => m.creatorId === creatorId)
+    && !pickFreeSlotProduct(iapStore.products, 'SUPPORTER', 'month', activeTxs.map(t => t.productId));
 
-              {/* All membership slots in use (iOS) — a tier tap will offer a switch */}
-              {useAppleIAP && myMemberships.length > 0
-                && !myMemberships.some(m => m.creatorId === creatorId)
-                && !pickFreeSlotProduct(iapStore.products, 'SUPPORTER', 'month', activeTxs.map(t => t.productId)) && (
-                <div className="mb-4 p-3 rounded-2xl bg-white/[0.04] border border-white/10">
-                  <p className="text-secondary text-xs leading-relaxed">
-                    {myMemberships.length === 1 ? (
-                      <>
-                        Your membership currently supports{' '}
-                        <span className="text-white font-semibold">{myMemberships[0].creatorName}</span>.
-                        Choosing a tier here switches it to {creatorName}.
-                      </>
-                    ) : (
-                      <>
-                        All {myMemberships.length} of your memberships are in use.
-                        Choosing a tier here lets you move one to {creatorName}.
-                      </>
-                    )}
-                  </p>
-                </div>
-              )}
+  return (
+    <GlassBottomSheet open={isOpen} onClose={onClose} title={isSubscribed ? 'Your membership' : `Join ${creatorName}`} maxHeight="90dvh">
+      {!isSubscribed && <p className="mb-4 text-body text-secondary">Pick a membership. Cancel any time.</p>}
 
-              {/* Error display */}
-              {error && (
-                <div className="mb-4 p-3 rounded-2xl bg-live/10 border border-live/20 flex items-start gap-2">
-                  <AlertTriangle className="w-4 h-4 text-live mt-0.5 flex-shrink-0" />
-                  <div>
-                    <p className="text-live text-xs font-medium">{error}</p>
-                    <button onClick={() => setError(null)} className="text-live/60 text-[11px] mt-1 underline min-h-[24px]">Dismiss</button>
-                  </div>
-                </div>
-              )}
+      {/* Every membership slot is in use (iOS): choosing here offers a switch */}
+      {nearlyFull && (
+        <p className="mb-4 text-body text-secondary">
+          {myMemberships.length === 1
+            ? `Your membership is with ${myMemberships[0].creatorName}. Choosing one here moves it to ${creatorName}.`
+            : `All ${myMemberships.length} of your memberships are in use. Choosing one here lets you move one to ${creatorName}.`}
+        </p>
+      )}
 
-              {/* Active subscription status */}
-              {isSubscribed && (
-                <div className="mb-4 p-3.5 rounded-2xl glass-couture">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-accent-green text-xs font-bold tracking-wide">
-                      {isCanceling ? 'Canceling at period end' : 'Active subscription'}
-                    </span>
-                    {currentSubProvider === 'APPLE_IAP' && (
-                      <span className="text-tertiary text-[11px] px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10">via Apple</span>
-                    )}
-                  </div>
-                  {currentSubPeriodEnd && (
-                    <p className="text-tertiary text-[11px]">
-                      {isCanceling ? 'Access until' : 'Renews'}: {new Date(currentSubPeriodEnd).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </p>
-                  )}
-                </div>
-              )}
+      {error && (
+        <div role="alert" className="mb-4 flex items-start gap-3">
+          <p className="min-w-0 flex-1 text-body text-live">{error}</p>
+          <button type="button" onClick={() => setError(null)} className="-my-3 min-h-[44px] px-1 text-body font-semibold text-secondary">Dismiss</button>
+        </div>
+      )}
 
-              {loading ? (
-                <div className="py-14 flex flex-col items-center gap-3">
-                  <Loader2 className="w-6 h-6 text-brand-400 animate-spin" />
-                  <p className="text-decorative text-[11px] tracking-[0.2em] uppercase">Loading memberships</p>
-                </div>
-              ) : tiers.length === 0 ? (
-                <div className="py-12 text-center">
-                  <p className="text-decorative text-sm">This creator hasn&apos;t set up memberships yet.</p>
-                </div>
-              ) : (
-                <>
-                  {/* Monthly / Yearly toggle */}
-                  {tiers.some(t => t.yearlyPriceCents) && (
-                    <div className="flex items-center gap-1 mb-5 p-1 rounded-full glass-couture !rounded-full">
-                      <button
-                        onClick={() => setBillingInterval('month')}
-                        className={`flex-1 min-h-[44px] py-2.5 rounded-full text-xs font-bold transition-all ${
-                          billingInterval === 'month'
-                            ? 'bg-white/[0.09] text-white border border-white/20'
-                            : 'text-tertiary border border-transparent'
-                        }`}
-                      >
-                        Monthly
-                      </button>
-                      <button
-                        onClick={() => setBillingInterval('year')}
-                        className={`flex-1 min-h-[44px] py-2.5 rounded-full text-xs font-bold transition-all ${
-                          billingInterval === 'year'
-                            ? 'bg-white/[0.09] text-white border border-white/20'
-                            : 'text-tertiary border border-transparent'
-                        }`}
-                      >
-                        Yearly <span className="text-emerald-400 text-[11px]">Save up to 17%</span>
-                      </button>
-                    </div>
-                  )}
+      {isSubscribed && (
+        <div className="mb-4">
+          <p className="t-name">{creatorName}</p>
+          <p className="text-body text-secondary">
+            {isCanceling ? 'Canceled.' : 'Active.'}
+            {currentSubPeriodEnd && ` ${isCanceling ? 'Yours until' : 'Renews'} ${new Date(currentSubPeriodEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}.`}
+            {currentSubProvider === 'APPLE_IAP' && ' Billed by Apple.'}
+          </p>
+        </div>
+      )}
 
-                  <div className="space-y-4">
-                    {tiers.map(tier => {
-                      // On iOS, show Apple IAP pricing if available
-                      const iapProduct = useAppleIAP
-                        ? iapStore.getProductForTier(tier.name, billingInterval)
-                        : undefined;
-
-                      return (
-                        <CreatorTierCard
-                          key={tier.id}
-                          tier={{
-                            ...tier,
-                            // Override price with Apple IAP price when available
-                            ...(iapProduct ? {
-                              priceCents: Math.round(iapProduct.price * 100),
-                              displayPrice: iapProduct.displayPrice,
-                            } : {}),
-                            // Show yearly price if in yearly mode
-                            ...(billingInterval === 'year' && tier.yearlyPriceCents ? {
-                              priceCents: tier.yearlyPriceCents,
-                            } : {}),
-                          }}
-                          isCurrentTier={tier.id === currentTierId}
-                          onSubscribe={handleSubscribe}
-                          onUpgrade={currentTierId ? handleUpgrade : undefined}
-                          disabled={subscribing || iapStore.purchasing}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  {/* ─── Subscription Terms (Apple Guideline 3.1.2) ─── */}
-                  <div className="mt-5 p-3.5 rounded-2xl bg-white/[0.02] border border-white/[0.05]">
-                    <p className="text-tertiary text-[11px] leading-relaxed">
-                      {useAppleIAP
-                        ? `Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews ${billingInterval === 'year' ? 'yearly' : 'monthly'} unless canceled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscriptions by going to your Apple ID Settings → Subscriptions after purchase. No refunds for partial billing periods.`
-                        : `Subscriptions auto-renew ${billingInterval === 'year' ? 'yearly' : 'monthly'} at the price shown unless canceled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. Manage or cancel in your account settings. No refunds for partial billing periods.`}
-                    </p>
-                    <div className="flex items-center gap-3 mt-2 text-[11px]">
-                      <a href="/terms" className="text-tertiary underline">Terms of Use (EULA)</a>
-                      <a href="/privacy" className="text-tertiary underline">Privacy Policy</a>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {/* ─── Cancel Subscription ─── */}
-              {isSubscribed && !isCanceling && (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  onClick={handleCancel}
-                  disabled={canceling}
-                  className="w-full mt-4 min-h-[44px] py-3 rounded-full bg-white/[0.03] border border-white/[0.07] text-tertiary text-xs font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
+      {loading ? (
+        <div role="status" aria-label="Loading memberships" className="space-y-3">
+          {[0, 1].map((i) => <div key={i} className="h-52 rounded-[20px] bg-ink-950" />)}
+        </div>
+      ) : tiers.length === 0 ? (
+        !error && <EmptyLine title="No memberships yet." detail={`${creatorName} hasn't set any up.`} />
+      ) : (
+        <>
+          {tiers.some(t => t.yearlyPriceCents) && (
+            <div role="group" aria-label="Billing" className="mb-4 flex gap-1 rounded-full bg-ink-950 p-1">
+              {(['month', 'year'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setBillingInterval(v)}
+                  aria-pressed={billingInterval === v}
+                  className={`min-h-[44px] flex-1 rounded-full text-body font-semibold ${billingInterval === v ? 'bg-ink-800 text-primary' : 'text-secondary'}`}
                 >
-                  {canceling ? <Loader2 className="w-3 h-3 animate-spin" /> : <XCircle className="w-3 h-3" />}
-                  Cancel Subscription
-                </motion.button>
-              )}
-
-              {/* Apple IAP note for cancel */}
-              {isSubscribed && currentSubProvider === 'APPLE_IAP' && (
-                <p className="mt-2 text-white/20 text-[11px] text-center">
-                  To cancel an Apple subscription, go to Settings → Apple ID → Subscriptions
-                </p>
-              )}
-
-              {/* ─── Restore Purchases ─── */}
-              <motion.button
-                whileTap={{ scale: 0.97 }}
-                onClick={handleRestore}
-                disabled={restoring}
-                className="w-full mt-3 min-h-[44px] py-3 rounded-full bg-white/[0.02] text-decorative text-[11px] font-medium flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                {restoring ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                Restore Purchases
-              </motion.button>
-
-              {restoreResult && (
-                <p className="mt-1 text-center text-emerald-400/60 text-[11px]">{restoreResult}</p>
-              )}
+                  {v === 'month' ? 'Monthly' : 'Yearly'}
+                </button>
+              ))}
             </div>
-          </motion.div>
+          )}
 
-          {/* Membership switch confirmation */}
-          <AnimatePresence>
-            {switchTarget && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center px-6"
-              >
-                <motion.div
-                  initial={{ scale: 0.92, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  exit={{ scale: 0.92, opacity: 0 }}
-                  className="w-full max-w-sm rounded-3xl celebration-canvas grain border border-white/10 p-5 shadow-couture"
-                >
-                  <h3 className="text-white font-extrabold text-lg mb-2">Switch your membership?</h3>
-                  {myMemberships.length > 1 && (
-                    <div className="mb-3 space-y-1.5">
-                      <p className="text-tertiary text-xs">Choose which membership to move:</p>
-                      {myMemberships.map(m => (
-                        <button
-                          key={m.creatorId}
-                          onClick={() => setSwitchFrom(m)}
-                          disabled={switching}
-                          className={`w-full min-h-[44px] px-3.5 rounded-2xl border text-left text-sm font-medium transition-all ${
-                            switchFrom?.creatorId === m.creatorId
-                              ? 'bg-white/[0.09] border-white/25 text-white'
-                              : 'bg-white/[0.03] border-white/10 text-tertiary'
-                          }`}
-                        >
-                          {m.creatorName} <span className="text-tertiary text-xs">· {m.tierName}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {switchFrom ? (
-                    <p className="text-secondary text-sm leading-relaxed">
-                      {switchTarget.name === switchFrom.tierName ? (
-                        <>
-                          Your membership currently supports{' '}
-                          <span className="text-white font-semibold">{switchFrom.creatorName}</span>.
-                          Switch it to <span className="text-white font-semibold">{creatorName}</span>?
-                          Your billing stays exactly the same — you won&apos;t be charged again.
-                        </>
-                      ) : (
-                        <>
-                          Your membership currently supports{' '}
-                          <span className="text-white font-semibold">{switchFrom.creatorName}</span>.
-                          Switch to <span className="text-white font-semibold">{creatorName}</span> and
-                          change your plan? Apple will adjust your billing automatically.
-                        </>
-                      )}
-                    </p>
-                  ) : (
-                    <p className="text-secondary text-sm leading-relaxed">
-                      Pick which membership to move to{' '}
-                      <span className="text-white font-semibold">{creatorName}</span>.
-                    </p>
-                  )}
-                  <div className="mt-5 flex gap-2">
-                    <button
-                      onClick={() => { setSwitchTarget(null); setSwitchFrom(null); }}
-                      disabled={switching}
-                      className="flex-1 min-h-[44px] rounded-full bg-white/[0.06] border border-white/10 text-secondary text-sm font-medium disabled:opacity-50"
-                    >
-                      Keep current
-                    </button>
-                    <button
-                      onClick={handleConfirmSwitch}
-                      disabled={switching || !switchFrom}
-                      className="flex-1 min-h-[44px] rounded-full gradient-celebration text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-60"
-                    >
-                      {switching && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      Switch
-                    </button>
-                  </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>
+          <div className="space-y-3">
+            {tiers.map((tier, i) => {
+              // On iOS, show Apple IAP pricing if available
+              const iapProduct = useAppleIAP
+                ? iapStore.getProductForTier(tier.name, billingInterval)
+                : undefined;
+              const yearly = billingInterval === 'year' && !!tier.yearlyPriceCents;
+
+              return (
+                <CreatorTierCard
+                  key={tier.id}
+                  tier={{
+                    ...tier,
+                    // Override price with Apple IAP price when available
+                    ...(iapProduct ? {
+                      priceCents: Math.round(iapProduct.price * 100),
+                      displayPrice: iapProduct.displayPrice,
+                    } : {}),
+                    // Show yearly price if in yearly mode
+                    ...(yearly ? { priceCents: tier.yearlyPriceCents } : {}),
+                  }}
+                  per={yearly ? 'year' : 'month'}
+                  gold={!isSubscribed && i === 0}
+                  isCurrentTier={tier.id === currentTierId}
+                  onSubscribe={handleSubscribe}
+                  onUpgrade={currentTierId ? handleUpgrade : undefined}
+                  disabled={subscribing || iapStore.purchasing}
+                />
+              );
+            })}
+          </div>
+
+          {/* ─── Subscription Terms (Apple Guideline 3.1.2) ─── */}
+          <p className="mt-5 text-[13px] leading-[18px] text-secondary">
+            {useAppleIAP
+              ? `Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews ${billingInterval === 'year' ? 'yearly' : 'monthly'} unless canceled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscriptions by going to your Apple ID Settings → Subscriptions after purchase. No refunds for partial billing periods.`
+              : `Subscriptions auto-renew ${billingInterval === 'year' ? 'yearly' : 'monthly'} at the price shown unless canceled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. Manage or cancel in your account settings. No refunds for partial billing periods.`}
+          </p>
+          <div className="flex gap-5 text-[13px]">
+            <a href="/terms" className="flex min-h-[44px] items-center text-secondary underline">Terms of Use (EULA)</a>
+            <a href="/privacy" className="flex min-h-[44px] items-center text-secondary underline">Privacy Policy</a>
+          </div>
         </>
       )}
-    </AnimatePresence>
+
+      {isSubscribed && !isCanceling && (
+        <button type="button" onClick={handleCancel} disabled={canceling} aria-busy={canceling || undefined} className="q-btn q-btn-quiet mt-3 w-full">
+          {canceling ? 'Canceling' : 'Cancel membership'}
+        </button>
+      )}
+      {isSubscribed && currentSubProvider === 'APPLE_IAP' && (
+        <p className="mt-2 text-center text-[13px] leading-[18px] text-secondary">To cancel an Apple subscription, go to Settings, your name, then Subscriptions.</p>
+      )}
+
+      <button type="button" onClick={handleRestore} disabled={restoring} aria-busy={restoring || undefined} className="mt-2 flex min-h-[44px] w-full items-center justify-center text-body font-semibold text-secondary">
+        {restoring ? 'Restoring' : 'Restore purchases'}
+      </button>
+      {restoreResult && <p role="status" className="text-center text-body text-secondary">{restoreResult}</p>}
+    </GlassBottomSheet>
   );
 }

@@ -71,7 +71,7 @@ export function ShareProfileButton({
       {copied ? (
         <span className="flex items-center justify-center gap-1.5">
           <Check className={`${iconClassName} text-accent-green`} />
-          {label ? 'Copied!' : null}
+          {label ? 'Copied' : null}
         </span>
       ) : (
         <span className="flex items-center justify-center gap-1.5">

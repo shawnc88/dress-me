@@ -81,14 +81,14 @@ export function GuidePointer() {
     const down = spot.scroll === 'down';
     return (
       <div className="fixed inset-x-0 z-[95] pointer-events-none flex flex-col items-center gap-2" style={down ? { bottom: BOTTOM_BAR + 22 } : { top: TOP_BAR + 22 }} aria-live="polite">
-        <div className="rounded-2xl bg-gold-400 text-black px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.55)] max-w-[280px] text-center">
-          <p className="text-[11px] font-bold uppercase tracking-[0.14em] opacity-60">Step {spot.index + 1} of {steps.length}</p>
-          <p className="text-[17px] font-extrabold leading-snug">Scroll {down ? 'down' : 'up'}: {step.text.charAt(0).toLowerCase() + step.text.slice(1)}</p>
+        <div className="rounded-2xl bg-gold-400 text-on-gold px-4 py-3 max-w-[280px] text-center">
+          <p className="text-[13px] font-semibold">Step {spot.index + 1} of {steps.length}</p>
+          <p className="t-name">Scroll {down ? 'down' : 'up'}: {step.text.charAt(0).toLowerCase() + step.text.slice(1)}</p>
         </div>
-        <button onClick={stop} className="pointer-events-auto min-h-[36px] px-4 rounded-full bg-black/85 border border-white/20 text-white/80 text-[13px] font-semibold" style={{ order: down ? -1 : 2 }}>
+        <button onClick={stop} className="pointer-events-auto q-btn q-btn-quiet" style={{ order: down ? -1 : 2 }}>
           Skip walkthrough
         </button>
-        <svg className={`text-gold-400 ${down ? 'guide-bob-down' : 'guide-bob-up'}`} width="34" height="40" viewBox="0 0 34 40" fill="none" aria-hidden style={down ? undefined : { transform: 'rotate(180deg)', order: -1 }}>
+        <svg className="text-gold-400" width="34" height="40" viewBox="0 0 34 40" fill="none" aria-hidden style={down ? undefined : { transform: 'rotate(180deg)', order: -1 }}>
           <path d="M17 3v30M5 22l12 13 12-13" stroke="currentColor" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       </div>
@@ -105,7 +105,7 @@ export function GuidePointer() {
 
   const arrow = (
     <svg
-      className={`text-gold-400 flex-shrink-0 ${side === 'below' ? 'guide-bob-up' : 'guide-bob-down'}`}
+      className="text-gold-400 flex-shrink-0"
       width="34" height="40" viewBox="0 0 34 40" fill="none" aria-hidden
       style={{ alignSelf: 'flex-start', marginLeft: Math.max(4, Math.min(vw - 38, cx - 17)), transform: side === 'below' ? 'rotate(180deg)' : undefined }}
     >
@@ -114,17 +114,17 @@ export function GuidePointer() {
   );
   const bubble = (
     <div
-      className="rounded-2xl bg-gold-400 text-black px-4 py-3 shadow-[0_10px_30px_rgba(0,0,0,0.55)]"
+      className="rounded-2xl bg-gold-400 text-on-gold px-4 py-3"
       style={{ alignSelf: 'flex-start', marginLeft: bubbleLeft, width: bubbleW }}
     >
-      <p className="text-[11px] font-bold uppercase tracking-[0.14em] opacity-60">Step {spot.index + 1} of {steps.length}</p>
-      <p className="text-[17px] font-extrabold leading-snug">{step.text}</p>
+      <p className="text-[13px] font-semibold">Step {spot.index + 1} of {steps.length}</p>
+      <p className="t-name">{step.text}</p>
     </div>
   );
   const skip = (
     <button
       onClick={stop}
-      className="pointer-events-auto min-h-[36px] px-4 rounded-full bg-black/85 border border-white/20 text-white/80 text-[13px] font-semibold"
+      className="pointer-events-auto q-btn q-btn-quiet"
       style={{ alignSelf: 'flex-start', marginLeft: bubbleLeft + bubbleW / 2 - 76, width: 152 }}
     >
       Skip walkthrough

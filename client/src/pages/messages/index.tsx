@@ -1,17 +1,14 @@
 import Head from 'next/head';
-import { Layout } from '@/components/layout/Layout';
 import { MessagesInboxPanel } from '@/components/messages/MessagesInboxPanel';
+import { StreakBanner } from '@/components/ui/StreakBanner';
 
-/**
- * /messages route — the inbox as its own page. The same inbox also lives as
- * the left-hand panel of the home pager (swipe right on the feed); the shared
- * surface is MessagesInboxPanel.
- */
+/** The Messages tab. It draws its own header, so it does not use Layout. */
 export default function MessagesInbox() {
   return (
-    <Layout>
+    <>
       <Head><title>Messages - Be With Me</title></Head>
+      <StreakBanner />
       <MessagesInboxPanel />
-    </Layout>
+    </>
   );
 }

@@ -1,20 +1,17 @@
 import { importYouTubeFor, clearImported, resolvePastedLink } from '../services/socialImport';
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
-import Stripe from 'stripe';
 import { prisma, rawPrisma, avatarColumnFor, loadStoredImage } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { getBlockedUserIds } from '../utils/moderation';
+import { countWatching } from '../services/presence';
 import { FREE_REPLAY_DAYS } from './replays';
 import { AppError } from '../middleware/error';
-import { env } from '../config/env';
+import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { logger } from '../utils/logger';
 import multer from 'multer';
 
 export const userRouter = Router();
-
-const stripe = env.STRIPE_SECRET_KEY
-  ? new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2024-06-20' })
-  : null;
 
 const avatarUpload = multer({
   storage: multer.memoryStorage(),
@@ -78,7 +75,7 @@ userRouter.get('/me/checklist', authenticate, async (req: Request, res: Response
       prisma.post.count({ where: { userId } }),
       creatorId ? prisma.reel.count({ where: { creatorId } }) : 0,
       // Scheduling a show is not going live: count only streams that started.
-      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED'] } } }) : 0,
+      creatorId ? prisma.stream.count({ where: { creatorId, status: { in: ['LIVE', 'ENDED', 'ARCHIVED'] } } }) : 0,
     ]);
     res.json({
       isCreator: user.role === 'CREATOR' || user.role === 'ADMIN',
@@ -174,12 +171,15 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     if (!user) throw new AppError(404, 'User not found');
 
     const isCreator = user.role === 'CREATOR' || user.role === 'ADMIN';
-    const creatorId = user.creatorProfile?.id;
+    // Blocked either way: the page still opens, so there is somewhere to
+    // unblock from, but nothing they post, stream or plan is on it.
+    const blocked = (await getBlockedUserIds(req.user?.userId)).has(user.id);
+    const creatorId = blocked ? undefined : user.creatorProfile?.id;
 
     // Fetch counts in parallel
     const [followerCount, reels, posts, liveStream, totalLikes] = await Promise.all([
-      creatorId
-        ? prisma.userFollow.count({ where: { creatorId } })
+      user.creatorProfile
+        ? prisma.userFollow.count({ where: { creatorId: user.creatorProfile.id } })
         : 0,
       creatorId
         ? prisma.reel.findMany({
@@ -192,7 +192,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       prisma.post.findMany({
         where: { userId: user.id },
         orderBy: { createdAt: 'desc' },
-        take: 30,
+        take: blocked ? 0 : 30,
         select: { id: true, imageUrl: true, caption: true },
       }),
       creatorId
@@ -232,7 +232,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     const endedShows = creatorId
       ? await prisma.stream.findMany({
           // Members-only shows never lend their stills to a public page.
-          where: { creatorId, status: 'ENDED', streamType: 'PUBLIC', replayUrl: { not: null } },
+          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null } },
           orderBy: { endedAt: 'desc' },
           take: 18,
           select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },
@@ -262,7 +262,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
         // totalEarnings is read above for the owner-only `earnings` field;
         // it must never ride along in the public creatorProfile.
         creatorProfile: user.creatorProfile
-          ? { id: user.creatorProfile.id, category: user.creatorProfile.category, isLive: user.creatorProfile.isLive, isOnboarded: user.creatorProfile.isOnboarded, socialLinks: user.creatorProfile.socialLinks }
+          ? { id: user.creatorProfile.id, category: user.creatorProfile.category, isLive: !!liveStream, isOnboarded: user.creatorProfile.isOnboarded, socialLinks: user.creatorProfile.socialLinks }
           : null,
         isCreator,
         followerCount,
@@ -272,7 +272,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       },
       reels,
       posts,
-      liveStream,
+      liveStream: liveStream && { ...liveStream, viewerCount: await countWatching(liveStream.id, user.id) },
       nextShow,
     });
   } catch (err) {
@@ -397,56 +397,12 @@ userRouter.delete('/me', authenticate, async (req: Request, res: Response, next:
 
     const userId = req.user!.userId;
 
-    // 1. Cancel Stripe subs where this user is the PAYER (fan)
-    if (stripe) {
-      const payerSubs = await prisma.fanSubscription.findMany({
-        where: { userId, provider: 'STRIPE', status: { in: ['ACTIVE', 'PAST_DUE'] }, providerSubscriptionId: { not: null } },
-        select: { providerSubscriptionId: true },
-      });
-      for (const s of payerSubs) {
-        if (!s.providerSubscriptionId) continue;
-        try {
-          await stripe.subscriptions.cancel(s.providerSubscriptionId);
-        } catch (err: any) {
-          if (err?.code !== 'resource_missing') {
-            logger.error(`Stripe cancel failed for ${s.providerSubscriptionId}: ${err.message}`);
-          }
-        }
-      }
-    }
-
-    // 2. If user is a creator, cancel subs where they are the RECIPIENT
+    // 1. Stop billing and end memberships and Plus, both paid and sold
     const creator = await prisma.creatorProfile.findUnique({ where: { userId } });
-    if (creator) {
-      if (stripe) {
-        const recipientSubs = await prisma.fanSubscription.findMany({
-          where: { creatorId: creator.id, provider: 'STRIPE', status: { in: ['ACTIVE', 'PAST_DUE'] }, providerSubscriptionId: { not: null } },
-          select: { providerSubscriptionId: true },
-        });
-        for (const s of recipientSubs) {
-          if (!s.providerSubscriptionId) continue;
-          try {
-            await stripe.subscriptions.cancel(s.providerSubscriptionId);
-          } catch (err: any) {
-            if (err?.code !== 'resource_missing') {
-              logger.error(`Stripe cancel failed for ${s.providerSubscriptionId}: ${err.message}`);
-            }
-          }
-        }
-      }
-      await prisma.fanSubscription.updateMany({
-        where: { creatorId: creator.id, status: { in: ['ACTIVE', 'PAST_DUE', 'INCOMPLETE'] } },
-        data: { status: 'CANCELED', endsAt: new Date() },
-      });
-    }
+    await cancelStripeBilling(userId, creator?.id);
+    await endEntitlements(prisma, userId, creator?.id);
 
-    // 3. Cancel user's own fan subs (as payer) in the DB
-    await prisma.fanSubscription.updateMany({
-      where: { userId, status: { in: ['ACTIVE', 'PAST_DUE', 'INCOMPLETE'] } },
-      data: { status: 'CANCELED', endsAt: new Date() },
-    });
-
-    // 4. Anonymize PII. Use cuid-like deleted markers so unique constraints still hold.
+    // 2. Anonymize PII. Use cuid-like deleted markers so unique constraints still hold.
     const marker = `deleted_${userId.slice(-10)}_${Date.now().toString(36)}`;
     await prisma.user.update({
       where: { id: userId },
@@ -457,12 +413,13 @@ userRouter.delete('/me', authenticate, async (req: Request, res: Response, next:
         bio: null,
         avatarUrl: await avatarColumnFor(userId, null),
         passwordHash: 'DELETED', // not a valid bcrypt hash — login will always fail
+        deletedAt: new Date(),
         role: 'VIEWER',
         threadBalance: 0,
       },
     });
 
-    // 5. Tear down creator artifacts that must stop being discoverable
+    // 3. Tear down creator artifacts that must stop being discoverable
     if (creator) {
       await prisma.creatorProfile.update({
         where: { id: creator.id },

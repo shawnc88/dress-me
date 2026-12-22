@@ -1,65 +1,78 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { track } from '@/lib/analytics';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
+function post(path: string, body?: object, keepalive = false) {
+  const token = localStorage.getItem('token');
+  return fetch(`${API_URL}/api/engagement/${path}`, {
+    method: 'POST',
+    keepalive, // lets "leave" finish while the page is going away
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body && JSON.stringify(body),
+  });
+}
+
+/** Counts this viewer in the room while mounted, and reads the room's count. */
 export function useViewerPresence(streamId: string | undefined) {
   const [viewerCount, setViewerCount] = useState(0);
-  const sessionIdRef = useRef<string | null>(null);
-  const pingIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const countIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Join stream
   useEffect(() => {
     if (!streamId) return;
+    let sessionId: string | null = null;
+    let gone = false;
+    let told = false; // one stream_joined per visit
+    // Leaving is final for a session: coming back starts a new one.
+    const leave = () => {
+      if (sessionId) post(`${streamId}/leave`, { sessionId }, true).catch(() => {});
+      sessionId = null;
+    };
+    const join = () => {
+      gone = false;
+      post(`${streamId}/join`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!data?.sessionId) return;
+          leave(); // never two at once
+          sessionId = data.sessionId;
+          if (gone) { leave(); return; } // left before the answer came back
+          if (!told) { told = true; track('stream_joined', { streamId }); }
+        })
+        .catch(() => {});
+    };
+    join();
 
-    const token = localStorage.getItem('token');
-    const headers: Record<string, string> = {};
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    // Closing the tab or the app never unmounts the page. A page kept in
+    // memory can come back, and then it joins again.
+    const onHide = () => { gone = true; leave(); };
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) join(); };
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
 
-    fetch(`${API_URL}/api/engagement/${streamId}/join`, {
-      method: 'POST',
-      headers,
-    })
-      .then((r) => r.ok ? r.json() : null)
-      .then((data) => {
-        if (data?.sessionId) {
-          sessionIdRef.current = data.sessionId;
-          track('stream_joined', { streamId });
-        }
-      })
-      .catch(() => {});
+    // Heartbeat: the server drops anyone it has not heard from for 45 s.
+    const ping = () => { if (sessionId) post(`${streamId}/ping`, { sessionId }).catch(() => {}); };
+    const pingTimer = setInterval(ping, 15000);
+    // Timers sleep with the phone: say "still here" as soon as it wakes.
+    const onVisible = () => { if (!document.hidden) ping(); };
+    document.addEventListener('visibilitychange', onVisible);
 
-    // Heartbeat every 15 seconds
-    pingIntervalRef.current = setInterval(() => {
-      if (!sessionIdRef.current) return;
-      fetch(`${API_URL}/api/engagement/${streamId}/ping`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: sessionIdRef.current }),
-      }).catch(() => {});
-    }, 15000);
-
-    // Poll viewer count every 10 seconds
     const fetchCount = () => {
       fetch(`${API_URL}/api/engagement/${streamId}/viewer-count`)
-        .then((r) => r.ok ? r.json() : null)
-        .then((data) => { if (data) setViewerCount(data.count); })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => { if (data && !gone) setViewerCount(data.count); })
         .catch(() => {});
     };
     fetchCount();
-    countIntervalRef.current = setInterval(fetchCount, 10000);
+    const countTimer = setInterval(fetchCount, 10000);
 
-    // Leave on unmount
     return () => {
-      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-      if (countIntervalRef.current) clearInterval(countIntervalRef.current);
-      if (sessionIdRef.current) {
-        navigator.sendBeacon(
-          `${API_URL}/api/engagement/${streamId}/leave`,
-          JSON.stringify({ sessionId: sessionIdRef.current }),
-        );
-      }
+      gone = true;
+      clearInterval(pingTimer);
+      clearInterval(countTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('pagehide', onHide);
+      window.removeEventListener('pageshow', onShow);
+      leave();
     };
   }, [streamId]);
 

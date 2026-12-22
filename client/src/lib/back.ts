@@ -44,7 +44,7 @@ export function goBack(fallback: string = '/') {
 }
 
 /** Screens that are a tab of their own: nothing to go back to. */
-const ROOTS = new Set(['/', '/reels', '/streams', '/profile', '/studio']);
+const ROOTS = new Set(['/', '/search', '/messages', '/profile', '/studio']);
 
 export function isRootScreen(pathname: string): boolean {
   return ROOTS.has(pathname);
@@ -57,19 +57,19 @@ export function isRootScreen(pathname: string): boolean {
 export function parentOf(pathname: string): string {
   if (pathname.startsWith('/dashboard/')) return '/dashboard';
   if (pathname.startsWith('/admin/')) return '/admin';
-  if (pathname.startsWith('/settings/')) return '/profile';
+  if (pathname.startsWith('/settings/')) return '/settings';
+  if (pathname === '/settings') return '/profile';
   if (pathname === '/dashboard' || pathname === '/replays' || pathname === '/gift/plus') return '/profile';
   if (pathname === '/messages/[id]') return '/messages';
   if (pathname === '/class/[id]') return '/classes';
-  if (pathname === '/reels/[id]') return '/reels';
   if (pathname === '/replay/[id]') return '/replays';
-  if (pathname === '/stream/[id]' || pathname === '/suite/[streamId]') return '/streams';
+  if (pathname === '/stream/[id]' || pathname === '/suite/[streamId]') return '/?tab=live';
   if (pathname === '/create' || pathname === '/create-reel') return '/studio';
   return '/';
 }
 
 /** Screens where a sideways drag already means something else. */
-const NO_SWIPE = new Set(['/stream/[id]', '/suite/[streamId]', '/create', '/create-reel', '/onboarding']);
+const NO_SWIPE = new Set(['/stream/[id]', '/suite/[streamId]', '/create', '/create-reel', '/onboarding', '/dashboard/go-live']);
 
 /**
  * Mounted once in _app. Keeps the visited-screens list, and inside the phone

@@ -59,6 +59,7 @@ import { recoverOpenPools } from './services/pools';
 import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
+import { sweepViewerCounts } from './services/presence';
 import rateLimit from 'express-rate-limit';
 import { logger } from './utils/logger';
 
@@ -163,6 +164,16 @@ app.use('/api/raffle', raffleRouter);
 app.use('/api/posts', postRouter);
 app.use('/api/feed', feedRouter);
 app.use('/api/moderation', moderationRouter);
+// Invites: creating and claiming can pay coins; opening a link stays free.
+const inviteLimiter = rateLimit({
+  windowMs: 10 * 60_000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { message: 'Too many invite requests. Please try again in a few minutes.' } },
+  skip: (req) => req.method !== 'POST',
+});
+app.use('/api/viral/referral', inviteLimiter);
 app.use('/api/viral', viralRouter);
 app.use('/api/notifications', notificationRouter);
 app.use('/api/admin', adminRouter);
@@ -201,6 +212,9 @@ const webhookLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: { message: 'Webhook rate limit exceeded' } },
+  // Stripe sends renewals in bursts from a few addresses, and the signature
+  // check already turns away anyone else. Same as /api/threads/webhook.
+  skip: (req) => req.path.startsWith('/stripe'),
 });
 app.use('/api/fan-subscriptions/checkout', checkoutLimiter);
 app.use('/api/fan-subscriptions/webhook', webhookLimiter);
@@ -288,6 +302,9 @@ httpServer.listen(env.PORT, () => {
     // Missed weekly shows roll themselves forward, RSVPs intact
     bumpMissedRecurringShows().catch(() => {});
   }, 5 * 60 * 1000);
+
+  // People who close the app without leaving drop out of the viewer counts.
+  setInterval(() => { sweepViewerCounts().catch(() => {}); }, 15 * 1000);
 
   // Gifted-Plus clock: the 2nd..Nth monthly drop of a multi-month gift, the
   // monthly drop a YEARLY member is owed between invoices, the 90-day expiry

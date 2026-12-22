@@ -1,100 +1,67 @@
 import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Crown, Gift, X, Star } from 'lucide-react';
+import { useRouter } from 'next/router';
 import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
+import { apiFetch } from '@/utils/api';
+import { firstName } from '@/lib/shows';
 
 interface Props {
   creatorId: string;
   creatorName: string;
   creatorUsername: string;
-  watchTimeMs: number; // How long they've been watching this reel
+  watchTimeMs: number; // How long they've been watching this clip
   isActive: boolean;
+  /** The line this one stands in for, and what a tap on it does. */
+  caption?: string | null;
+  onCaption?: () => void;
 }
 
 /**
- * Contextual prompt shown on reels after engagement thresholds.
- * Shows subscribe/gift CTAs without blocking the content.
+ * The line under a clip. After 15 seconds with one clip, a signed-in viewer who
+ * is not a member yet sees where the membership is, for 8 seconds, in place of
+ * the caption. It never covers the picture.
  */
-export function ReelSpendingPrompt({ creatorId, creatorName, creatorUsername, watchTimeMs, isActive }: Props) {
-  const [prompt, setPrompt] = useState<'subscribe' | 'gift' | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+export function ReelSpendingPrompt({ creatorId, creatorName, creatorUsername, watchTimeMs, isActive, caption, onCaption }: Props) {
+  const router = useRouter();
+  const [prompt, setPrompt] = useState(false);
   const firedRef = useRef(false);
   const { track } = useMonetizationEvents();
 
   useEffect(() => {
-    if (!isActive || dismissed || firedRef.current) return;
-
-    // Show subscribe prompt after 15s of watching a single reel
-    if (watchTimeMs >= 15000 && !firedRef.current) {
-      firedRef.current = true;
-      // Check if already subscribed
-      const token = localStorage.getItem('token');
-      if (!token) return;
-
-      const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-      fetch(`${API_URL}/api/fan-subscriptions/check/${creatorId}`, {
-        headers: { Authorization: `Bearer ${token}` },
+    if (!isActive || firedRef.current || watchTimeMs < 15000) return;
+    firedRef.current = true;
+    if (!localStorage.getItem('token')) return;
+    apiFetch(`/api/fan-subscriptions/check/${creatorId}`)
+      .then((data) => {
+        if (data?.subscription) return;
+        setPrompt(true);
+        track('vip_prompt_shown', { creatorId, source: 'reel' });
       })
-        .then(r => r.ok ? r.json() : null)
-        .then(data => {
-          if (!data?.subscription) {
-            setPrompt('subscribe');
-            track('vip_prompt_shown', { creatorId, source: 'reel' });
-          }
-        })
-        .catch(() => {});
-    }
-  }, [watchTimeMs, isActive, dismissed, creatorId, track]);
+      .catch(() => {});
+  }, [watchTimeMs, isActive, creatorId, track]);
 
-  // Auto-dismiss after 8s
   useEffect(() => {
     if (!prompt) return;
     const timer = setTimeout(() => {
-      setPrompt(null);
+      setPrompt(false);
       track('vip_prompt_dismissed', { creatorId, source: 'reel', auto: true });
     }, 8000);
     return () => clearTimeout(timer);
   }, [prompt, creatorId, track]);
 
-  if (!prompt || dismissed) return null;
-
-  return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ opacity: 0, y: 20, scale: 0.95 }}
-        animate={{ opacity: 1, y: 0, scale: 1 }}
-        exit={{ opacity: 0, y: 10, scale: 0.95 }}
-        className="absolute bottom-32 left-4 right-16 z-40"
+  const line = 'block w-full truncate text-left text-body active:opacity-60';
+  if (prompt) {
+    return (
+      <button
+        type="button"
+        className={`${line} font-semibold text-primary`}
+        onClick={() => {
+          track('vip_prompt_clicked', { creatorId, source: 'reel' });
+          router.push(`/profile/${creatorUsername}`);
+        }}
       >
-        <div className="bg-black/70 backdrop-blur-xl rounded-2xl p-3 border border-violet-500/20 flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-violet-500/10 flex items-center justify-center flex-shrink-0">
-            <Crown className="w-5 h-5 text-violet-400" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-white text-xs font-bold">Love {creatorName}'s content?</p>
-            <p className="text-tertiary text-[11px]">Subscribe for exclusive access & Suite priority</p>
-          </div>
-          <motion.button
-            whileTap={{ scale: 0.9 }}
-            onClick={() => {
-              track('vip_prompt_clicked', { creatorId, source: 'reel' });
-              window.location.href = `/profile/${creatorUsername}`;
-            }}
-            className="px-3 py-2 rounded-lg bg-violet-500/10 border border-violet-500/20 text-violet-400 text-xs font-bold flex-shrink-0"
-          >
-            Subscribe
-          </motion.button>
-          <button
-            onClick={() => {
-              setDismissed(true);
-              track('vip_prompt_dismissed', { creatorId, source: 'reel' });
-            }}
-            className="text-white/20 text-sm leading-none"
-          >
-            &times;
-          </button>
-        </div>
-      </motion.div>
-    </AnimatePresence>
-  );
+        See {firstName(creatorName)}&apos;s membership
+      </button>
+    );
+  }
+  return caption ? <button type="button" onClick={onCaption} className={`${line} text-secondary`}>{caption}</button> : null;
 }

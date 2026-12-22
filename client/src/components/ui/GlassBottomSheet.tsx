@@ -1,71 +1,110 @@
-import { ReactNode } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { ReactNode, useEffect, useId, useRef } from 'react';
+import { motion, AnimatePresence, useDragControls, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 
 interface GlassBottomSheetProps {
   open: boolean;
   onClose: () => void;
   title?: string;
   children: ReactNode;
+  /** Stays at the bottom while the content scrolls above it: a field, a main button. */
+  footer?: ReactNode;
+  /** CSS height limit; the content scrolls inside it. */
   maxHeight?: string;
 }
 
-export function GlassBottomSheet({
-  open,
-  onClose,
-  title,
-  children,
-  maxHeight = '60vh',
-}: GlassBottomSheetProps) {
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+/** The app's one sheet. Closes on Escape, the backdrop, the X or a swipe down. Open one at a time. */
+export function GlassBottomSheet({ open, onClose, title, children, footer, maxHeight = '60vh' }: GlassBottomSheetProps) {
+  const panel = useRef<HTMLDivElement>(null);
+  const drag = useDragControls();
+  const still = useReducedMotion();
+  const titleId = useId();
+  const v = useVisibleHeight();
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement as HTMLElement | null;
+    // Focus the panel itself: focusing a field would throw the keyboard up.
+    const raf = requestAnimationFrame(() => {
+      if (!panel.current?.contains(document.activeElement)) panel.current?.focus({ preventScroll: true });
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.stopPropagation(); close.current(); return; }
+      if (e.key !== 'Tab' || !panel.current) return;
+      const items = Array.from(panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+      if (!items.length) { e.preventDefault(); return; }
+      const first = items[0], last = items[items.length - 1], at = document.activeElement;
+      if (e.shiftKey && (at === first || at === panel.current)) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+      else if (!panel.current.contains(at)) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', onKey);
+      if (before?.isConnected) before.focus({ preventScroll: true });
+    };
+  }, [open]);
+
+  const foot = v.keyboard ? 12 : 'calc(env(safe-area-inset-bottom, 0px) + 20px)';
+  const away = still ? { opacity: 0 } : { y: '100%' };
   return (
     <AnimatePresence>
       {open && (
         <>
-          {/* Backdrop */}
           <motion.div
+            key="backdrop"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
             onClick={onClose}
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 z-[55] bg-black/50"
           />
-
-          {/* Sheet */}
           <motion.div
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 28, stiffness: 300 }}
-            className="fixed bottom-0 left-0 right-0 z-[60]"
-            style={{ maxHeight }}
+            key="panel"
+            ref={panel}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={title ? titleId : undefined}
+            aria-label={title ? undefined : 'Options'}
+            tabIndex={-1}
+            initial={away}
+            animate={still ? { opacity: 1 } : { y: 0 }}
+            exit={{ ...away, transition: { duration: still ? 0.12 : 0.2 } }}
+            transition={{ duration: still ? 0.12 : 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+            drag={still ? false : 'y'}
+            dragListener={false}
+            dragControls={drag}
+            dragConstraints={{ top: 0, bottom: 0 }}
+            dragElastic={{ top: 0, bottom: 1 }}
+            onDragEnd={(_, i) => { if (i.offset.y > 90 || i.velocity.y > 600) onClose(); }}
+            className="fixed inset-x-0 bottom-0 z-[60] mx-auto flex max-w-[630px] flex-col overflow-hidden rounded-t-[20px] bg-ink-900 text-primary outline-none"
+            style={v.keyboard
+              ? { maxHeight: v.height - 12, bottom: Math.max(0, v.full - v.offsetTop - v.height) }
+              : { maxHeight }}
           >
-            <div className="bg-charcoal/95 backdrop-blur-2xl rounded-t-[28px] border-t border-white/10 shadow-glass overflow-hidden">
-              {/* Drag handle */}
-              <div className="flex justify-center pt-3 pb-1">
-                <div className="w-10 h-1 bg-white/20 rounded-full" />
-              </div>
-
-              {/* Header */}
+            {/* Swipe from here down to close; the content below scrolls on its own. */}
+            <div onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('button')) drag.start(e); }} className="flex-none touch-none">
+              <div className="flex justify-center pb-1 pt-2.5"><span className="h-[5px] w-9 rounded-full bg-ink-600" /></div>
               {title && (
-                <div className="flex items-center justify-between px-6 py-3">
-                  <h3 className="text-white font-bold text-base">{title}</h3>
-                  <motion.button
-                    whileTap={{ scale: 0.9 }}
-                    onClick={onClose}
-                    className="min-w-[44px] min-h-[44px] flex items-center justify-center"
-                  >
-                    <span className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
-                      <X className="w-4 h-4 text-gray-400" />
-                    </span>
-                  </motion.button>
+                <div className="flex items-center justify-between gap-3 pl-4 pr-1.5">
+                  <h2 id={titleId} className="t-h2 min-w-0 truncate py-2">{title}</h2>
+                  <button type="button" onClick={onClose} aria-label="Close" className="top-action flex-none">
+                    <X className="h-6 w-6" strokeWidth={1.9} />
+                  </button>
                 </div>
               )}
-
-              {/* Content */}
-              <div className="px-6 pb-8 overflow-y-auto safe-area-pb" style={{ maxHeight: `calc(${maxHeight} - 80px)` }}>
-                {children}
-              </div>
             </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1" style={{ paddingBottom: footer ? 0 : foot }}>
+              {children}
+            </div>
+            {footer && <div className="flex-none px-4 pt-2" style={{ paddingBottom: foot }}>{footer}</div>}
           </motion.div>
         </>
       )}

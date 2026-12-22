@@ -1,183 +1,217 @@
 import Head from 'next/head';
 import { useRouter } from 'next/router';
-import { useEffect, useState, FormEvent, useCallback } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { motion } from 'framer-motion';
-import { Layout } from '@/components/layout/Layout';
-import { CoachMark } from '@/components/ui/CoachMark';
-import { CATEGORIES } from '@/lib/categories';
-import { DevicePreview } from '@/components/video/DevicePreview';
-import { LiveStreamMetrics } from '@/components/ui/LiveStreamMetrics';
-import { PartyPopper, ExternalLink, Radio, Sparkles, StopCircle, Crown, Users, Video } from 'lucide-react';
-import { SuiteCandidateList } from '@/components/suite/SuiteCandidateList';
-import { PostStreamSummaryCard } from '@/features/growth/PostStreamSummaryCard';
-import { MoneyMomentPrompts } from '@/components/creator/MoneyMomentPrompts';
-import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
-import { ViewerJoinNotifier, RecentJoinsPanel } from '@/components/creator/ViewerJoinNotifier';
-import { InviteToRoomCard } from '@/components/creator/InviteToRoomCard';
-import { ChatOverlay } from '@/components/chat/ChatOverlay';
-import { GiftAnimationOverlay } from '@/components/ui/GiftAnimationOverlay';
-import { MoneyMomentLayer } from '@/components/live-effects/MoneyMomentLayer';
-import { HeartTapOverlay } from '@/components/ui/HeartTapOverlay';
+import { Check, ChevronLeft, Minus, SlidersHorizontal, SwitchCamera, X } from 'lucide-react';
+import { AfterShow } from '@/components/creator/AfterShow';
+import { HostRoom, type SuiteActions } from '@/components/creator/HostRoom';
+import { ScheduleEditor, ShowOptionsSheet, TitleField, type ShowOptions } from '@/components/creator/ScheduleEditor';
+import { BookedShow, shareLink, useShare } from '@/components/creator/YesPlaces';
+import { Stage } from '@/components/stage/Stage';
+import { DevicePreview, type PreviewChecks, type PreviewProblem } from '@/components/video/DevicePreview';
+import { useVisibleHeight } from '@/hooks/useVisibleHeight';
+import { goBack } from '@/lib/back';
+import { toShow, type Show } from '@/lib/shows';
+import { apiFetch } from '@/utils/api';
+import { haptic } from '@/utils/native';
 
-const BrowserPublisher = dynamic(
-  () => import('@/components/video/BrowserPublisher').then((m) => m.BrowserPublisher),
-  { ssr: false },
-);
+const loadPublisher = () => import('@/components/video/BrowserPublisher').then((m) => m.BrowserPublisher);
+const BrowserPublisher = dynamic(loadPublisher, { ssr: false });
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
+// form: picking a time. preview: camera on, only the creator sees it.
 type Step = 'form' | 'preview' | 'live' | 'ended' | 'scheduled';
+type Facing = 'user' | 'environment';
+
+/** Time to start this booked show: half an hour early to 90 minutes late. */
+function isDue(show: Show): boolean {
+  const left = Date.parse(show.scheduledFor ?? '') - Date.now();
+  return left < 30 * 60_000 && left > -90 * 60_000;
+}
 
 export default function GoLive() {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
 
   const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<string>('');
-  const [scheduleLater, setScheduleLater] = useState(false);
-  const [repeatWeekly, setRepeatWeekly] = useState(false);
-  const [scheduledAt, setScheduledAt] = useState('');
-  const [step, setStep] = useState<Step>('form');
+  const [options, setOptions] = useState<ShowOptions>({ category: '', description: '' });
+  const [facing, setFacing] = useState<Facing>('user');
+  const [step, setStep] = useState<Step>('preview');
+  const [cameFromSetUp, setCameFromSetUp] = useState(false);
 
-  // Studio "Teach a class" entry — preset the class defaults.
+  // "Schedule a show", and "Teach a class", land on the poster.
+  const asClass = router.query.mode === 'class';
   useEffect(() => {
-    if (router.isReady && router.query.mode === 'class') {
-      setCategory('education');
-      setScheduleLater(true);
-    }
-    // "Schedule my first show" from creator setup lands here.
-    if (router.isReady && router.query.schedule === '1') setScheduleLater(true);
-  }, [router.isReady, router.query.mode, router.query.schedule]);
-  const [ending, setEnding] = useState(false);
-  // Peak viewers of the stream that just ended (null until the summary loads).
-  const [endedPeak, setEndedPeak] = useState<number | null>(null);
-  const onSummaryLoaded = useCallback((sm: { peakViewers: number }) => setEndedPeak(sm.peakViewers), []);
-  const [previewReady, setPreviewReady] = useState(false);
+    if (router.isReady && (asClass || router.query.schedule === '1')) setStep('form');
+  }, [router.isReady, asClass, router.query.schedule]);
 
+  const [ending, setEnding] = useState(false);
   const [streamId, setStreamId] = useState('');
   const [streamCreatorId, setStreamCreatorId] = useState('');
-  const [streamTitle, setStreamTitle] = useState('');
+  const [show, setShow] = useState<Show | null>(null);
+  const [scheduled, setScheduled] = useState<Show | null>(null);
   const [livekitToken, setLivekitToken] = useState('');
   const [livekitWsUrl, setLivekitWsUrl] = useState('');
   const [streamStatus, setStreamStatus] = useState('idle');
+  const [startFailed, setStartFailed] = useState(false);
   const [suiteOpen, setSuiteOpen] = useState(false);
-  const [showSuiteCandidates, setShowSuiteCandidates] = useState(false);
+  const [suiteBusy, setSuiteBusy] = useState(false);
   const [suiteMaxGuests, setSuiteMaxGuests] = useState(3);
 
-  useEffect(() => {
+  const loadMe = useCallback(() => {
     const t = localStorage.getItem('token');
     if (!t) { router.push('/auth/login'); return; }
     setToken(t);
-    fetch(`${API_URL}/api/auth/me`, { headers: { Authorization: `Bearer ${t}` } })
-      .then((r) => r.ok ? r.json() : Promise.reject())
+    setLoading(true);
+    setLoadFailed(false);
+    apiFetch<{ user: any }>('/api/auth/me')
       .then((data) => setUser(data.user))
-      .catch(() => router.push('/auth/login'))
+      // Only a real refusal means signed out; a slow server does not.
+      .catch((err) => { if (err?.statusCode === 401 || err?.statusCode === 403) router.push('/auth/login'); else setLoadFailed(true); })
       .finally(() => setLoading(false));
   }, [router]);
+  useEffect(() => { loadMe(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const isCreator = user?.role === 'CREATOR' || user?.role === 'ADMIN';
+
+  // Have the broadcast code ready before the button is tapped.
+  useEffect(() => { if (isCreator) loadPublisher().catch(() => {}); }, [isCreator]);
+
+  // ── What the set-up screen says about this creator. Unknown stays unknown. ──
+  const [practised, setPractised] = useState<boolean | null>(null); // has done a show of 3 minutes or more
+  const [followers, setFollowers] = useState<number | null>(null);
+  const [booked, setBooked] = useState<Show | null>(null); // a show due about now: its people said yes
+  useEffect(() => {
+    if (!isCreator || !user) return;
+    apiFetch<{ streams: any[] }>('/api/engagement/earnings-summary')
+      .then((d) => setPractised((d.streams ?? []).some((s) => s.startedAt && s.endedAt && Date.parse(s.endedAt) - Date.parse(s.startedAt) >= 3 * 60_000)))
+      .catch(() => setPractised(true));
+    apiFetch<{ user: any }>(`/api/users/profile/${encodeURIComponent(user.username)}`)
+      .then((d) => setFollowers(typeof d.user?.followerCount === 'number' ? d.user.followerCount : null))
+      .catch(() => {});
+    apiFetch<{ streams: any[] }>('/api/streams?status=SCHEDULED&limit=50')
+      .then((d) => {
+        const show = (d.streams ?? []).map(toShow).find((s) => s.creator.userId === user.id && s.scheduledFor
+          && Math.abs(Date.parse(s.scheduledFor) - Date.now()) < 90 * 60_000) ?? null;
+        setBooked(show);
+        if (show && isDue(show)) setTitle((t) => t || show.title);
+      })
+      .catch(() => {});
+  }, [isCreator, user]);
 
   // Poll stream status when live
   useEffect(() => {
-    if (!streamId || step === 'ended' || step === 'form') return;
-    const interval = setInterval(async () => {
+    if (!streamId || step !== 'live') return;
+    const read = async () => {
       try {
-        const res = await fetch(`${API_URL}/api/streams/${streamId}/status`);
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await apiFetch<{ streamStatus: string }>(`/api/streams/${streamId}/status`);
         setStreamStatus(data.streamStatus);
       } catch {}
-    }, 5000);
+    };
+    const interval = setInterval(read, 5000);
     return () => clearInterval(interval);
   }, [streamId, step]);
 
-  async function createStream(e: FormEvent) {
-    e.preventDefault();
-    if (!token || !title.trim()) return;
+  async function goLive() {
+    if (!token || !title.trim() || creating) return;
     setCreating(true);
     setError('');
+    setStartFailed(false);
+    haptic('medium');
 
     try {
-      const scheduling = scheduleLater && scheduledAt;
-      if (scheduling && new Date(scheduledAt).getTime() < Date.now() + 5 * 60 * 1000) {
-        setError('Pick a time at least 10 minutes from now.');
-        setCreating(false);
-        return;
-      }
-      // 1. Create Mux stream
-      const res = await fetch(`${API_URL}/api/streams`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          title: title.trim(),
-          description: description.trim() || undefined,
-          category: category || undefined,
-          scheduledFor: scheduling ? new Date(scheduledAt).toISOString() : undefined,
-          recurrenceRule: scheduling && repeatWeekly ? 'weekly' : undefined,
-          ingestMode: 'rtmp',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message || 'Failed to create stream');
-
-      // Scheduling stops here — the stream sits SCHEDULED (visible in Explore
-      // and /classes) until the creator comes back and goes live.
-      if (scheduling) {
-        setStreamId(data.stream.id);
-        setStreamTitle(data.stream.title);
-        setStep('scheduled');
-        return;
+      // 1. The booked show, when it is time for it: its page and everyone who
+      //    asked to be reminded are waiting there. Otherwise a new Mux stream.
+      const due = booked && isDue(booked) ? booked : null;
+      let made: Show;
+      if (due) {
+        made = { ...due, title: title.trim() };
+      } else {
+        const res = await fetch(`${API_URL}/api/streams`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            title: title.trim(),
+            description: options.description.trim() || undefined,
+            category: options.category || undefined,
+            ingestMode: 'rtmp',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error((res.status < 500 && data.error?.message) || "Your show didn't start. Try again.");
+        made = toShow(data.stream);
       }
 
       // 2. Get LiveKit publisher token
       const tokenRes = await fetch(`${API_URL}/api/livekit/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ streamId: data.stream.id }),
+        body: JSON.stringify({ streamId: made.id }),
       });
       const tokenData = await tokenRes.json();
-      if (!tokenRes.ok) throw new Error(tokenData.error?.message || 'Failed to get camera access');
+      if (!tokenRes.ok) throw new Error((tokenRes.status < 500 && tokenData.error?.message) || "The camera couldn't connect. Try again.");
 
-      setStreamId(data.stream.id);
-      setStreamCreatorId(data.stream.creatorId);
-      setStreamTitle(data.stream.title);
+      endedRef.current = false;
+      startedRef.current = false;
+      setStreamId(made.id);
+      setStreamCreatorId(made.creator.creatorId);
+      setShow({
+        ...made,
+        creator: { creatorId: made.creator.creatorId, userId: user.id, username: user.username, displayName: user.displayName || user.username, avatarUrl: user.avatarUrl ?? null },
+      });
       setLivekitToken(tokenData.token);
       setLivekitWsUrl(tokenData.wsUrl);
-      setStep('preview');
+      setStreamStatus('idle');
+      setStep('live');
     } catch (err: any) {
-      setError(err.message);
+      setError(err?.name === 'TypeError' ? "Can't reach Be With Me. Check your connection and try again." : err.message);
     } finally {
       setCreating(false);
     }
   }
 
-  function goLive() {
-    setStep('live');
-  }
-
-  // Called by BrowserPublisher AFTER tracks are confirmed published + 5s propagation
+  // Called by BrowserPublisher AFTER tracks are confirmed published + propagation
   const handleTracksReady = useCallback(async () => {
     if (!token || !streamId) return;
-    // debug removed
+    setError('');
+    setStartFailed(false);
     try {
       const res = await fetch(`${API_URL}/api/streams/${streamId}/live`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ title: show?.title || undefined }),
       });
       const data = await res.json();
-      // Go-live response received
-      if (!res.ok) setError(data.error?.message || 'Failed to start stream');
-    } catch (err: any) {
-      setError(err.message);
+      if (!res.ok) { setError(data.error?.message || "Your show didn't start."); setStartFailed(true); }
+      else startedRef.current = true;
+    } catch {
+      setError("Your show didn't start. Check your connection.");
+      setStartFailed(true);
     }
-  }, [token, streamId]);
+  }, [token, streamId, show?.title]);
 
+  // Ending also closes the connection, which reports back here: end once.
+  const endedRef = useRef(false);
+  const startedRef = useRef(false); // the server has the picture on its way out
   async function endStream() {
-    if (!token || !streamId || ending) return;
+    if (!token || !streamId || ending || endedRef.current) return;
+    endedRef.current = true;
+    // A booked show that never got going is still booked: people are waiting for it.
+    if (!startedRef.current && streamStatus !== 'LIVE' && booked?.id === streamId) {
+      setStreamId('');
+      setShow(null);
+      setLivekitToken('');
+      setStartFailed(false);
+      setError("Your show didn't start. It's still booked, so you can try again.");
+      setStep('preview');
+      return;
+    }
     setEnding(true);
     try {
       await fetch(`${API_URL}/api/streams/${streamId}/end`, {
@@ -186,456 +220,405 @@ export default function GoLive() {
       });
     } catch {}
     setEnding(false);
+    setSuiteOpen(false);
     setStep('ended');
   }
 
-  function resetForm() {
-    setStep('form');
+  // A weekly show books its next night by itself a moment after this one ends.
+  const [following, setFollowing] = useState<Show | null>(null);
+  useEffect(() => {
+    if (step !== 'ended' || !user) return;
+    let live = true;
+    let t: ReturnType<typeof setTimeout>;
+    let tries = 0;
+    setFollowing(null);
+    const read = () => apiFetch<{ streams: any[] }>('/api/streams?status=SCHEDULED&limit=50')
+      .then((d) => (d.streams ?? []).map(toShow)
+        .filter((s) => s.creator.userId === user.id && s.id !== streamId && Date.parse(s.scheduledFor ?? '') > Date.now())
+        .sort((a, b) => Date.parse(a.scheduledFor!) - Date.parse(b.scheduledFor!))[0] ?? null)
+      .catch(() => null)
+      .then((found) => {
+        if (!live) return;
+        if (found) setFollowing(found);
+        else if (++tries < 4) t = setTimeout(read, 3000);
+      });
+    read();
+    return () => { live = false; clearTimeout(t); };
+  }, [step, user, streamId]);
+
+  function startOver(to: Step) {
     setStreamId('');
-    setStreamTitle('');
+    setShow(null);
+    setBooked((b) => (b?.id === streamId ? null : b)); // it has happened
     setLivekitToken('');
-    setPreviewReady(false);
     setTitle('');
-    setDescription('');
-    setCategory('');
+    setOptions({ category: '', description: '' });
     setError('');
+    setStartFailed(false);
     setStreamStatus('idle');
-    setEndedPeak(null);
+    setCameFromSetUp(false);
+    setStep(to);
+    window.scrollTo(0, 0);
   }
 
-  if (loading) {
-    return <Layout><div className="min-h-[60vh] flex items-center justify-center"><div className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" /></div></Layout>;
-  }
+  // ── People on camera ──
+  const suite: SuiteActions = {
+    open: suiteOpen,
+    maxGuests: suiteMaxGuests,
+    busy: suiteBusy,
+    start: async () => {
+      setSuiteBusy(true);
+      setError('');
+      try {
+        const data = await apiFetch(`/api/streams/${streamId}/suite/open`, {
+          method: 'POST',
+          body: JSON.stringify({ maxGuests: 3, isPublic: false, minTier: 'SUPPORTER' }),
+        });
+        setSuiteOpen(true);
+        setSuiteMaxGuests(data.suite?.maxGuests || 3);
+      } catch (err: any) {
+        console.error('[Suite] Open failed:', err);
+        setError(err?.statusCode ? err.message : "That didn't open. Check your connection and try again.");
+      } finally {
+        setSuiteBusy(false);
+      }
+    },
+    join: async () => {
+      setError('');
+      try {
+        const data = await apiFetch(`/api/streams/${streamId}/suite/join-token`, { method: 'POST' });
+        if (!data.token || !data.wsUrl) throw new Error('No token');
+        const params = new URLSearchParams({ token: data.token, wsUrl: data.wsUrl, room: data.room, role: data.role });
+        // Navigate in same tab — egress keeps stream live for viewers
+        window.location.href = `/suite/${streamId}?${params.toString()}`;
+      } catch (err: any) {
+        console.error('[Suite] Join as host failed:', err);
+        setError(err?.statusCode ? err.message : "Couldn't open the camera room. Try again.");
+      }
+    },
+    close: async () => {
+      setError('');
+      try {
+        await apiFetch(`/api/streams/${streamId}/suite/end`, { method: 'POST' });
+        setSuiteOpen(false);
+      } catch (err: any) {
+        console.error('[Suite] Close failed:', err);
+        setError(err?.statusCode ? err.message : "That didn't close. Try again.");
+      }
+    },
+  };
 
-  const isCreator = user?.role === 'CREATOR' || user?.role === 'ADMIN';
+  const [noLive, setNoLive] = useState(false);
   // The Mac build of the app has no live audio or video. Say so up front.
-  const noLive = typeof window !== 'undefined'
-    && (typeof window.RTCPeerConnection === 'undefined' || !navigator.mediaDevices?.getUserMedia);
+  useEffect(() => {
+    setNoLive(typeof window.RTCPeerConnection === 'undefined' || !navigator.mediaDevices?.getUserMedia);
+  }, []);
+
+  const back = (onPress: () => void) => (
+    <button type="button" onClick={onPress} aria-label="Back" className="top-action flex-none">
+      <ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} />
+    </button>
+  );
+  const head = <Head><title>{step === 'form' || step === 'scheduled' ? 'Schedule a show - Be With Me' : 'Go live - Be With Me'}</title></Head>;
+
+  if (loading || (!user && !loadFailed) || !router.isReady) {
+    return <div className="min-h-screen bg-ground" role="status" aria-label="Loading">{head}</div>;
+  }
+
+  if (loadFailed || !isCreator) {
+    return (
+      <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        {head}
+        <div className="-ml-2.5">{back(() => goBack('/studio'))}</div>
+        <h1 className="t-h1 mt-6">{loadFailed ? "Can't reach Be With Me" : 'Set up your creator page first'}</h1>
+        <p className="mt-2 text-body text-secondary">
+          {loadFailed ? 'Check your connection and try again.' : 'It takes about a minute. Then you can go live or schedule a show.'}
+        </p>
+        {loadFailed ? (
+          <button type="button" onClick={loadMe} className="q-btn q-btn-gold q-btn-lg mt-6 w-full">Try again</button>
+        ) : (
+          <button type="button" data-guide="live-become-creator" onClick={() => router.push('/become-creator')} className="q-btn q-btn-gold q-btn-lg mt-6 w-full">Set up my page</button>
+        )}
+      </main>
+    );
+  }
+
+  // ── A time for later, and what it looks like once booked ──
+  if (step === 'form' || step === 'scheduled') {
+    const leave = () => (step === 'form' && cameFromSetUp ? setStep('preview') : step === 'form' ? goBack('/studio') : goBack('/dashboard'));
+    return (
+      <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 16px)' }}>
+        {head}
+        {step === 'scheduled' && scheduled ? (
+          <BookedShow
+            show={scheduled}
+            onGoLive={() => startOver('preview')}
+            top={<div className="flex items-center gap-1"><span className="-ml-2.5">{back(leave)}</span><p role="status" className="t-h2">It&apos;s booked</p></div>}
+          />
+        ) : (
+          <ScheduleEditor
+            key={asClass ? 'class' : 'show'}
+            leading={back(leave)}
+            startAsClass={asClass}
+            initialTitle={title}
+            initialOptions={cameFromSetUp ? options : undefined}
+            onScheduled={(s) => { setScheduled(s); setStep('scheduled'); window.scrollTo(0, 0); }}
+          />
+        )}
+      </main>
+    );
+  }
+
+  if (step === 'ended') {
+    return (
+      <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground" style={{ paddingBottom: 'calc(var(--tabbar-h) + 16px)' }}>
+        {head}
+        <AfterShow
+          streamId={streamId}
+          creatorId={streamCreatorId}
+          top={<div className="-ml-2.5">{back(() => router.replace('/dashboard'))}</div>}
+          next={following}
+          onSetNext={() => startOver('form')}
+        />
+      </main>
+    );
+  }
+
+  // ── On camera: nothing else on the screen, tab bar included ──
+  return (
+    <div className="fixed inset-0 z-[52] bg-ground">
+      {head}
+      {step === 'preview' ? (
+        <SetUp
+          noLive={noLive}
+          title={title}
+          onTitle={(v) => { setTitle(v); setError(''); }}
+          options={options}
+          onOptions={setOptions}
+          facing={facing}
+          onFacing={setFacing}
+          practised={practised}
+          followers={followers}
+          username={user.username}
+          name={user.displayName || user.username}
+          creating={creating}
+          error={error}
+          onError={setError}
+          onClose={() => goBack('/studio')}
+          onSchedule={() => { setError(''); setCameFromSetUp(true); setStep('form'); window.scrollTo(0, 0); }}
+          onGoLive={goLive}
+        />
+      ) : show && (
+        <BrowserPublisher
+          token={livekitToken}
+          wsUrl={livekitWsUrl}
+          facing={facing}
+          onTracksReady={handleTracksReady}
+          onDisconnect={endStream}
+        >
+          {(pub) => (
+            <HostRoom
+              pub={pub}
+              show={show}
+              live={streamStatus === 'LIVE'}
+              error={error}
+              onRetry={startFailed ? handleTracksReady : undefined}
+              onDismissError={() => setError('')}
+              bookedId={booked?.id ?? null}
+              suite={suite}
+            />
+          )}
+        </BrowserPublisher>
+      )}
+    </div>
+  );
+}
+
+// ─── Set up ──────────────────────────────────────────────────────
+
+interface SetUpProps {
+  noLive: boolean;
+  title: string;
+  onTitle: (v: string) => void;
+  options: ShowOptions;
+  onOptions: (v: ShowOptions) => void;
+  facing: Facing;
+  onFacing: (f: Facing) => void;
+  practised: boolean | null;
+  followers: number | null;
+  username: string;
+  name: string;
+  creating: boolean;
+  error: string;
+  onError: (text: string) => void;
+  onClose: () => void;
+  onSchedule: () => void;
+  onGoLive: () => void;
+}
+
+/** The camera, straight away. Nothing is made on the server until Go live is tapped. */
+function SetUp(p: SetUpProps) {
+  const id = useId();
+  const v = useVisibleHeight();
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const [ready, setReady] = useState(false);
+  const [problem, setProblem] = useState<PreviewProblem | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [checks, setChecks] = useState<PreviewChecks>({ camera: false, mic: false, connection: 'checking' });
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const { share, note } = useShare(() => shareLink(`${p.name} on Be With Me`, `https://bewithme.live/c/${encodeURIComponent(p.username)}`));
+  const blocked = p.noLive || !!problem;
+  const typing = v.keyboard;
+
+  function start() {
+    if (!p.title.trim()) {
+      p.onError('Give your show a title first.');
+      titleRef.current?.focus();
+      return;
+    }
+    p.onGoLive();
+  }
+
+  const close = (
+    <button type="button" onClick={p.onClose} aria-label="Close" className="top-action -ml-2.5 flex-none">
+      <X className="h-[26px] w-[26px]" strokeWidth={1.9} />
+    </button>
+  );
+  // Gold goes to the step that fills the room: a booked night, until they have done a real show.
+  const scheduleFirst = p.practised === false;
+
+  if (blocked) {
+    return (
+      <div className="mx-auto flex h-full max-w-[430px] flex-col overflow-y-auto px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)', paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+        <div>{close}</div>
+        <div className="my-auto py-6">
+          {p.noLive ? (
+            <>
+              <h1 className="t-h1">Going live doesn&apos;t work here</h1>
+              <p className="mt-3 text-body text-secondary" role="status">
+                This version of the app can&apos;t use the camera or microphone. Use your phone, or open bewithme.live in Safari or Chrome.
+              </p>
+            </>
+          ) : problem === 'denied' ? (
+            <>
+              <h1 className="t-h1">Your camera is off for this app</h1>
+              <ol className="mt-4 space-y-3 text-chat">
+                <li>1. Open your phone&apos;s Settings and find Be With Me. In a browser, open the site&apos;s settings from the address bar.</li>
+                <li>2. Turn on Camera and Microphone.</li>
+                <li>3. Come back here and tap Try again.</li>
+              </ol>
+            </>
+          ) : (
+            <>
+              <h1 className="t-h1">{problem === 'missing' ? 'No camera found' : "Your camera didn't start"}</h1>
+              <p className="mt-3 text-body text-secondary">
+                {problem === 'missing' ? 'Connect a camera and a microphone, then try again.' : 'Another app may be using it. Close that app, then try again.'}
+              </p>
+            </>
+          )}
+          <p className="mt-5 text-body text-secondary">You can still schedule a show for later.</p>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          {!p.noLive && (
+            <button type="button" data-guide="live-start" onClick={() => { setProblem(null); setReady(false); setChecks((c) => ({ ...c, camera: false, mic: false })); setAttempt((n) => n + 1); }} className="q-btn q-btn-quiet q-btn-lg flex-1">Try again</button>
+          )}
+          <button type="button" onClick={p.onSchedule} className="q-btn q-btn-gold q-btn-lg flex-1">Schedule a show</button>
+        </div>
+      </div>
+    );
+  }
+
+  const Tick = ({ ok, label, wait }: { ok: boolean; label: string; wait: string }) => (
+    <li className={`flex items-center gap-1.5 text-body ${ok ? 'text-primary' : 'text-tertiary'}`}>
+      {ok ? <Check aria-hidden className="h-[18px] w-[18px] text-[rgb(var(--acc-green))]" strokeWidth={2.4} /> : <Minus aria-hidden className="h-[18px] w-[18px]" strokeWidth={2} />}
+      {label}<span className="sr-only">{ok ? ', ready' : `, ${wait}`}</span>
+    </li>
+  );
 
   return (
-    <Layout>
-      <Head><title>Go Live - Be With Me</title></Head>
-      <div className="max-w-[630px] mx-auto px-4 py-6 pb-24 safe-area-pb">
-        {/* ─── Slim celebration header ─── */}
-        <div className="relative overflow-hidden celebration-canvas rounded-3xl border border-white/10 px-5 py-4 mb-6">
-          <div
-            className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-live/60 via-brand-500/50 to-gold-400/50"
-            aria-hidden
+    <>
+      <Stage
+        mode={typing ? 'keyboard' : 'camera'}
+        largest="camera"
+        focusY={0.4}
+        bottomScrim
+        media={
+          <DevicePreview
+            key={attempt}
+            facing={p.facing}
+            onReady={() => setReady(true)}
+            onProblem={(x) => { setReady(false); setProblem(x); }}
+            onChecks={(c) => setChecks((was) => ({ ...was, ...c }))}
           />
-          <div className="relative z-[2] flex items-center gap-3.5 animate-rise">
-            <div className="w-11 h-11 rounded-full bg-live flex items-center justify-center shadow-glow-live flex-shrink-0">
-              <Radio className="w-5 h-5 text-white" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-extrabold tracking-tight text-2xl text-white leading-[1.05]">
-                Go <span className="text-celebration">live</span>
-              </h1>
-              <p className="text-tertiary text-xs mt-0.5">Your people are waiting</p>
+        }
+        top={
+          <div className="flex items-center justify-between text-[#fff]">
+            {close}
+            <p className="text-body font-semibold">Only you can see this</p>
+            <button type="button" onClick={() => { setReady(false); setChecks((c) => ({ ...c, camera: false })); p.onFacing(p.facing === 'user' ? 'environment' : 'user'); }} aria-label="Switch camera" className="top-action -mr-2.5 flex-none">
+              <SwitchCamera className="h-[26px] w-[26px]" strokeWidth={1.9} />
+            </button>
+          </div>
+        }
+        onPicture={
+          <div className="text-[#fff]">
+            <TitleField
+              value={p.title}
+              onChange={p.onTitle}
+              placeholder="Name your show"
+              inputRef={titleRef}
+              errorId={p.error ? `${id}-e` : undefined}
+              guide={p.title.trim() ? undefined : 'live-title'}
+            />
+            <div className="mt-1.5 flex items-center justify-between gap-3">
+              <span className="text-body">Chat, open to everyone</span>
+              <button type="button" onClick={() => setOptionsOpen(true)} className="-my-1.5 -mr-2 flex min-h-[44px] flex-none items-center gap-2 px-2 text-body font-semibold active:opacity-60">
+                <SlidersHorizontal aria-hidden className="h-[22px] w-[22px]" strokeWidth={1.9} />Options
+              </button>
             </div>
           </div>
-        </div>
-
-        {noLive && (
-          <div className="glass-card border-accent-amber/30 p-4 mb-5 text-sm text-accent-amber font-semibold leading-relaxed" role="status">
-            Going live doesn&apos;t work in this version of the app, because it can&apos;t use the camera or microphone. Use your phone, or open bewithme.live in Safari or Chrome.
-          </div>
-        )}
-        {error && (
-          <div className="bg-live/10 backdrop-blur-xl border border-live/30 text-live px-4 py-3 rounded-2xl text-sm font-medium mb-6">
-            {error}
-          </div>
-        )}
-
-        {/* Not a creator */}
-        {!isCreator && (
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="glass-card p-8 text-center">
-            <Sparkles className="w-12 h-12 text-brand-500 mx-auto mb-4" />
-            <h2 className="text-xl font-extrabold tracking-tight text-white mb-2">Become a creator</h2>
-            <p className="text-tertiary mb-6 text-sm">Set up your creator profile and go live for your people.</p>
-            <button data-guide="live-become-creator" onClick={() => router.push('/become-creator')} className="px-7 min-h-[48px] rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all no-select">Start creator setup</button>
-          </motion.div>
-        )}
-
-        {/* STEP 1: Title form */}
-        {isCreator && step === 'form' && (
-          // noValidate: native validation bubbles get orphaned in the iOS
-          // webview (stuck floating across pages) — all checks are JS-side.
-          <form onSubmit={createStream} noValidate className="glass-card p-6 space-y-5 animate-rise">
-            <CoachMark id="golive-greet">
-              Greet every person by name the second they join — it&apos;s the #1
-              driver of follows and gifts. Your first 10 minutes set the room&apos;s energy.
-            </CoachMark>
-            <div className="bg-gold-400/10 border border-gold-400/20 text-gold-400 px-4 py-3 rounded-2xl text-sm font-medium">
-              Stream straight from your camera. No extra apps needed!
+        }
+        apron={
+          <div className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto pt-3" style={{ paddingBottom: typing ? 10 : 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+            <ul aria-label="Checks" className="flex flex-wrap justify-center gap-x-5 gap-y-1">
+              <Tick ok={checks.camera} label="Camera" wait="starting" />
+              <Tick ok={checks.mic} label="Mic" wait="say something" />
+              <Tick ok={checks.connection === 'ok'} label={checks.connection === 'slow' ? 'Slow connection' : 'Connection'} wait="checking" />
+            </ul>
+            <div className="flex min-h-[28px] items-center justify-center py-1 text-center">
+              {p.error ? (
+                <p id={`${id}-e`} role="alert" className="text-body text-live">{p.error}</p>
+              ) : checks.camera && !checks.mic && !typing ? (
+                <p className="text-body text-secondary">Say something, so we can hear your mic.</p>
+              ) : p.followers === 0 ? (
+                <button type="button" onClick={share} className="relative text-body text-secondary underline decoration-[var(--text-tertiary)] underline-offset-4 before:absolute before:-inset-3 before:content-['']">
+                  {note || 'Send the link to someone before you start.'}
+                </button>
+              ) : p.followers ? (
+                <p className="text-body text-secondary">
+                  {p.followers === 1 ? 'Your 1 follower gets told when you start' : `Your ${p.followers.toLocaleString()} followers get told when you start`}
+                </p>
+              ) : null}
             </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-[0.18em] text-secondary mb-2">Stream title</label>
-              <input type="text" value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={100}
-                data-guide={title.trim() ? undefined : 'live-title'}
-                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-white placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-brand-500/60 focus:border-brand-500/40 transition-colors"
-                placeholder="e.g., Friday night hangout — come vibe" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-[0.18em] text-secondary mb-2">Description (optional)</label>
-              <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={2}
-                className="w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-white placeholder-white/25 focus:outline-none focus:ring-2 focus:ring-brand-500/60 focus:border-brand-500/40 transition-colors resize-none"
-                placeholder="Tell your people what to expect..." />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-[0.18em] text-secondary mb-2">Category</label>
-              <div className="flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1 pb-1">
-                {CATEGORIES.map((c) => (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => setCategory(category === c.id ? '' : c.id)}
-                    className={`flex-shrink-0 min-h-[40px] px-3.5 py-2 rounded-full text-sm font-semibold border transition-all ${
-                      category === c.id
-                        ? 'bg-brand-500/25 border-brand-400/60 text-white shadow-glow'
-                        : 'bg-white/[0.05] border-white/10 text-tertiary'
-                    }`}
-                  >
-                    {c.icon} {c.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
+            <div className="flex gap-2.5">
+              <button type="button" onClick={p.onSchedule} className={`q-btn q-btn-lg flex-1 !px-3 ${scheduleFirst ? 'q-btn-gold' : 'q-btn-quiet'}`}>
+                {scheduleFirst ? 'Schedule a show' : 'Schedule instead'}
+              </button>
               <button
                 type="button"
-                onClick={() => setScheduleLater(v => !v)}
-                className={`w-full min-h-[44px] px-4 py-2.5 rounded-2xl text-sm font-semibold border transition-all flex items-center justify-between ${
-                  scheduleLater
-                    ? 'bg-gold-400/15 border-gold-400/40 text-gold-400'
-                    : 'bg-white/[0.05] border-white/10 text-tertiary'
-                }`}
+                data-guide={p.title.trim() ? 'live-go' : undefined}
+                onClick={start}
+                disabled={!ready && !p.creating}
+                aria-busy={p.creating || undefined}
+                className={`q-btn q-btn-lg flex-1 !px-3 ${p.practised === true ? 'q-btn-gold' : 'q-btn-quiet'}`}
               >
-                <span>📅 Schedule for later{category === 'education' ? ' — teach a class' : ''}</span>
-                <span className="text-xs">{scheduleLater ? 'On' : 'Off'}</span>
-              </button>
-              {scheduleLater && (
-                <>
-                  <input
-                    type="datetime-local"
-                    value={scheduledAt}
-                    onChange={(e) => { setScheduledAt(e.target.value); setError(''); }}
-                    className="mt-2.5 w-full min-h-[48px] px-4 py-3 rounded-2xl bg-white/[0.06] backdrop-blur-xl border border-white/10 text-white focus:outline-none focus:ring-2 focus:ring-gold-400/50 focus:border-gold-400/30 transition-colors [color-scheme:dark]"
-                  />
-                  {/* A standing show is the retention loop — set it up once. */}
-                  <button
-                    type="button"
-                    onClick={() => setRepeatWeekly(v => !v)}
-                    className={`mt-2.5 w-full min-h-[44px] px-4 py-2.5 rounded-2xl text-sm font-semibold border transition-all flex items-center justify-between ${
-                      repeatWeekly
-                        ? 'bg-brand-500/15 border-brand-400/40 text-brand-300'
-                        : 'bg-white/[0.05] border-white/10 text-tertiary'
-                    }`}
-                  >
-                    <span>🔁 Repeat every week{scheduledAt ? ` (${new Date(scheduledAt).toLocaleDateString(undefined, { weekday: 'long' })}s)` : ''}</span>
-                    <span className="text-xs">{repeatWeekly ? 'On' : 'Off'}</span>
-                  </button>
-                  {repeatWeekly && (
-                    <p className="mt-1.5 text-tertiary text-[11px] px-1">
-                      Your show reschedules itself every week — fans who tap &ldquo;I&apos;m going&rdquo; stay on the list.
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-            <button type="submit" disabled={creating || !title.trim() || (scheduleLater && !scheduledAt)}
-              data-guide={title.trim() ? 'live-start' : undefined}
-              className="w-full min-h-[48px] py-3 rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all disabled:opacity-50 no-select">
-              {creating ? (scheduleLater ? 'Scheduling...' : 'Setting up...') : scheduleLater ? (category === 'education' ? 'Schedule class' : 'Schedule stream') : 'Set up camera'}
-            </button>
-          </form>
-        )}
-
-        {/* STEP 1b: Scheduled confirmation */}
-        {isCreator && step === 'scheduled' && (
-          <div className="glass-card p-8 text-center animate-rise">
-            <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-gold-400/15 border border-gold-400/30 flex items-center justify-center shadow-gold-sm">
-              <span className="text-2xl">📅</span>
-            </div>
-            <p className="text-white text-xl font-extrabold tracking-tight mb-1">
-              {category === 'education' ? 'Class scheduled!' : 'Stream scheduled!'}
-            </p>
-            <p className="text-tertiary text-sm mb-1">{streamTitle}</p>
-            <p className="text-tertiary text-sm mb-6">
-              {scheduledAt && new Date(scheduledAt).toLocaleString(undefined, { weekday: 'long', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
-            </p>
-            <div className="space-y-2.5 max-w-xs mx-auto">
-              <button
-                onClick={async () => {
-                  // Always the landing page — the raw stream room is a dead
-                  // end until the stream is actually live.
-                  const url = `https://bewithme.live/class/${streamId}`;
-                  if (typeof navigator.share === 'function') {
-                    try { await navigator.share({ title: streamTitle, url }); return; } catch {}
-                  }
-                  try { await navigator.clipboard.writeText(url); } catch {}
-                }}
-                className="w-full min-h-[48px] py-3 rounded-full gradient-celebration text-white text-sm font-bold shadow-glow hover:brightness-110 transition-all no-select"
-              >
-                Share the link
-              </button>
-              <button
-                onClick={() => { setStep('form'); setTitle(''); setDescription(''); setScheduledAt(''); setStreamId(''); }}
-                className="w-full min-h-[44px] py-2.5 rounded-full bg-white/[0.05] border border-white/10 text-secondary text-sm font-semibold hover:text-white transition-colors no-select"
-              >
-                Schedule another
-              </button>
-            </div>
-            <p className="text-decorative text-xs mt-5">
-              When it&apos;s time, come back here and go live — your{' '}
-              {category === 'education' ? 'class' : 'stream'} is already on the calendar.
-            </p>
-          </div>
-        )}
-
-        {/* STEP 2: Camera preview */}
-        {isCreator && step === 'preview' && (
-          <div className="space-y-5 animate-rise">
-            <div className="glass-card border-accent-amber/25 p-4 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-accent-amber/15 border border-accent-amber/25 flex items-center justify-center flex-shrink-0">
-                <Radio className="w-4 h-4 text-accent-amber" />
-              </div>
-              <p className="text-accent-amber text-sm font-semibold">Check your camera and mic before going live</p>
-            </div>
-            <DevicePreview onReady={() => setPreviewReady(true)} onError={(msg) => setError(msg)} />
-            <InviteToRoomCard streamId={streamId} title={streamTitle} mode="preview" />
-            <div className="flex gap-3">
-              <button onClick={resetForm} className="flex-1 min-h-[48px] py-2.5 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-semibold hover:bg-white/10 transition-colors">Back</button>
-              <button onClick={goLive} disabled={!previewReady} data-guide="live-go"
-                className="flex-[2] min-h-[48px] py-3 rounded-full bg-live text-white text-sm font-bold shadow-glow-live hover:brightness-110 transition-all disabled:opacity-50 disabled:shadow-none no-select">
-                Go live now
+                {p.creating ? 'Opening' : 'Go live'}
               </button>
             </div>
           </div>
-        )}
-
-        {/* STEP 3: Broadcasting */}
-        {isCreator && step === 'live' && (
-          <div className="space-y-5">
-            {/* Wrap video + overlays together so the overlays' absolute
-                positioning lands on the actual video rectangle, not the
-                whole page. Streamer now sees the same gift + heart
-                animations their viewers see. */}
-            <div className="relative">
-              <BrowserPublisher
-                token={livekitToken}
-                wsUrl={livekitWsUrl}
-                streamTitle={streamTitle}
-                onTracksReady={handleTracksReady}
-                onDisconnect={endStream}
-              />
-              {streamStatus === 'LIVE' && streamId && (
-                <>
-                  <GiftAnimationOverlay streamId={streamId} />
-                  {/* The broadcaster's own money feedback — gifts as dollars */}
-                  <MoneyMomentLayer streamId={streamId} />
-                  <HeartTapOverlay streamId={streamId} />
-                </>
-              )}
-            </div>
-
-            {streamStatus === 'LIVE' && (
-              <>
-                {/* Floating toast stack + inline panel for realtime viewer joins */}
-                <ViewerJoinNotifier streamId={streamId} />
-
-                <InviteToRoomCard streamId={streamId} title={streamTitle} />
-
-                {/* Room chat: the broadcaster could not see or answer chat
-                    from this screen, only from the viewer page. */}
-                <div className="flex h-72 flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/[0.04]">
-                  <ChatOverlay streamId={streamId} sidebar />
-                </div>
-
-                <LiveStreamMetrics streamId={streamId} />
-
-                <RecentJoinsPanel streamId={streamId} />
-
-                {/* ─── Money Moment Prompts ─── */}
-                <MoneyMomentPrompts streamId={streamId} />
-
-                {/* ─── Suite Controls ─── */}
-                {!suiteOpen ? (
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    onClick={async () => {
-                      try {
-                        const t = localStorage.getItem('token');
-                        const res = await fetch(`${API_URL}/api/streams/${streamId}/suite/open`, {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-                          body: JSON.stringify({ maxGuests: 3, isPublic: false, minTier: 'SUPPORTER' }),
-                        });
-                        const data = await res.json();
-                        if (res.ok) {
-                          setSuiteOpen(true);
-                          setSuiteMaxGuests(data.suite?.maxGuests || 3);
-                          setShowSuiteCandidates(true);
-                        } else {
-                          setError(data.error?.message || 'Failed to open Suite');
-                        }
-                      } catch (err: any) {
-                        console.error('[Suite] Open failed:', err);
-                        setError(`Failed to open Suite: ${err.message || 'network error'}`);
-                      }
-                    }}
-                    className="w-full py-3 rounded-xl bg-gradient-to-r from-gold-400/20 to-brand-500/20 border border-gold-400/30 text-white text-sm font-bold flex items-center justify-center gap-2 hover:from-gold-400/30 hover:to-brand-500/30 transition-all"
-                  >
-                    <Video className="w-4 h-4 text-gold-400" /> Open Be With Me Suite
-                  </motion.button>
-                ) : (
-                  <div className="rounded-2xl bg-gold-400/10 border border-gold-400/20 p-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <div className="flex items-center gap-2">
-                        <Crown className="w-4 h-4 text-gold-400" />
-                        <span className="text-gold-300 text-xs font-bold">Suite Active</span>
-                      </div>
-                      <button
-                        onClick={() => setShowSuiteCandidates(!showSuiteCandidates)}
-                        className="text-gold-400 text-[11px] font-medium"
-                      >
-                        {showSuiteCandidates ? 'Hide' : 'Show'} Candidates
-                      </button>
-                    </div>
-                    {showSuiteCandidates && (
-                      <SuiteCandidateList
-                        streamId={streamId}
-                        maxGuests={suiteMaxGuests}
-                        onInvitesSent={async (ids) => {
-                          setShowSuiteCandidates(false);
-                          // Auto-join Suite as host after sending invites
-                          try {
-                            const t = localStorage.getItem('token');
-                            const res = await fetch(`${API_URL}/api/streams/${streamId}/suite/join-token`, {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-                            });
-                            const data = await res.json();
-                            if (data.token && data.wsUrl) {
-                              const params = new URLSearchParams({
-                                token: data.token,
-                                wsUrl: data.wsUrl,
-                                room: data.room,
-                                role: data.role,
-                              });
-                              // Navigate in same tab — egress keeps stream live for viewers
-                              window.location.href = `/suite/${streamId}?${params.toString()}`;
-                            } else {
-                              setError(data.error?.message || 'Failed to get Suite token');
-                            }
-                          } catch (err: any) {
-                            console.error('[Suite] Auto-join after invite failed:', err);
-                            setError(`Failed to join Suite: ${err.message || 'network error'}`);
-                          }
-                        }}
-                      />
-                    )}
-                    <div className="flex gap-2 mt-3">
-                      <button
-                        onClick={async () => {
-                          try {
-                            const t = localStorage.getItem('token');
-                            const res = await fetch(`${API_URL}/api/streams/${streamId}/suite/join-token`, {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-                            });
-                            const data = await res.json();
-                            if (data.token && data.wsUrl) {
-                              const params = new URLSearchParams({
-                                token: data.token,
-                                wsUrl: data.wsUrl,
-                                room: data.room,
-                                role: data.role,
-                              });
-                              // Navigate in same tab — egress keeps stream live for viewers
-                              window.location.href = `/suite/${streamId}?${params.toString()}`;
-                            } else {
-                              setError(data.error?.message || 'Failed to get Suite token');
-                            }
-                          } catch (err: any) {
-                            console.error('[Suite] Join as host failed:', err);
-                            setError(`Failed to join Suite: ${err.message || 'network error'}`);
-                          }
-                        }}
-                        className="flex-1 py-2 rounded-lg bg-gold-400/20 text-gold-300 text-xs font-bold flex items-center justify-center gap-1.5"
-                      >
-                        <Video className="w-3.5 h-3.5" /> Join Suite as Host
-                      </button>
-                      <button
-                        onClick={async () => {
-                          if (!confirm('Close the Suite? Guests will be disconnected. Your stream will continue.')) return;
-                          try {
-                            const t = localStorage.getItem('token');
-                            await fetch(`${API_URL}/api/streams/${streamId}/suite/end`, {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-                            });
-                            setSuiteOpen(false);
-                            setShowSuiteCandidates(false);
-                          } catch (err: any) {
-                            console.error('[Suite] Close failed:', err);
-                            setError(`Failed to close Suite: ${err.message || 'network error'}`);
-                          }
-                        }}
-                        className="py-2 px-3 rounded-lg bg-red-500/10 border border-red-500/20 text-red-400 text-xs font-bold"
-                      >
-                        Close Suite
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                <button onClick={() => window.open(`/stream/${streamId}`, '_blank')}
-                  className="w-full py-2.5 rounded-xl bg-white/10 text-white text-sm font-semibold text-center inline-flex items-center justify-center gap-1">
-                  View as Viewer <ExternalLink className="w-3.5 h-3.5" />
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        {/* STEP 4: Ended — with post-stream summary. A room nobody reached is
-            not congratulated; it gets the one move that fills the next one. */}
-        {isCreator && step === 'ended' && (
-          <div className="space-y-4 animate-rise">
-            {endedPeak === 0 ? (
-              <div className="glass-card border-gold-400/25 p-6 text-center">
-                <h2 className="text-lg font-extrabold tracking-tight text-white mb-1">Quiet room this time</h2>
-                <p className="text-secondary text-sm leading-relaxed">
-                  Every creator&apos;s first rooms start quiet. Rooms fill when people know the time:
-                  schedule your next show, then share the link before you start.
-                </p>
-              </div>
-            ) : (
-              <div className="glass-card celebration-canvas p-6 text-center">
-                <PartyPopper className="w-10 h-10 text-brand-500 mx-auto mb-3" />
-                <h2 className="text-lg font-extrabold tracking-tight text-white mb-1">That&apos;s a wrap</h2>
-                <p className="text-tertiary text-sm mb-4">Here&apos;s how it went</p>
-              </div>
-            )}
-            {streamId && (
-              <>
-                <PostStreamSummaryCard creatorId={streamCreatorId} streamId={streamId} onLoaded={onSummaryLoaded} />
-                {endedPeak !== 0 && <EarningsBreakdown streamId={streamId} creatorId={streamCreatorId} />}
-              </>
-            )}
-            <button
-              onClick={() => { resetForm(); setScheduleLater(true); }}
-              className="w-full min-h-[48px] py-3 rounded-full bg-gold-400 text-black text-sm font-bold no-select"
-            >
-              Schedule my next show
-            </button>
-            <div className="flex gap-3">
-              <button onClick={resetForm} className="flex-1 min-h-[48px] py-3 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-semibold hover:bg-white/10 transition-colors no-select">Go live again</button>
-              <button onClick={() => router.push('/dashboard/earnings')} className="flex-1 min-h-[48px] py-3 rounded-full bg-white/[0.06] backdrop-blur-xl border border-white/12 text-primary text-sm font-medium hover:bg-white/10 transition-colors">Earnings</button>
-            </div>
-          </div>
-        )}
-      </div>
-    </Layout>
+        }
+      />
+      <ShowOptionsSheet open={optionsOpen} onClose={() => setOptionsOpen(false)} value={p.options} onChange={p.onOptions} />
+    </>
   );
 }

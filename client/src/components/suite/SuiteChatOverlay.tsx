@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Send, MessageCircle, ChevronUp, ChevronDown } from 'lucide-react';
+import { ArrowUp, ChevronDown } from 'lucide-react';
 import { io as ioClient, Socket } from 'socket.io-client';
 import { haptic } from '@/utils/native';
+import { Face } from '@/components/ui/Face';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -58,7 +58,7 @@ export function SuiteChatOverlay({ suiteId }: SuiteChatOverlayProps) {
         userId: 'system',
         displayName: 'System',
         suiteRole: 'guest' as const,
-        content: `${data.displayName} joined the Suite`,
+        content: `${data.displayName} joined`,
         timestamp: new Date().toISOString(),
       }]);
     });
@@ -69,7 +69,7 @@ export function SuiteChatOverlay({ suiteId }: SuiteChatOverlayProps) {
         userId: 'system',
         displayName: 'System',
         suiteRole: 'guest' as const,
-        content: `A guest ${data.reason === 'removed' ? 'was removed' : 'left'} the Suite`,
+        content: `A guest ${data.reason === 'removed' ? 'was removed' : 'left'}`,
         timestamp: new Date().toISOString(),
       }]);
     });
@@ -105,104 +105,62 @@ export function SuiteChatOverlay({ suiteId }: SuiteChatOverlayProps) {
     setInput('');
   }, [input, suiteId]);
 
-  return (
-    <div className="absolute bottom-20 left-0 right-0 z-20 px-3 pointer-events-none">
-      <div className="pointer-events-auto">
-        {/* Toggle button */}
-        <button
-          onClick={() => { setExpanded(!expanded); haptic('light'); }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/40 backdrop-blur-md border border-white/10 mb-2"
-        >
-          <MessageCircle className="w-3 h-3 text-secondary" />
-          <span className="text-secondary text-[11px] font-medium">Suite Chat</span>
-          {messages.length > 0 && (
-            <span className="w-4 h-4 rounded-full bg-violet-500 text-[11px] font-bold text-white flex items-center justify-center">
-              {Math.min(messages.length, 99)}
-            </span>
-          )}
-          {expanded ? <ChevronDown className="w-3 h-3 text-tertiary" /> : <ChevronUp className="w-3 h-3 text-tertiary" />}
-        </button>
-
-        <AnimatePresence>
-          {expanded && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              className="overflow-hidden"
-            >
-              <div className="bg-black/50 backdrop-blur-xl rounded-2xl border border-white/10 overflow-hidden">
-                {/* Messages */}
-                <div ref={scrollRef} className="max-h-[200px] overflow-y-auto p-3 space-y-1.5">
-                  {messages.length === 0 && (
-                    <p className="text-white/20 text-[11px] text-center py-4">No messages yet</p>
-                  )}
-                  {messages.map(msg => (
-                    <div key={msg.id}>
-                      {msg.userId === 'system' ? (
-                        <p className="text-decorative text-[11px] italic">{msg.content}</p>
-                      ) : (
-                        <div className="flex items-start gap-1.5">
-                          {msg.avatarUrl && (
-                            <img src={msg.avatarUrl} alt="" className="w-4 h-4 rounded-full mt-0.5 flex-shrink-0" />
-                          )}
-                          <div className="min-w-0">
-                            <span className={`text-[11px] font-bold ${msg.suiteRole === 'host' ? 'text-violet-400' : 'text-secondary'}`}>
-                              {msg.displayName}
-                            </span>
-                            {msg.suiteRole === 'host' && (
-                              <span className="ml-1 px-1 py-0 rounded text-[11px] font-bold bg-violet-500/20 text-violet-400">HOST</span>
-                            )}
-                            <span className="text-primary text-[11px] ml-1">{msg.content}</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Input */}
-                <div className="flex gap-2 p-2 border-t border-white/5">
-                  <input
-                    type="text"
-                    value={input}
-                    onChange={e => setInput(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && sendMessage()}
-                    placeholder="Message the Suite..."
-                    maxLength={300}
-                    className="flex-1 bg-white/5 text-white placeholder-white/20 rounded-full px-3 py-1.5 text-[11px]
-                               focus:outline-none focus:ring-1 focus:ring-violet-500/50"
-                  />
-                  <motion.button
-                    whileTap={{ scale: 0.9 }}
-                    onClick={sendMessage}
-                    className="w-7 h-7 rounded-full bg-violet-500 flex items-center justify-center flex-shrink-0"
-                  >
-                    <Send className="w-3 h-3 text-white" />
-                  </motion.button>
-                </div>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Peek: show last message when collapsed */}
-        {!expanded && messages.length > 0 && (
-          <motion.div
-            key={messages[messages.length - 1].id}
-            initial={{ opacity: 0, y: 5 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-black/30 backdrop-blur-sm rounded-xl px-3 py-1.5 max-w-[80%]"
-          >
-            <span className={`text-[11px] font-bold ${messages[messages.length - 1].suiteRole === 'host' ? 'text-violet-400' : 'text-tertiary'}`}>
-              {messages[messages.length - 1].displayName}
-            </span>
-            <span className="text-primary text-[11px] ml-1">
-              {messages[messages.length - 1].content}
-            </span>
-          </motion.div>
-        )}
+  const last = messages[messages.length - 1];
+  const line = (msg: SuiteChatMessage) =>
+    msg.userId === 'system' ? (
+      <p className="text-body text-tertiary">{msg.content}</p>
+    ) : (
+      <div className="flex items-start gap-3 text-chat">
+        <Face name={msg.displayName} src={msg.avatarUrl} size={28} className="-mt-[3px]" />
+        <p className="min-w-0 flex-1 break-words text-secondary">
+          <span className="font-[650] text-primary">{msg.displayName}</span>
+          {msg.suiteRole === 'host' && <span className="ml-1.5 text-label text-tertiary">Host</span>} {msg.content}
+        </p>
       </div>
+    );
+
+  if (!expanded) {
+    return (
+      <button
+        type="button"
+        onClick={() => { setExpanded(true); haptic('light'); }}
+        aria-label="Open the chat"
+        className="mx-4 mt-3 block min-h-[44px] flex-none text-left active:opacity-60"
+      >
+        {last
+          ? <span className="block truncate text-chat text-secondary">{last.userId !== 'system' && <span className="mr-1.5 font-[650] text-primary">{last.displayName}</span>}{last.content}</span>
+          : <span className="text-body text-secondary">Chat with the people on camera</span>}
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex-none px-4 pt-1">
+      <div className="flex items-center justify-between">
+        <h2 className="t-name">Chat</h2>
+        <button type="button" onClick={() => { setExpanded(false); haptic('light'); }} aria-label="Close the chat" className="top-action -mr-2.5">
+          <ChevronDown aria-hidden className="h-6 w-6" strokeWidth={1.9} />
+        </button>
+      </div>
+      <div ref={scrollRef} role="log" aria-label="Chat" className="scrollbar-hide h-[148px] space-y-2.5 overflow-y-auto overscroll-contain">
+        {messages.length === 0 && <p className="text-body text-secondary">Nobody has written yet.</p>}
+        {messages.map((msg) => <div key={msg.id}>{line(msg)}</div>)}
+      </div>
+      <form onSubmit={(e) => { e.preventDefault(); sendMessage(); }} className="mt-2 flex gap-2.5">
+        <input
+          type="text"
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          placeholder={connected ? 'Say something' : 'Connecting'}
+          aria-label="Message"
+          maxLength={300}
+          enterKeyHint="send"
+          className="h-12 min-w-0 flex-1 rounded-full bg-ink-800 px-[18px] text-chat text-primary placeholder:text-tertiary focus:outline-none"
+        />
+        <button type="submit" disabled={!input.trim()} aria-label="Send" className="flex h-12 w-12 flex-none items-center justify-center rounded-full bg-gold-400 text-[color:var(--on-gold)] active:opacity-60 disabled:bg-ink-800 disabled:text-tertiary">
+          <ArrowUp aria-hidden className="h-6 w-6" strokeWidth={2.2} />
+        </button>
+      </form>
     </div>
   );
 }

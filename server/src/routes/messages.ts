@@ -4,6 +4,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { sendDirectMessage } from '../services/directMessages';
+import { getBlockedUserIds } from '../utils/moderation';
 
 export const messageRouter = Router();
 
@@ -11,15 +12,17 @@ export const messageRouter = Router();
 messageRouter.get('/', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.userId;
+    const blocked = [...(await getBlockedUserIds(userId))];
     const conversations = await prisma.conversation.findMany({
       where: {
-        OR: [{ user1Id: userId }, { user2Id: userId }],
+        OR: [{ user1Id: userId, user2Id: { notIn: blocked } }, { user2Id: userId, user1Id: { notIn: blocked } }],
         messages: { some: {} }, // exclude conversations with zero messages
       },
       orderBy: { lastAt: 'desc' },
       include: {
         user1: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
         user2: { select: { id: true, username: true, displayName: true, avatarUrl: true } },
+        messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { senderId: true } },
       },
     });
 
@@ -30,7 +33,7 @@ messageRouter.get('/', authenticate, async (req: Request, res: Response, next: N
           where: { conversationId: conv.id, read: false, senderId: { not: userId } },
         });
         const otherUser = conv.user1Id === userId ? conv.user2 : conv.user1;
-        return { id: conv.id, otherUser, lastMessage: conv.lastMessage, lastAt: conv.lastAt, unreadCount };
+        return { id: conv.id, otherUser, lastMessage: conv.lastMessage, lastAt: conv.lastAt, lastSenderId: conv.messages[0]?.senderId ?? null, unreadCount };
       })
     );
 
@@ -51,12 +54,13 @@ messageRouter.get('/:conversationId', authenticate, async (req: Request, res: Re
       throw new AppError(404, 'Conversation not found');
     }
 
-    const messages = await prisma.directMessage.findMany({
+    // The newest 100, handed over oldest first.
+    const messages = (await prisma.directMessage.findMany({
       where: { conversationId: req.params.conversationId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       take: 100,
       include: { sender: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
-    });
+    })).reverse();
 
     // The other participant, from the conversation row itself — the client
     // must not have to infer the recipient from the message list (a thread
@@ -123,6 +127,8 @@ messageRouter.post('/send', authenticate, async (req: Request, res: Response, ne
     const recipient = await prisma.user.findUnique({ where: { id: recipientId }, select: { id: true } });
     if (!recipient) throw new AppError(404, 'Recipient not found');
 
+    if ((await getBlockedUserIds(userId)).has(recipientId)) throw new AppError(403, "You can't message this person");
+
     const { conv, message } = await sendDirectMessage({ senderId: userId, recipientId, content });
 
     res.status(201).json({ message, conversationId: conv.id });
@@ -135,8 +141,9 @@ messageRouter.post('/send', authenticate, async (req: Request, res: Response, ne
 messageRouter.get('/unread/count', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.userId;
+    const blocked = [...(await getBlockedUserIds(userId))];
     const convs = await prisma.conversation.findMany({
-      where: { OR: [{ user1Id: userId }, { user2Id: userId }] },
+      where: { OR: [{ user1Id: userId, user2Id: { notIn: blocked } }, { user2Id: userId, user1Id: { notIn: blocked } }] },
       select: { id: true },
     });
     const count = await prisma.directMessage.count({

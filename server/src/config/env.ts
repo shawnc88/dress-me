@@ -36,6 +36,7 @@ const envSchema = z.object({
 
   // Stripe (optional until configured)
   STRIPE_SECRET_KEY: pastedSecret('STRIPE_SECRET_KEY'),
+  // One signing secret per endpoint, comma-separated — see stripeWebhookSecrets().
   STRIPE_WEBHOOK_SECRET: pastedSecret('STRIPE_WEBHOOK_SECRET'),
 
   // Fraction of gross Apple remits to us. Flip to 0.85 the day Small
@@ -81,9 +82,18 @@ const envSchema = z.object({
   // Where user reports/blocks are sent for developer review (App Store Guideline 1.2).
   MODERATION_ALERT_EMAIL: z.string().default('safety@bewithme.live'),
 
-  // iOS bundle ID — when set, Apple IAP webhook rejects transactions from
-  // other apps as a defense against cross-app transaction replay.
-  IOS_BUNDLE_ID: z.string().optional(),
+  // iOS bundle ID — Apple purchases made in any other app are refused.
+  IOS_BUNDLE_ID: z
+    .string()
+    .optional()
+    .transform((raw) => raw?.trim() || 'me.bewithmeapp.app'),
+  // App Review and TestFlight buy in Apple's sandbox against production. Only
+  // these usernames (comma list, exact case) may use those purchases there.
+  // Listed names cannot be registered; create the account before adding it.
+  APPLE_SANDBOX_USERNAMES: z
+    .string()
+    .default('ava_live,appreviewer')
+    .transform((raw) => raw.split(',').map((name) => name.trim()).filter(Boolean)),
 
   // ─── Be With Me Plus ───────────────────────────────────────────────
   // PLUS_SALES_ENABLED is the kill switch: anything but the literal
@@ -97,7 +107,14 @@ const envSchema = z.object({
   PLUS_DROP_THREADS: z.coerce.number().int().min(0).default(500),
   // Off-live gifts are withdrawable only after this hold (anti-laundering).
   OFFLIVE_HOLD_DAYS: z.coerce.number().int().min(0).default(14),
+  // Same hold for gifts sent in a live room or by a club pool.
+  LIVE_HOLD_DAYS: z.coerce.number().int().min(0).default(14),
 });
 
 export const env = envSchema.parse(process.env);
 export type Env = z.infer<typeof envSchema>;
+
+/** Every configured Stripe signing secret; a webhook tries each in turn. */
+export function stripeWebhookSecrets(raw = env.STRIPE_WEBHOOK_SECRET): string[] {
+  return (raw ?? '').split(',').map((secret) => secret.trim()).filter(Boolean);
+}

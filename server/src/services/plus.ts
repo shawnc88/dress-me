@@ -2,7 +2,20 @@ import Stripe from 'stripe';
 import { prisma } from '../utils/prisma';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
+import type { Prisma } from '@prisma/client';
 import { createNotification } from './notifications';
+import type { VerifiedAppleTransaction } from './appleIap';
+import { plusLock, settleEntitlements } from './entitlements';
+import { applePaymentKey, buyerLock, lockKey, type PaymentProvider, type Tx } from './paymentLedger';
+import {
+  invoicePaymentKey,
+  invoicePeriod,
+  invoiceSubscriptionId,
+  invoiceSubscriptionMetadata,
+  sessionIsPaid,
+  stripeId,
+  subscriptionPeriodEnd,
+} from './stripeShapes';
 import { spendLevel } from './viewerFlair';
 
 // ─── Be With Me Plus — the platform membership ────────────────────────────
@@ -322,9 +335,9 @@ export async function ensurePlusPrices(stripe: Stripe): Promise<{ monthly: strin
 
 // ─── The monthly Threads drop ─────────────────────────────────────────────
 
-/** `${provider}:${periodStartISO.slice(0,10)}` — stable across webhook retries. */
-export function stripeDropPeriodKey(periodStartUnixSeconds: number): string {
-  return `stripe:${new Date(periodStartUnixSeconds * 1000).toISOString().slice(0, 10)}`;
+/** One drop per paid invoice — stable across webhook retries, and new when someone joins again the same day. */
+export function stripeDropPeriodKey(invoiceId: string): string {
+  return `stripe:${invoiceId}`;
 }
 
 export function applePlusDropPeriodKey(originalTransactionId: string, expiresDate?: number | null): string {
@@ -357,16 +370,27 @@ export async function grantPlusDrop(
   userId: string,
   periodKey: string,
   reason = 'plus_monthly',
+  /** What paid for it, so a refund can take it back. No total = checked at the next refund event. */
+  payment?: { key: string; totalCents?: number | null; environment?: string | null },
 ): Promise<DropResult> {
   if (!userId || !periodKey) return { granted: false, duplicate: false, threads: 0, balance: 0 };
 
   let balance = 0;
   try {
     balance = await prisma.$transaction(async (tx) => {
+      if (payment) {
+        // The order a refund takes them in.
+        await lockKey(tx, `payment:${payment.key}`);
+        await lockKey(tx, plusLock(userId));
+        await lockKey(tx, buyerLock(userId));
+      }
       // The unique constraint — not a SELECT — is what makes this safe under
       // concurrent webhook deliveries.
       await tx.threadDrop.create({
-        data: { userId, threads: PLUS_DROP_THREADS, reason, periodKey },
+        data: {
+          userId, threads: PLUS_DROP_THREADS, reason, periodKey,
+          ...(payment ? { paymentKey: payment.key, environment: payment.environment } : {}),
+        },
       });
       const user = await tx.user.update({
         where: { id: userId },
@@ -377,6 +401,14 @@ export async function grantPlusDrop(
         where: { userId },
         data: { lastDropAt: new Date() },
       });
+      // The refund may have been reported first.
+      if (payment && payment.totalCents != null) {
+        const { found } = await settleEntitlements(tx, payment.key, payment.totalCents);
+        if (found) {
+          const settled = await tx.user.findUnique({ where: { id: userId }, select: { threadBalance: true } });
+          return settled?.threadBalance ?? 0;
+        }
+      }
       return user.threadBalance;
     });
   } catch (err: any) {
@@ -560,19 +592,57 @@ function mapStripePlusStatus(stripeStatus: string): 'ACTIVE' | 'PAST_DUE' | 'CAN
 interface PlusUpsert {
   userId: string;
   status: 'ACTIVE' | 'PAST_DUE' | 'CANCELED' | 'TRIALING' | 'INCOMPLETE';
-  provider: 'STRIPE' | 'APPLE_IAP';
+  provider: PaymentProvider;
   providerSubscriptionId?: string | null;
   stripeCustomerId?: string | null;
   currentPeriodEnd?: Date | null;
   cancelAtPeriodEnd?: boolean;
   billingInterval?: 'month' | 'year' | null;
+  /** Set only when this write is a confirmed payment; null = paid, but with no key to find it by. */
+  paymentKey?: string | null;
+  /** Apple only: when it was bought. Orders plan changes, which can shorten the period. */
+  purchasedAt?: Date;
+  environment?: string;
 }
 
-/** Write the Plus entitlement row. userId is @unique, so this is an upsert. */
-export async function upsertPlusSubscription(data: PlusUpsert) {
+/**
+ * Write the Plus entitlement row. userId is @unique, so this is an upsert.
+ * Events arrive late and repeated, so a write that a newer one has already
+ * overtaken is dropped, and gifted months stacked on top are never shortened.
+ */
+export async function upsertPlusSubscription(tx: Tx, data: PlusUpsert): Promise<void> {
+  await lockKey(tx, plusLock(data.userId));
+  const row = await tx.subscription.findUnique({ where: { userId: data.userId } });
+  const live = plusIsLive(row);
+  const liveStatus = data.status === 'ACTIVE' || data.status === 'TRIALING';
+  const paid = data.paymentKey !== undefined;
+  const sameSub = !!row?.providerSubscriptionId && row.providerSubscriptionId === data.providerSubscriptionId;
+  const end = data.currentPeriodEnd ?? null;
+  const endsLater = !!row?.currentPeriodEnd && !!end && row.currentPeriodEnd > end;
+  const gifted = live && row?.source === 'GIFT' && !!row.currentPeriodEnd && row.currentPeriodEnd.getTime() > Date.now();
+
+  // Another subscription ending, or the paid part under a gift, ends nothing here.
+  if (!liveStatus && live && ((row?.providerSubscriptionId && !sameSub) || gifted)) return;
+  // Where Apple dated both purchases that settles it: a move from the yearly
+  // plan to the monthly one ends sooner but is the newer purchase.
+  const newness = sameSub && paid && row?.lastPurchaseAt && data.purchasedAt
+    ? data.purchasedAt.getTime() - row.lastPurchaseAt.getTime()
+    : 0;
+  if (newness < 0) return;
+  if (paid && !gifted) {
+    if (live && endsLater && newness === 0) return;
+    // Stripe never revives a deleted subscription, so a late invoice must not either.
+    if (
+      data.provider === 'STRIPE' && sameSub && row?.status === 'CANCELED' && !row.revokedAt &&
+      row.currentPeriodEnd && end && row.currentPeriodEnd >= end
+    ) return;
+  }
+
+  const keepGift = liveStatus && gifted && (!end || endsLater);
   const shared: Record<string, unknown> = {
     tier: 'PLUS',
-    status: data.status,
+    // Ended by a refund: only a new payment brings it back.
+    status: sameSub && row?.revokedAt && !paid ? row.status : data.status,
     provider: data.provider,
   };
   if (data.providerSubscriptionId !== undefined) {
@@ -580,50 +650,88 @@ export async function upsertPlusSubscription(data: PlusUpsert) {
     if (data.provider === 'STRIPE') shared.stripeSubId = data.providerSubscriptionId;
   }
   if (data.stripeCustomerId !== undefined) shared.stripeCustomerId = data.stripeCustomerId;
-  if (data.currentPeriodEnd !== undefined) shared.currentPeriodEnd = data.currentPeriodEnd;
+  if (data.currentPeriodEnd !== undefined && !keepGift) shared.currentPeriodEnd = data.currentPeriodEnd;
   if (data.cancelAtPeriodEnd !== undefined) shared.cancelAtPeriodEnd = data.cancelAtPeriodEnd;
   if (data.billingInterval !== undefined) shared.billingInterval = data.billingInterval;
+  if (data.environment !== undefined) shared.environment = data.environment;
+  if (paid) {
+    shared.lastPaymentKey = data.paymentKey;
+    shared.lastPurchaseAt = data.purchasedAt ?? null;
+    shared.revokedAt = null;
+    if (!keepGift) {
+      shared.source = 'SELF';
+      shared.grantedById = null;
+    }
+  }
 
-  const row = await prisma.subscription.upsert({
+  await tx.subscription.upsert({
     where: { userId: data.userId },
     update: shared as any,
     create: { userId: data.userId, ...(shared as any) },
   });
-  invalidatePlus(data.userId);
-  return row;
 }
 
-/** Period start of a subscription invoice, in unix seconds. */
-function invoicePeriodStart(invoice: any): number {
-  return invoice?.lines?.data?.[0]?.period?.start ?? invoice?.period_start ?? Math.floor(Date.now() / 1000);
+/** Nothing can be delivered to a deleted account, and a retry will not change that. */
+async function memberExists(userId: string, what: string): Promise<boolean> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true } });
+  if (!user) logger.error(`Plus ${what}: account ${userId} no longer exists`);
+  return !!user;
 }
 
-function invoicePeriodEnd(invoice: any): number | null {
-  return invoice?.lines?.data?.[0]?.period?.end ?? invoice?.period_end ?? null;
+/** The subscription ended or its payment failed. */
+async function markPlus(
+  providerSubscriptionId: string,
+  status: 'CANCELED' | 'PAST_DUE',
+  extra: Prisma.SubscriptionWhereInput = {},
+): Promise<void> {
+  // Gifted months stacked on top outlive the paid subscription under them.
+  const where: Prisma.SubscriptionWhereInput = {
+    providerSubscriptionId,
+    tier: 'PLUS',
+    AND: [{ OR: [{ source: { not: 'GIFT' } }, { currentPeriodEnd: { lt: new Date() } }] }, extra],
+  };
+  const rows = await prisma.subscription.findMany({ where, select: { userId: true } });
+  await prisma.subscription.updateMany({
+    where,
+    data: status === 'CANCELED' ? { status, cancelAtPeriodEnd: true, revokedAt: null } : { status },
+  });
+  rows.forEach((r) => invalidatePlus(r.userId));
 }
 
 /**
- * Handle a Stripe event if it belongs to Plus.
+ * Handle a Stripe event if it belongs to Plus. Errors propagate so the webhook
+ * can ask Stripe to retry; every branch is safe to run again.
  * @returns true when the event WAS a Plus event (caller should stop), false
  * when it belongs to some other product (caller continues as before).
  */
 export async function handlePlusStripeEvent(event: Stripe.Event): Promise<boolean> {
   switch (event.type) {
-    case 'checkout.session.completed': {
+    case 'checkout.session.completed':
+    case 'checkout.session.async_payment_succeeded': {
       const session = event.data.object as Stripe.Checkout.Session;
       if (session.metadata?.kind !== 'plus') return false;
       const userId = session.metadata.userId;
-      if (!userId) return true;
-      const subId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id;
-      const customerId = typeof session.customer === 'string' ? session.customer : session.customer?.id;
-      await upsertPlusSubscription({
-        userId,
-        status: 'ACTIVE',
-        provider: 'STRIPE',
-        providerSubscriptionId: subId ?? null,
-        stripeCustomerId: customerId ?? null,
-        billingInterval: (session.metadata.interval as 'month' | 'year') || 'month',
+      const subId = stripeId(session.subscription);
+      if (!userId || !subId || !sessionIsPaid(session) || !(await memberExists(userId, 'checkout'))) return true;
+      // Only the first word on a new subscription: once its own events have
+      // written the row, they know the status better than a replayed checkout.
+      const known = await prisma.subscription.findFirst({
+        where: { userId, providerSubscriptionId: subId },
+        select: { id: true },
       });
+      if (!known) {
+        await prisma.$transaction((tx) =>
+          upsertPlusSubscription(tx, {
+            userId,
+            status: 'ACTIVE',
+            provider: 'STRIPE',
+            providerSubscriptionId: subId,
+            stripeCustomerId: stripeId(session.customer) ?? null,
+            billingInterval: (session.metadata!.interval as 'month' | 'year') || 'month',
+          }),
+        );
+        invalidatePlus(userId);
+      }
       logger.info(`Plus checkout completed: user=${userId}, sub=${subId}`);
       return true;
     }
@@ -633,20 +741,23 @@ export async function handlePlusStripeEvent(event: Stripe.Event): Promise<boolea
       const sub = event.data.object as Stripe.Subscription;
       if (sub.metadata?.kind !== 'plus') return false;
       const userId = sub.metadata.userId;
-      if (!userId) return true;
+      if (!userId || !(await memberExists(userId, event.type))) return true;
       const interval = (sub.items?.data?.[0]?.price?.recurring?.interval as 'month' | 'year')
         || (sub.metadata.interval as 'month' | 'year')
         || 'month';
-      await upsertPlusSubscription({
-        userId,
-        status: mapStripePlusStatus(sub.status),
-        provider: 'STRIPE',
-        providerSubscriptionId: sub.id,
-        stripeCustomerId: typeof sub.customer === 'string' ? sub.customer : sub.customer?.id,
-        currentPeriodEnd: sub.current_period_end ? new Date(sub.current_period_end * 1000) : null,
-        cancelAtPeriodEnd: sub.cancel_at_period_end,
-        billingInterval: interval,
-      });
+      await prisma.$transaction((tx) =>
+        upsertPlusSubscription(tx, {
+          userId,
+          status: mapStripePlusStatus(sub.status),
+          provider: 'STRIPE',
+          providerSubscriptionId: sub.id,
+          stripeCustomerId: stripeId(sub.customer),
+          currentPeriodEnd: subscriptionPeriodEnd(sub),
+          cancelAtPeriodEnd: sub.cancel_at_period_end,
+          billingInterval: interval,
+        }),
+      );
+      invalidatePlus(userId);
       logger.info(`Plus ${event.type}: user=${userId}, status=${sub.status}`);
       return true;
     }
@@ -654,66 +765,72 @@ export async function handlePlusStripeEvent(event: Stripe.Event): Promise<boolea
     case 'customer.subscription.deleted': {
       const sub = event.data.object as Stripe.Subscription;
       if (sub.metadata?.kind !== 'plus') return false;
-      await prisma.subscription.updateMany({
-        where: { providerSubscriptionId: sub.id, tier: 'PLUS' },
-        data: { status: 'CANCELED', cancelAtPeriodEnd: true },
-      });
-      if (sub.metadata.userId) invalidatePlus(sub.metadata.userId);
+      await markPlus(sub.id, 'CANCELED');
       logger.info(`Plus canceled: sub=${sub.id}`);
       return true;
     }
 
     case 'invoice.payment_failed': {
-      const invoice = event.data.object as any;
-      const subId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
+      const invoice = event.data.object as Stripe.Invoice;
+      const subId = invoiceSubscriptionId(invoice);
       if (!subId) return false;
       const row = await prisma.subscription.findFirst({
         where: { providerSubscriptionId: subId, tier: 'PLUS' },
-        select: { userId: true },
+        select: { userId: true, lastPaymentKey: true },
       });
-      if (!row) return false;
-      await prisma.subscription.updateMany({
-        where: { providerSubscriptionId: subId, tier: 'PLUS' },
-        data: { status: 'PAST_DUE' },
-      });
-      invalidatePlus(row.userId);
+      if (!row) return invoiceSubscriptionMetadata(invoice).kind === 'plus';
+      // Stripe retries the same payment: a late failure must not undo its success.
+      const paymentKey = invoicePaymentKey(invoice);
+      if (paymentKey && paymentKey === row.lastPaymentKey) return true;
+      await markPlus(subId, 'PAST_DUE', { status: { in: ['ACTIVE', 'TRIALING'] } });
       logger.info(`Plus payment failed: user=${row.userId}`);
       return true;
     }
 
     case 'invoice.paid': {
-      const invoice = event.data.object as any;
-      const subId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
-      const metaKind = invoice.subscription_details?.metadata?.kind;
-      let userId: string | undefined;
-
-      if (subId) {
+      const invoice = event.data.object as Stripe.Invoice;
+      const subId = invoiceSubscriptionId(invoice);
+      const meta = invoiceSubscriptionMetadata(invoice);
+      // The metadata names the payer; the row is the fallback for invoices without it.
+      let userId: string | undefined = meta.kind === 'plus' ? meta.userId : undefined;
+      if (!userId && subId) {
         const row = await prisma.subscription.findFirst({
           where: { providerSubscriptionId: subId, tier: 'PLUS' },
           select: { userId: true },
         });
         userId = row?.userId;
       }
-      // invoice.paid can beat customer.subscription.created to the door.
-      if (!userId && metaKind === 'plus') {
-        userId = invoice.subscription_details?.metadata?.userId;
-      }
       if (!userId) return false;
+      if (invoice.amount_paid === 0) return true;
+      if (!subId || !(await memberExists(userId, 'invoice.paid'))) return true;
 
-      const periodEnd = invoicePeriodEnd(invoice);
-      await upsertPlusSubscription({
-        userId,
-        status: 'ACTIVE',
-        provider: 'STRIPE',
-        providerSubscriptionId: subId ?? null,
-        currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : undefined,
-        billingInterval: (invoice.subscription_details?.metadata?.interval as 'month' | 'year') || undefined,
+      const member = userId;
+      const { end } = invoicePeriod(invoice);
+      const paymentKey = invoicePaymentKey(invoice);
+      const totalCents = invoice.amount_paid ?? 0;
+      await prisma.$transaction(async (tx) => {
+        if (paymentKey) await lockKey(tx, `payment:${paymentKey}`);
+        await upsertPlusSubscription(tx, {
+          userId: member,
+          status: 'ACTIVE',
+          provider: 'STRIPE',
+          providerSubscriptionId: subId,
+          currentPeriodEnd: end ? new Date(end * 1000) : undefined,
+          billingInterval: (meta.interval as 'month' | 'year') || undefined,
+          paymentKey,
+        });
+        if (paymentKey) await settleEntitlements(tx, paymentKey, totalCents);
       });
+      invalidatePlus(member);
 
       // Drop-on-invoice beats a cron: it can never pay a member who did not
       // pay us. ThreadDrop's unique key makes a retry a no-op.
-      const periodKey = stripeDropPeriodKey(invoicePeriodStart(invoice));
-      await grantPlusDrop(userId, periodKey);
+      await grantPlusDrop(
+        member,
+        stripeDropPeriodKey(invoice.id),
+        'plus_monthly',
+        paymentKey ? { key: paymentKey, totalCents } : undefined,
+      );
       return true;
     }
 
@@ -722,103 +839,92 @@ export async function handlePlusStripeEvent(event: Stripe.Event): Promise<boolea
   }
 }
 
-export interface AppleNotificationBits {
-  notificationType: string;
-  subtype?: string;
-  productId: string;
-  originalTransactionId: string;
-  expiresDate?: number | null;
-  appAccountToken?: string | null;
-}
+// ─── Apple ────────────────────────────────────────────────────────────────
 
 /** True when this Apple product id is a Plus subscription (its own ASC group). */
 export function isApplePlusProduct(productId: string): boolean {
   return !!APPLE_PLUS_PRODUCTS[productId];
 }
 
-/** Handle an Apple Server Notification for a Plus product. */
-export async function handlePlusAppleNotification(n: AppleNotificationBits): Promise<void> {
-  const interval = APPLE_PLUS_PRODUCTS[n.productId];
-
-  // Resolve the member: the /prepare-iap token first, then the transaction
-  // lineage for renewals (same resolution order as fan subscriptions).
-  let userId: string | undefined;
-  if (n.appAccountToken) {
-    const byToken = await prisma.subscription.findUnique({
-      where: { appleAccountToken: n.appAccountToken },
-      select: { userId: true },
+/**
+ * Turn a VERIFIED Plus transaction into the entitlement. Shared by the server
+ * notification and by restore; the caller has already claimed the lineage for
+ * this member in the same transaction.
+ */
+export async function activateApplePlus(tx: Tx, userId: string, txn: VerifiedAppleTransaction): Promise<void> {
+  const paymentKey = applePaymentKey(txn.transactionId);
+  await lockKey(tx, `payment:${paymentKey}`);
+  if (txn.expiresDate && txn.expiresDate > Date.now()) {
+    const repeat = await tx.subscription.count({ where: { userId, lastPaymentKey: paymentKey, revokedAt: null } });
+    await upsertPlusSubscription(tx, {
+      userId,
+      status: 'ACTIVE',
+      provider: 'APPLE_IAP',
+      providerSubscriptionId: txn.originalTransactionId,
+      currentPeriodEnd: new Date(txn.expiresDate),
+      purchasedAt: txn.purchaseDate ? new Date(txn.purchaseDate) : undefined,
+      // A repeat of the same payment must not undo a cancellation since.
+      ...(repeat ? {} : { cancelAtPeriodEnd: false }),
+      billingInterval: APPLE_PLUS_PRODUCTS[txn.productId],
+      paymentKey,
+      environment: txn.environment,
     });
-    userId = byToken?.userId;
   }
-  if (!userId) {
-    const bySub = await prisma.subscription.findFirst({
-      where: { providerSubscriptionId: n.originalTransactionId, tier: 'PLUS' },
-      select: { userId: true },
-    });
-    userId = bySub?.userId;
-  }
-  if (!userId) {
-    logger.warn(`Apple Plus notification: cannot resolve user (token=${n.appAccountToken}, tx=${n.originalTransactionId})`);
-    return;
-  }
+  await settleEntitlements(tx, paymentKey, 0);
+}
 
-  switch (n.notificationType) {
-    case 'SUBSCRIBED':
-    case 'DID_RENEW':
-    case 'OFFER_REDEEMED': {
-      await upsertPlusSubscription({
-        userId,
-        status: 'ACTIVE',
-        provider: 'APPLE_IAP',
-        providerSubscriptionId: n.originalTransactionId,
-        currentPeriodEnd: n.expiresDate ? new Date(n.expiresDate) : null,
-        cancelAtPeriodEnd: false,
-        billingInterval: interval,
-      });
-      await grantPlusDrop(userId, applePlusDropPeriodKey(n.originalTransactionId, n.expiresDate));
-      logger.info(`Apple Plus ${n.notificationType}: user=${userId}`);
-      break;
-    }
+/** The month's Threads for a paid Apple period. Notifications only, never a client call. */
+export async function grantApplePlusDrop(userId: string, txn: VerifiedAppleTransaction): Promise<void> {
+  await grantPlusDrop(userId, applePlusDropPeriodKey(txn.originalTransactionId, txn.expiresDate), 'plus_monthly', {
+    key: applePaymentKey(txn.transactionId),
+    totalCents: 0,
+    environment: txn.environment,
+  });
+}
 
-    case 'DID_CHANGE_RENEWAL_STATUS': {
-      if (n.subtype === 'AUTO_RENEW_DISABLED' || n.subtype === 'AUTO_RENEW_ENABLED') {
+/** Handle an Apple status change for a Plus product (payments and refunds are handled by the caller). */
+export async function handlePlusAppleStatus(
+  notificationType: string,
+  subtype: string | undefined,
+  txn: VerifiedAppleTransaction,
+): Promise<void> {
+  // A late event about an older period must not touch a renewed one.
+  const notRenewed: Prisma.SubscriptionWhereInput = {
+    AND: [
+      txn.expiresDate ? { OR: [{ currentPeriodEnd: null }, { currentPeriodEnd: { lte: new Date(txn.expiresDate) } }] } : {},
+      txn.purchaseDate ? { OR: [{ lastPurchaseAt: null }, { lastPurchaseAt: { lte: new Date(txn.purchaseDate) } }] } : {},
+    ],
+  };
+  switch (notificationType) {
+    case 'DID_CHANGE_RENEWAL_STATUS':
+      if (subtype === 'AUTO_RENEW_DISABLED' || subtype === 'AUTO_RENEW_ENABLED') {
         await prisma.subscription.updateMany({
-          where: { userId, tier: 'PLUS' },
-          data: { cancelAtPeriodEnd: n.subtype === 'AUTO_RENEW_DISABLED' },
+          where: { providerSubscriptionId: txn.originalTransactionId, tier: 'PLUS', source: { not: 'GIFT' } },
+          data: { cancelAtPeriodEnd: subtype === 'AUTO_RENEW_DISABLED' },
         });
-        invalidatePlus(userId);
       }
       break;
-    }
-
     case 'EXPIRED':
-    case 'REVOKE': {
-      await prisma.subscription.updateMany({
-        where: { userId, tier: 'PLUS' },
-        data: { status: 'CANCELED' },
+      await markPlus(txn.originalTransactionId, 'CANCELED', notRenewed);
+      break;
+    case 'DID_FAIL_TO_RENEW':
+      await markPlus(txn.originalTransactionId, 'PAST_DUE', {
+        AND: [notRenewed, { status: { in: ['ACTIVE', 'TRIALING'] } }],
       });
-      invalidatePlus(userId);
-      logger.info(`Apple Plus ${n.notificationType}: user=${userId}`);
       break;
-    }
-
-    case 'DID_FAIL_TO_RENEW': {
+    case 'RENEWAL_EXTENDED':
+      if (!txn.expiresDate) break;
       await prisma.subscription.updateMany({
-        where: { userId, tier: 'PLUS' },
-        data: { status: 'PAST_DUE' },
+        where: {
+          providerSubscriptionId: txn.originalTransactionId,
+          tier: 'PLUS',
+          source: { not: 'GIFT' },
+          status: { in: ['ACTIVE', 'PAST_DUE'] },
+          ...notRenewed,
+        },
+        data: { currentPeriodEnd: new Date(txn.expiresDate) },
       });
-      invalidatePlus(userId);
       break;
-    }
-
-    case 'DID_CHANGE_RENEWAL_INFO': {
-      if (interval) {
-        await prisma.subscription.updateMany({
-          where: { userId, tier: 'PLUS' },
-          data: { billingInterval: interval },
-        });
-      }
-      break;
-    }
   }
+  logger.info(`Apple Plus ${notificationType}: txId=${txn.originalTransactionId}`);
 }

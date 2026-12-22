@@ -1,12 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/router';
-import { Plus, X } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { Face } from '@/components/ui/Face';
+import { apiFetch } from '@/utils/api';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-
-// ─── Notes — the presence row above the DM inbox ─────────────────
-// "going live at 9 🔥" above every follower's messages panel. Costs a
-// creator one tap; fills tonight's room. 60 chars, 24h, one per user.
+// Notes: up to 60 characters, gone after 24 hours, one per person, seen by followers.
 
 interface NoteItem {
   id: string;
@@ -15,164 +13,118 @@ interface NoteItem {
   user: { id: string; username: string; displayName: string; avatarUrl?: string | null };
 }
 
+const LIMIT = 60;
+
 export function NotesRow() {
   const router = useRouter();
-  const [notes, setNotes] = useState<NoteItem[]>([]);
+  const [notes, setNotes] = useState<NoteItem[] | null>(null);
   const [composing, setComposing] = useState(false);
   const [draft, setDraft] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [loaded, setLoaded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const load = useCallback(() => {
-    const token = localStorage.getItem('token');
-    if (!token) { setLoaded(true); return; }
-    fetch(`${API_URL}/api/notes`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d?.notes) setNotes(d.notes); })
-      .catch(() => {})
-      .finally(() => setLoaded(true));
+    if (!localStorage.getItem('token')) return;
+    apiFetch<{ notes: NoteItem[] }>('/api/notes').then((d) => setNotes(d.notes ?? [])).catch(() => {});
   }, []);
-
   useEffect(() => { load(); }, [load]);
 
-  const mine = notes.find(n => n.mine);
+  const mine = notes?.find((n) => n.mine);
 
-  function saveNote() {
-    // JS validation only — no `required` attrs (WKWebView bubble rule).
+  async function save() {
+    // Checked here rather than with `required`, whose bubble looks broken in the app.
     const text = draft.trim();
-    if (!text) return;
-    const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
-    setSaving(true);
-    fetch(`${API_URL}/api/notes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ text: text.slice(0, 60) }),
-    })
-      .then(r => { if (r.ok) { setComposing(false); setDraft(''); load(); } })
-      .catch(() => {})
-      .finally(() => setSaving(false));
+    if (!text || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiFetch('/api/notes', { method: 'POST', body: JSON.stringify({ text: text.slice(0, LIMIT) }) });
+      setComposing(false);
+      setDraft('');
+      load();
+    } catch {
+      setError("Your note didn't post. Try again.");
+    }
+    setBusy(false);
   }
 
-  function clearNote() {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    fetch(`${API_URL}/api/notes/mine`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-      .then(() => load())
-      .catch(() => {});
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiFetch('/api/notes/mine', { method: 'DELETE' });
+      load();
+    } catch {
+      setError("Your note wasn't removed. Try again.");
+    }
+    setBusy(false);
   }
 
-  function openThread(userId: string) {
-    const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
-    fetch(`${API_URL}/api/messages/open`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ recipientId: userId }),
-    })
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (d?.conversationId) router.push(`/messages/${d.conversationId}`); })
-      .catch(() => {});
+  async function open(userId: string) {
+    setError('');
+    try {
+      const d = await apiFetch<{ conversationId: string }>('/api/messages/open', { method: 'POST', body: JSON.stringify({ recipientId: userId }) });
+      router.push(`/messages/${d.conversationId}`);
+    } catch {
+      setError("That conversation didn't open. Try again.");
+    }
   }
 
-  if (!loaded) return null;
+  if (!notes) return null;
 
+  const row = 'flex min-h-[64px] w-full items-center gap-3 border-t border-hairline py-2.5 text-left';
   return (
-    <div className="mb-4">
-      <div className="flex items-start gap-4 overflow-x-auto scrollbar-hide pb-1">
-        {/* My note / composer */}
-        <div className="flex flex-col items-center flex-shrink-0 w-[72px]">
-          <div className="relative">
-            {mine && !composing ? (
-              <button
-                onClick={clearNote}
-                className="relative block no-select"
-                aria-label="Clear your note"
-              >
-                <span className="absolute -top-8 left-1/2 -translate-x-1/2 w-[88px] rounded-2xl bg-white/[0.08] border border-white/15 px-2 py-1.5 text-[11px] text-primary leading-snug text-center line-clamp-2 backdrop-blur-md">
-                  {mine.text}
-                </span>
-                <span className="block w-14 h-14 mt-9 rounded-full overflow-hidden bg-ink-800 border border-white/15">
-                  {mine.user.avatarUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={mine.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="w-full h-full flex items-center justify-center text-primary font-bold">
-                      {mine.user.displayName.charAt(0)}
-                    </span>
-                  )}
-                </span>
-                <span className="absolute bottom-0 right-0 w-5 h-5 rounded-full bg-ink-800 border border-white/20 flex items-center justify-center">
-                  <X className="w-3 h-3 text-secondary" />
-                </span>
-              </button>
-            ) : (
-              <button
-                onClick={() => setComposing(true)}
-                className="block w-14 h-14 mt-9 rounded-full border-2 border-dashed border-white/20 bg-white/[0.04] flex items-center justify-center no-select"
-                aria-label="Leave a note"
-              >
-                <Plus className="w-5 h-5 text-tertiary" />
-              </button>
-            )}
-          </div>
-          <span className="text-[11px] text-tertiary mt-1.5">{mine && !composing ? 'Your note' : 'Note'}</span>
-        </div>
+    <section>
+      <h2 className="t-h2">Notes</h2>
+      <p className="mb-2 mt-0.5 text-body text-secondary">A line your followers see here for a day</p>
 
-        {/* Followed creators' notes */}
-        {notes.filter(n => !n.mine).map(n => (
-          <button
-            key={n.id}
-            onClick={() => openThread(n.user.id)}
-            className="flex flex-col items-center flex-shrink-0 w-[72px] no-select"
-          >
-            <div className="relative">
-              <span className="absolute -top-8 left-1/2 -translate-x-1/2 w-[88px] rounded-2xl bg-white/[0.08] border border-white/15 px-2 py-1.5 text-[11px] text-primary leading-snug text-center line-clamp-2 backdrop-blur-md">
-                {n.text}
-              </span>
-              <span className="block w-14 h-14 mt-9 rounded-full overflow-hidden bg-ink-800 border border-white/15">
-                {n.user.avatarUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={n.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <span className="w-full h-full flex items-center justify-center text-primary font-bold">
-                    {n.user.displayName.charAt(0)}
-                  </span>
-                )}
-              </span>
-            </div>
-            <span className="text-[11px] text-tertiary mt-1.5 truncate w-full text-center">{n.user.displayName}</span>
-          </button>
-        ))}
-      </div>
-
-      {/* Inline composer */}
-      {composing && (
-        <div className="mt-6 flex items-center gap-2">
+      {composing ? (
+        <form className="pb-3" onSubmit={(e) => { e.preventDefault(); save(); }}>
+          <label htmlFor="note" className="sr-only">Your note</label>
           <input
+            id="note"
             value={draft}
-            onChange={e => setDraft(e.target.value.slice(0, 60))}
-            placeholder="going live at 9 🔥"
+            onChange={(e) => setDraft(e.target.value.slice(0, LIMIT))}
+            maxLength={LIMIT}
+            placeholder="On at 9 tonight"
             autoFocus
-            className="flex-1 min-h-[44px] rounded-full bg-white/[0.06] border border-white/15 px-4 text-white text-sm placeholder:text-decorative focus:outline-none focus:border-brand-400/50"
+            autoComplete="off"
+            enterKeyHint="done"
+            className="input-field"
           />
-          <span className="text-decorative text-[11px] tabular-nums w-8 text-center">{60 - draft.length}</span>
-          <button
-            onClick={saveNote}
-            disabled={saving || !draft.trim()}
-            className="min-h-[44px] px-5 rounded-full bg-brand-500 text-white text-sm font-bold disabled:opacity-40 no-select"
-          >
-            {saving ? '…' : 'Post'}
-          </button>
-          <button
-            onClick={() => { setComposing(false); setDraft(''); }}
-            aria-label="Cancel"
-            className="w-11 h-11 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-tertiary no-select"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="mt-2.5 flex items-center gap-2.5">
+            <span className="mr-auto text-label font-normal tabular-nums text-tertiary">{LIMIT - draft.length} left</span>
+            <button type="button" onClick={() => { setComposing(false); setDraft(''); setError(''); }} className="q-btn q-btn-quiet">Cancel</button>
+            <button type="submit" disabled={!draft.trim() || busy} aria-busy={busy || undefined} className="q-btn q-btn-gold">{busy ? 'Posting' : 'Post'}</button>
+          </div>
+        </form>
+      ) : mine ? (
+        <div className={row}>
+          <Face name={mine.user.displayName} src={mine.user.avatarUrl} size={44} />
+          <span className="min-w-0 flex-1">
+            <span className="t-name block">You</span>
+            <span className="block break-words text-body text-secondary">{mine.text}</span>
+          </span>
+          <button type="button" onClick={remove} disabled={busy} aria-label="Remove your note" className="q-btn q-btn-sm q-btn-quiet">Remove</button>
         </div>
+      ) : (
+        <button type="button" onClick={() => setComposing(true)} className={`${row} transition-opacity duration-[90ms] active:opacity-60`}>
+          <span aria-hidden className="flex h-11 w-11 flex-none items-center justify-center rounded-full bg-ink-800"><Plus className="h-5 w-5" strokeWidth={1.9} /></span>
+          <span className="t-name">Leave a note</span>
+        </button>
       )}
-    </div>
+      {error && <p role="alert" className="py-2 text-body text-live">{error}</p>}
+
+      {notes.filter((n) => !n.mine).map((n) => (
+        <button key={n.id} type="button" onClick={() => open(n.user.id)} className={`${row} transition-opacity duration-[90ms] active:opacity-60`}>
+          <Face name={n.user.displayName} src={n.user.avatarUrl} size={44} />
+          <span className="min-w-0 flex-1">
+            <span className="t-name block truncate">{n.user.displayName}</span>
+            <span className="block break-words text-body text-secondary">{n.text}</span>
+          </span>
+        </button>
+      ))}
+    </section>
   );
 }

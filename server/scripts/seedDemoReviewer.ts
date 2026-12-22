@@ -5,8 +5,11 @@
  * Run against PRODUCTION:
  *
  *   DATABASE_URL="<prod connection string>" \
- *   DEMO_PASSWORD="Reviewer!2026" \
+ *   DEMO_PASSWORD="<a new password, never committed>" \
  *   npx tsx scripts/seedDemoReviewer.ts
+ *
+ * App Review can only buy with the usernames in APPLE_SANDBOX_USERNAMES, so
+ * set that to this account's username if this is the one given to Apple.
  *
  * Creates:
  *  - A verified CREATOR account the reviewer can log into.
@@ -24,7 +27,11 @@ const prisma = new PrismaClient();
 
 const EMAIL = 'appreview@bewithme.live';
 const USERNAME = 'ava_live';
-const PASSWORD = process.env.DEMO_PASSWORD || 'Reviewer!2026';
+const PASSWORD = process.env.DEMO_PASSWORD ?? '';
+if (PASSWORD.length < 12) {
+  console.error('Set DEMO_PASSWORD to a password of at least 12 characters.');
+  process.exit(1);
+}
 
 // Stable, public, HTTPS sample clips (satisfy iOS ATS). object-cover crops to 9:16.
 const REELS = [

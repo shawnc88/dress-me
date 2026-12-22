@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { Lock, Play, Radio } from 'lucide-react';
+import { Lock, Play } from 'lucide-react';
 import { openPlusPaywall } from '@/lib/plus';
 import { endedLabel } from '@/lib/replays';
 
@@ -37,24 +37,21 @@ export function PastLivesGrid({
               // eslint-disable-next-line @next/next/no-img-element
               <img src={l.thumbUrl} alt="" loading="lazy" decoding="async" className="w-full h-full object-cover" />
             ) : (
-              <div className="w-full h-full flex items-center justify-center bg-gradient-to-b from-white/[0.06] to-transparent">
-                {open ? <Play className="w-5 h-5 text-white/25" /> : <Lock className="w-5 h-5 text-gold-300/70" />}
+              <div className="w-full h-full flex items-center justify-center text-tertiary">
+                {open ? <Play className="w-6 h-6" strokeWidth={1.9} /> : <Lock className="w-6 h-6" strokeWidth={1.9} />}
               </div>
             )}
-            <div className="absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-black/80 to-transparent" aria-hidden />
-            <span className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-black/60 px-1.5 py-0.5 text-[10px] font-bold text-white">
-              <Radio className="w-2.5 h-2.5" /> Was live
-            </span>
-            {!open && l.thumbUrl === null ? null : !open ? (
-              <span className="absolute top-1.5 right-1.5 text-gold-300"><Lock className="w-3.5 h-3.5" /></span>
-            ) : null}
-            <div className="absolute bottom-1 left-1.5 right-1.5 text-left">
-              <p className="text-[11px] font-semibold text-white leading-tight line-clamp-1">{l.title}</p>
-              <p className="text-[10px] text-white/70">{endedLabel(l.endedAt)}</p>
+            <div className="scrim-bottom !h-24" aria-hidden />
+            {!open && l.thumbUrl && (
+              <span className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-[rgb(7_6_14/0.58)] text-[#fff]"><Lock className="h-4 w-4" strokeWidth={1.9} /></span>
+            )}
+            <div className="absolute inset-x-2 bottom-1.5 text-left">
+              <p className="truncate text-label text-[#fff]">{l.title}</p>
+              <p className="truncate text-[13px] leading-4 text-[#fff]/80">{open ? endedLabel(l.endedAt) : 'With Plus'}</p>
             </div>
           </>
         );
-        const cls = 'relative block aspect-[9/16] bg-white/5 overflow-hidden';
+        const cls = 'relative block aspect-[9/16] bg-ink-900 overflow-hidden transition-opacity duration-[90ms] active:opacity-60';
         return open ? (
           <Link key={l.id} href={`/replay/${l.id}`} className={cls} aria-label={`Watch ${l.title}`}>
             {inner}

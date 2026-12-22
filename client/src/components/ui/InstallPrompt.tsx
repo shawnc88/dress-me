@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Download, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { isNative } from '@/utils/platform';
 
 /**
@@ -85,44 +85,18 @@ export function InstallPrompt() {
     <AnimatePresence>
       {installEvent && (
         <motion.div
-          initial={{ opacity: 0, y: 30, scale: 0.95 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 20, scale: 0.95 }}
-          className="fixed bottom-24 left-0 right-0 z-40 px-4 safe-area-pb pointer-events-none"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.16 }}
+          className="fixed bottom-[calc(var(--tabbar-h)+12px)] left-0 right-0 z-40 px-4 pointer-events-none"
         >
-          <div className="max-w-[430px] mx-auto pointer-events-auto relative overflow-hidden rounded-3xl border border-white/15 bg-gradient-to-b from-white/[0.1] to-black/85 backdrop-blur-2xl shadow-2xl p-4">
-            {/* neon spectrum hairline crown */}
-            <div className="pointer-events-none absolute top-0 inset-x-0 h-px gradient-celebration opacity-50" aria-hidden />
-            <button
-              onClick={dismiss}
-              aria-label="Dismiss install prompt"
-              className="absolute top-2 right-2 w-7 h-7 rounded-full bg-white/10 flex items-center justify-center transition hover:bg-white/20"
-            >
-              <X className="w-3.5 h-3.5 text-primary" />
+          <div className="pointer-events-auto mx-auto flex max-w-[430px] items-center gap-3 rounded-2xl bg-ink-800 py-2.5 pl-4 pr-1.5">
+            <p className="min-w-0 flex-1 text-body text-primary">Keep Be With Me on your home screen</p>
+            <button type="button" onClick={install} className="q-btn q-btn-sm bg-ink-600 text-primary">Install</button>
+            <button type="button" onClick={dismiss} aria-label="Not now" className="top-action flex-none">
+              <X aria-hidden className="h-5 w-5" strokeWidth={1.9} />
             </button>
-            <div className="flex items-center gap-3">
-              <img
-                src="/icon-192.png"
-                alt=""
-                className="w-11 h-11 rounded-2xl border border-white/10 flex-shrink-0"
-              />
-              <div className="flex-1 min-w-0 pr-5">
-                <p className="text-white text-sm font-bold tracking-tight">
-                  Add Be With Me to your home screen
-                </p>
-                <p className="text-secondary text-xs mt-0.5">
-                  Full screen, one tap away — no browser bar.
-                </p>
-              </div>
-              <motion.button
-                whileTap={{ scale: 0.92 }}
-                onClick={install}
-                className="flex-shrink-0 flex items-center gap-1.5 bg-gradient-to-r from-brand-500 to-violet-deep text-white text-sm font-bold px-4 py-2.5 rounded-2xl shadow-glow min-h-[44px]"
-              >
-                <Download className="w-4 h-4" />
-                Install
-              </motion.button>
-            </div>
           </div>
         </motion.div>
       )}

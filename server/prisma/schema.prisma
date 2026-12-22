@@ -27,6 +27,9 @@ model User {
   hiddenFromPublic Boolean @default(false)
   // Person-to-person calls: off means nobody can ring this account.
   allowCalls    Boolean  @default(true)
+  // Set when the account was deleted. The row stays, stripped of personal data,
+  // because money records point at it.
+  deletedAt     DateTime?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -121,6 +124,15 @@ model Subscription {
   lastDropAt             DateTime?
   source                 String    @default("SELF") // 'SELF' | 'GIFT'
   grantedById            String?
+  // Latest payment for this period (same convention as ThreadPurchase.paymentKey):
+  // how a refund finds the entitlement it should end.
+  lastPaymentKey         String?
+  environment            String? // Apple: 'Production' | 'Sandbox'
+  revokedAt              DateTime? // ended by a refund, dispute or revocation
+  lastPurchaseAt         DateTime? // Apple purchaseDate: the later purchase wins, even if it ends sooner
+  // Paid time taken out from under a stacked gift, so a won dispute can return it.
+  reversedPaymentKey     String?
+  reversedSeconds        Int?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
@@ -128,6 +140,8 @@ model Subscription {
   @@index([stripeCustomerId])
   @@index([providerSubscriptionId])
   @@index([tier, status])
+  @@index([lastPaymentKey])
+  @@index([reversedPaymentKey])
 }
 
 enum SubscriptionTier {
@@ -168,10 +182,16 @@ model ThreadDrop {
   threads   Int
   reason    String   @default("plus_monthly")
   periodKey String
+  // Set when the payment behind this drop was refunded.
+  paymentKey       String?
+  environment      String? // Apple: 'Production' | 'Sandbox'
+  reversedAt       DateTime?
+  shortfallThreads Int       @default(0)
   createdAt DateTime @default(now())
 
   @@unique([userId, periodKey])
   @@index([userId])
+  @@index([paymentKey])
 }
 
 enum SubStatus {
@@ -293,8 +313,12 @@ model Gift {
   // (anti-laundering: coins on a stolen card → self-gift → payout).
   holdUntil DateTime?
   message   String?
+  // The sender's own id for one press of Send. A repeat of it is answered with
+  // this gift instead of being charged again.
+  attemptId String?
   createdAt DateTime @default(now())
 
+  @@unique([senderId, attemptId])
   @@index([streamId])
   @@index([senderId])
   @@index([creatorId])
@@ -308,10 +332,119 @@ model ThreadPurchase {
   threads         Int
   amountCents     Int
   stripePaymentId String?
-  status          String   @default("completed")
+  status           String    @default("completed") // completed | partially_refunded | refunded | disputed
+  // One credit per payment: Stripe payment intent id, or `apple_<transactionId>`.
+  // Null only on dev-mode credits and pre-constraint duplicates.
+  paymentKey       String?   @unique
+  provider         String? // 'STRIPE' | 'APPLE_IAP' | 'DEV'
+  productId        String?
+  environment      String? // Apple: 'Production' | 'Sandbox'
+  // Reversal state, always recomputed from this payment's PaymentReversal rows.
+  // reversedThreads = Threads owed back; shortfallThreads = the part the buyer
+  // had already spent, so it could not be taken (balances never go below 0).
+  reversedThreads  Int       @default(0)
+  shortfallThreads Int       @default(0)
+  reversedAt       DateTime?
   createdAt       DateTime @default(now())
 
   @@index([userId])
+  @@index([stripePaymentId])
+}
+
+// Every refund, dispute or revocation a provider reports, for any product.
+// One row per provider object, so a repeated event updates instead of adding.
+// It may arrive before the purchase itself: the credit then honours it.
+model PaymentReversal {
+  id          String   @id // Stripe: `refund_<charge>` or the dispute id. Apple: `apple_<transactionId>`
+  paymentKey  String
+  provider    String // 'STRIPE' | 'APPLE_IAP'
+  kind        String // 'REFUND' | 'DISPUTE'
+  status      String // 'OPEN' (dispute undecided) | 'FINAL' (money gone) | 'CLEARED' (money back)
+  amountCents Int? // cumulative; null = the whole payment
+  lastEventAt DateTime // older events for the same row are ignored
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([paymentKey])
+}
+
+// Which account an Apple purchase lineage belongs to. Written only from a
+// verified transaction. No FK: a deleted account's claim can be taken over.
+model AppleTransactionBinding {
+  originalTransactionId String   @id
+  userId                String
+  creatorId             String? // CreatorProfile.id for memberships
+  productId             String?
+  environment           String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([userId])
+}
+
+// Every appAccountToken handed out before an Apple purchase, and what it was
+// for. Kept for good: Apple can approve a purchase days later, and renewals
+// carry the token they were bought with.
+model AppleAccountToken {
+  token                 String   @id
+  userId                String
+  creatorId             String? // CreatorProfile.id; null = Plus
+  originalTransactionId String? // set once a purchase has used it
+  createdAt             DateTime @default(now())
+
+  @@index([userId])
+  @@index([originalTransactionId])
+}
+
+// One row per subscription payment credited to a creator. sourceKey is the
+// guard that makes a webhook safe to run again.
+model CreatorEarning {
+  id          String    @id @default(cuid())
+  sourceKey   String    @unique // `stripe_invoice_<id>` | `apple_<transactionId>` | `seat_<sessionId>`
+  creatorId   String // CreatorProfile.id
+  userId      String? // who paid
+  provider    String
+  kind        String // 'membership' | 'seat_gift'
+  amountCents Int // creator's net
+  paymentKey  String? // same convention as ThreadPurchase.paymentKey
+  reversedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([creatorId])
+  @@index([paymentKey])
+}
+
+// Earnings a creator already has that came from money later refunded. Never
+// clawed back automatically: an admin decides when a payout is requested.
+model PayoutReviewFlag {
+  id          String    @id @default(cuid())
+  creatorId   String // CreatorProfile.id
+  paymentKey  String
+  buyerId     String? // who sent the gifts; null = not about gifts
+  reason      String
+  threads     Int       @default(0)
+  amountCents Int
+  status      String    @default("OPEN") // OPEN | RESOLVED (admin) | CLEARED (refund undone)
+  resolvedBy  String?
+  note        String?
+  resolvedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([creatorId, paymentKey])
+  @@index([creatorId, status])
+}
+
+// One-time promotional Threads (referrals, streaks). The unique key, not a
+// read, is what stops a reward being taken twice.
+model ThreadReward {
+  id        String   @id @default(cuid())
+  userId    String
+  rewardKey String // e.g. `streak:2026-12-22` | `referral:joined` | `referral:referrer:<newUserId>`
+  threads   Int
+  createdAt DateTime @default(now())
+
+  @@unique([userId, rewardKey])
 }
 
 // ─── Polls ───────────────────────────────────────────────────────
@@ -468,6 +601,12 @@ model PayoutRequest {
   status      String    @default("PENDING") // PENDING | PAID | REJECTED
   reference   String?   // transfer reference once PAID
   note        String?   // admin note (rejection reason etc.)
+  // Copied from the creator's open PayoutReviewFlags; an admin must look first.
+  needsReview       Boolean   @default(false)
+  reviewAmountCents Int       @default(0)
+  reviewReason      String?
+  reviewedAt        DateTime?
+  reviewedBy        String?
   createdAt   DateTime  @default(now())
   paidAt      DateTime?
 
@@ -1023,6 +1162,13 @@ model FanSubscription {
   // Apple webhook notifications can map back to the (user, creator) pair.
   // See services/appleIap + routes/fanSubscriptions for usage.
   appleAccountToken      String?             @unique
+  stripeCustomerId       String?
+  // Latest payment for this period (same convention as ThreadPurchase.paymentKey):
+  // how a refund finds the entitlement it should end.
+  lastPaymentKey         String?
+  environment            String? // Apple: 'Production' | 'Sandbox'
+  revokedAt              DateTime? // ended by a refund, dispute or revocation
+  lastPurchaseAt         DateTime? // Apple purchaseDate: the later purchase wins, even if it ends sooner
   startedAt              DateTime            @default(now())
   currentPeriodEnd       DateTime?
   cancelAtPeriodEnd      Boolean             @default(false)
@@ -1037,6 +1183,8 @@ model FanSubscription {
   @@index([status])
   @@index([creatorId, status])
   @@index([currentPeriodEnd])
+  @@index([providerSubscriptionId])
+  @@index([lastPaymentKey])
 }
 
 enum FanSubStatus {
@@ -1153,6 +1301,7 @@ model WebhookEventLog {
   id         String   @id // provider event ID (e.g. evt_xxx for Stripe)
   provider   String   // "stripe" | "apple"
   eventType  String
+  outcome     String   @default("processed") // processed | ignored (nothing we can act on)
   processedAt DateTime @default(now())
 
   @@index([provider])
@@ -1291,6 +1440,10 @@ model PlusGrant {
   // a double Apple verify hits the unique index and becomes a no-op.
   // Apple rows store `apple_<transactionId>`.
   stripeSessionId String?         @unique
+  paymentKey      String? // payment intent / `apple_<transactionId>`; finds the gift on a refund
+  amountCents     Int?
+  environment     String? // Apple: 'Production' | 'Sandbox'
+  refundedAt      DateTime?
   claimedAt       DateTime?
   nextDropAt      DateTime?
   expiresAt       DateTime
@@ -1299,6 +1452,7 @@ model PlusGrant {
   @@index([granterId])
   @@index([recipientUserId])
   @@index([status, nextDropAt])
+  @@index([paymentKey])
   @@index([status, expiresAt])
 }
 
@@ -1326,11 +1480,15 @@ model FanSubGrant {
   currentPeriodEnd DateTime
   status           FanSubGrantStatus @default(ACTIVE)
   stripeSessionId  String?           @unique
+  paymentKey       String? // payment intent / `apple_<transactionId>`; finds the gift on a refund
+  amountCents      Int?
+  refundedAt       DateTime?
   createdAt        DateTime          @default(now())
 
   @@index([recipientUserId, creatorId])
   @@index([creatorId])
   @@index([status, currentPeriodEnd])
+  @@index([paymentKey])
 }
 
 enum FanSubGrantStatus {

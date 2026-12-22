@@ -7,6 +7,7 @@ import { prisma } from '../utils/prisma';
 import { env } from '../config/env';
 import { AppError } from '../middleware/error';
 import { scheduleWelcome } from '../services/welcome';
+import { alertOwners } from '../services/ownerAlerts';
 import { authenticate } from '../middleware/auth';
 import { sendPasswordResetEmail } from '../services/email';
 import { logger } from '../utils/logger';
@@ -46,7 +47,10 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
     const existing = await prisma.user.findFirst({
       where: { OR: [{ email: data.email.toLowerCase() }, { username: data.username }] },
     });
-    if (existing) {
+    // Usernames with test-purchase rights are set up by hand, never signed up
+    // for: the account may have been deleted and its name freed.
+    const reserved = env.APPLE_SANDBOX_USERNAMES.some((name) => name.toLowerCase() === data.username.toLowerCase());
+    if (existing || reserved) {
       throw new AppError(409, 'Email or username already taken');
     }
 
@@ -68,6 +72,19 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
     });
 
     scheduleWelcome(user.id);
+
+    const cameFrom = data.attribution?.invite
+      ? `invited by ${data.attribution.invite}`
+      : data.attribution?.source || data.attribution?.referrer;
+    void alertOwners({
+      type: 'owner_signup',
+      title: `New sign-up: ${user.displayName}`,
+      body: `@${user.username} just created an account.`,
+      path: `/profile/${user.username}`,
+      action: 'See their profile',
+      details: cameFrom ? [`Came from: ${cameFrom}`] : [],
+      aboutUserId: user.id,
+    });
 
     res.status(201).json({ user, token });
   } catch (err) {

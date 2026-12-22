@@ -6,14 +6,11 @@
  * line of copy (the context line) and the analytics, nothing else — a paywall
  * that rearranges itself per entry point is a paywall nobody can read twice.
  *
- * Shape, top to bottom: grabber → eyebrow + wordmark + close → context line →
- * the tagline as the H2 → the arithmetic → four perk tiles → the also-line →
- * gold CTA → honest terms → Terms · Privacy · Restore.
+ * Shape, top to bottom: grabber, wordmark and close, context line, what it is,
+ * four perks, one gold button, honest terms, Terms / Privacy / Restore.
  *
- * Deliberately NOT here: tier cards, a checkmark list, a countdown, a
- * strikethrough price, a "best value" sticker. The arithmetic does the selling
- * ($7.99 buys the $4.99 pack of Threads and everything else is on top), and
- * the four tiles show the things money can't otherwise buy.
+ * Deliberately NOT here: tier cards, a countdown, a strikethrough price, a
+ * "best value" sticker.
  *
  * Rails: web/Android → Stripe Checkout. iOS → StoreKit only, price read from
  * `displayPrice`, Restore present, auto-renew paragraph present, Terms and
@@ -22,9 +19,11 @@
  * so plainly and renders no purchase button at all.
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useRouter } from 'next/router';
-import { X, Loader2, AlertTriangle, RotateCcw, ArrowRight } from 'lucide-react';
+import { X } from 'lucide-react';
+import { goSignIn } from '@/lib/signIn';
+import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { usePlus, invalidatePlus, type PlusSource } from '@/lib/plus';
 import { plusPromptUsedThisSession } from '@/lib/plusUpsell';
 import { trackPlusPaywallViewed, trackPlusPromptShown, track } from '@/lib/analytics';
@@ -37,12 +36,12 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 /** One line, keyed to where they came from. Empty = the H2 leads. */
 const CONTEXT: Record<PlusSource, string> = {
-  halo: "You tapped the Halo — it's a Plus gift.",
-  balance: 'Out of Threads mid-combo? Plus drops 500 on you every month.',
-  fanclub: "Three gifts tonight. You're exactly who Plus is for.",
-  entrance: 'That gold walk-in is Plus.',
-  replay: 'Replays from the last 14 days are a Plus thing.',
-  double_impact: 'Plus gifts count double during a Double Impact hour.',
+  halo: 'Halo is a gift only Plus members can send.',
+  balance: `Plus gives you 500 ${CURRENCY.many} every month.`,
+  fanclub: 'You send a lot of gifts. Plus gives you more to send.',
+  entrance: 'The gold arrival comes with Plus.',
+  replay: 'Older replays come with Plus.',
+  double_impact: 'In a Double Impact hour, gifts from Plus members count twice.',
   profile: '',
   manual: '',
 };
@@ -71,7 +70,9 @@ export function PlusPaywallSheet({
   // iOS price: null = still asking StoreKit, '' = product doesn't exist yet.
   const [applePrice, setApplePrice] = useState<string | null>(null);
 
+  const still = useReducedMotion();
   const ctaRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const returnFocusTo = useRef<Element | null>(null);
 
   // ─── Open: analytics, focus, iOS price ───
@@ -106,9 +107,16 @@ export function PlusPaywallSheet({
     if (!isOpen) return;
     function onKey(e: KeyboardEvent) {
       if (e.key === 'Escape') onClose();
+      if (e.key === 'Tab' && panelRef.current) {
+        const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>('a[href],button:not([disabled])'));
+        if (!items.length) return;
+        const first = items[0], last = items[items.length - 1], at = document.activeElement;
+        if (!panelRef.current.contains(at) || (e.shiftKey && (at === first || at === panelRef.current))) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+        else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+      }
     }
     window.addEventListener('keydown', onKey);
-    const t = setTimeout(() => ctaRef.current?.focus(), 420);
+    const t = setTimeout(() => panelRef.current?.focus({ preventScroll: true }), 300);
     return () => {
       window.removeEventListener('keydown', onKey);
       clearTimeout(t);
@@ -142,7 +150,7 @@ export function PlusPaywallSheet({
         } else if (result.status === 'pending') {
           setError("Purchase is pending approval. You'll get Plus once it's approved.");
         } else if (result.status !== 'cancelled') {
-          setError('That purchase didn’t go through. Try again in a moment.');
+          setError("The purchase didn't go through. Try again.");
         }
       } catch (err: any) {
         setError(err?.message || "Couldn't reach the App Store for Plus. Check your connection and try again.");
@@ -154,7 +162,7 @@ export function PlusPaywallSheet({
     try {
       const token = localStorage.getItem('token');
       if (!token) {
-        router.push('/auth/login');
+        goSignIn();
         setWorking(false);
         return;
       }
@@ -167,7 +175,7 @@ export function PlusPaywallSheet({
       if (!res.ok) {
         setError(
           payload?.error?.code === 'PLUS_SALES_DISABLED'
-            ? "Plus isn't on sale right now. Nothing has changed about your Threads."
+            ? "Plus isn't on sale right now. Your balance hasn't changed."
             : payload?.error?.message || "Checkout didn't open. Try again in a moment.",
         );
       } else if (payload?.url) {
@@ -194,11 +202,11 @@ export function PlusPaywallSheet({
         const found = await iap.restorePlus();
         invalidatePlus();
         await refresh();
-        setRestoreResult(found ? "Restored — you're Plus." : 'No Plus purchase found on this Apple ID.');
+        setRestoreResult(found ? "Restored. You have Plus." : 'No Plus purchase found on this Apple ID.');
       } else {
         invalidatePlus();
         await refresh();
-        setRestoreResult('Membership re-checked.');
+        setRestoreResult('Membership checked.');
       }
     } catch (err: any) {
       setError(err?.message || "Couldn't reach the store. Try again in a moment.");
@@ -217,6 +225,7 @@ export function PlusPaywallSheet({
     ? new Date(data.currentPeriodEnd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
     : null;
 
+  const away = still ? { opacity: 0 } : { y: '100%' };
   return (
     <AnimatePresence>
       {isOpen && (
@@ -225,174 +234,101 @@ export function PlusPaywallSheet({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
             onClick={onClose}
-            className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-md"
+            className="fixed inset-0 z-[80] bg-black/50"
             aria-hidden
           />
 
           <motion.div
+            ref={panelRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-label="Be With Me Plus"
-            initial={{ y: '100%' }}
-            animate={{ y: 0 }}
-            exit={{ y: '100%' }}
-            transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-            className="fixed bottom-0 left-0 right-0 z-[81] max-h-[92vh] overflow-y-auto rounded-t-[28px] celebration-canvas grain border-t border-white/10 shadow-couture surface-cinema"
+            initial={away}
+            animate={still ? { opacity: 1 } : { y: 0 }}
+            exit={{ ...away, transition: { duration: still ? 0.12 : 0.2 } }}
+            transition={{ duration: still ? 0.12 : 0.26, ease: [0.2, 0.8, 0.2, 1] }}
+            className="fixed inset-x-0 bottom-0 z-[81] mx-auto max-h-[92dvh] max-w-[630px] overflow-y-auto overscroll-contain rounded-t-[20px] bg-ink-900 text-primary outline-none"
           >
-            {/* gold crest on the top edge */}
-            <div
-              className="pointer-events-none absolute top-0 left-0 right-0 h-px opacity-75"
-              style={{ background: 'linear-gradient(90deg, transparent, #FFD98E 30%, #F5C044 50%, #FF6A3D 75%, transparent)' }}
-              aria-hidden
-            />
+            <div className="flex justify-center pb-1 pt-2.5"><span className="h-[5px] w-9 rounded-full bg-ink-600" /></div>
 
-            <div className="relative flex justify-center pt-3 pb-1">
-              <div className="w-10 h-1 rounded-full bg-white/20" />
-            </div>
-
-            <div
-              className="relative px-5 md:max-w-xl md:mx-auto"
-              /* .safe-area-pb would override a pb-* utility outright, so the
-                 inset is folded into one padding-bottom instead. */
-              style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 28px)' }}
-            >
-              {/* Header */}
-              <div className="flex items-start justify-between mt-3.5 gap-3">
-                <PlusWordmark size={plus ? 50 : 84} />
-                <button
-                  onClick={onClose}
-                  aria-label="Close"
-                  className="tap -mr-1 flex items-center justify-center shrink-0"
-                >
-                  <span className="w-10 h-10 rounded-full bg-white/[0.06] border border-white/10 flex items-center justify-center text-secondary">
-                    <X className="w-[18px] h-[18px]" />
-                  </span>
+            <div className="px-4" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)' }}>
+              <div className="mt-2 flex items-start justify-between gap-3">
+                <PlusWordmark size={plus ? 50 : 72} />
+                <button type="button" onClick={onClose} aria-label="Close" className="top-action -mr-2.5 -mt-1.5 flex-none">
+                  <X className="h-6 w-6" strokeWidth={1.9} />
                 </button>
               </div>
 
               {plus ? (
-                /* ─── Already a member: a status card, never a second buy button ─── */
-                <div className="mt-4">
-                  <div className="rounded-3xl bg-white/[0.04] border border-white/10 px-4 py-3.5 flex items-center gap-3">
+                /* ─── Already a member: a status, never a second buy button ─── */
+                <div className="mt-5">
+                  <div className="flex items-center gap-3">
                     <PlusBadge size="lg" />
                     <div className="min-w-0">
-                      <p className="text-white text-[15px] font-bold">You&apos;re Plus</p>
-                      <p className="text-tertiary text-xs mt-0.5">
-                        {data.cancelAtPeriodEnd && renewsOn
-                          ? `Ends ${renewsOn}`
-                          : renewsOn
-                            ? `Renews ${renewsOn}`
-                            : 'Active'}
+                      <p className="t-name">You have Plus</p>
+                      <p className="text-body text-secondary">
+                        {data.cancelAtPeriodEnd && renewsOn ? `Ends ${renewsOn}` : renewsOn ? `Renews ${renewsOn}` : 'On'}
                       </p>
                     </div>
                   </div>
-                  <button
-                    ref={ctaRef}
-                    onClick={() => { onClose(); router.push('/settings/plus'); }}
-                    className="glimmer overflow-hidden btn-couture w-full min-h-[52px] mt-4 text-base flex items-center justify-center gap-2 no-select"
-                  >
+                  <button ref={ctaRef} type="button" onClick={() => { onClose(); router.push('/settings/plus'); }} className="q-btn q-btn-gold q-btn-lg mt-5 w-full">
                     Manage Plus
-                    <ArrowRight className="w-5 h-5" />
                   </button>
                 </div>
               ) : (
                 <>
-                  {context && (
-                    <div className="flex items-center gap-2 -mt-1 text-[12px] text-tertiary">
-                      <HaloGlyph size={18} />
-                      <span>{context}</span>
-                    </div>
-                  )}
+                  {context && <p className="mt-3 text-body text-secondary">{context}</p>}
 
-                  <h2 className="text-[22px] font-bold tracking-[-0.012em] leading-[1.15] text-white mt-4">
-                    Be louder than everyone else.
-                  </h2>
+                  <h2 className="t-h2 mt-4">{currencyAmount(500)} a month, and more</h2>
+                  <p className="mt-1 text-body text-secondary">You get them when you join, then every month.</p>
 
-                  <p className="text-sm text-secondary mt-2 leading-relaxed">
-                    <b className="text-gold-300 font-bold">500 Threads</b> land the second you join, then every
-                    month — that&apos;s the $4.99 pack, and everything below is on top.
-                  </p>
-
-                  {/* Four perks. Tiles, not a checklist — and not controls, so
-                      they get no hover affordance and no tab stop. */}
-                  <ul className="grid grid-cols-4 gap-2 mt-4 list-none">
-                    <PerkTile icon={<PlusBadge size="xl" />} label="Gold badge" sub="In every room" />
-                    <PerkTile icon={<HaloGlyph size={28} />} label="Halo" sub="750 · Plus only" />
-                    <PerkTile icon={<ComboGlyph size={26} />} label="Double Impact" sub="Gifts count ×2" />
-                    <PerkTile icon={<PinGlyph size={26} />} label="Pin a message" sub="Once a day" />
+                  {/* Four perks. Not controls: no press, no tab stop. */}
+                  <ul className="mt-4 grid list-none grid-cols-2 gap-x-4 gap-y-4">
+                    <Perk icon={<PlusBadge size="lg" />} label="Gold badge" sub="In every room" />
+                    <Perk icon={<HaloGlyph size={26} />} label="Halo" sub="A gift only members send" />
+                    <Perk icon={<ComboGlyph size={26} />} label="Double Impact" sub="Gifts count twice" />
+                    <Perk icon={<PinGlyph size={24} />} label="Pin a message" sub="Once a day" />
                   </ul>
+                  <p className="mt-4 text-body text-secondary">Also a gold arrival when you walk in, and 14 days of replays from people you follow.</p>
 
-                  <p className="text-[12px] text-tertiary mt-2.5 leading-relaxed">
-                    Plus a gold walk-in when you arrive, and 14 days of replays from creators you follow.
-                  </p>
+                  {error && <p role="alert" className="mt-4 text-body text-live">{error}</p>}
 
-                  {error && (
-                    <div className="mt-4 flex items-start gap-2.5 rounded-2xl bg-live/10 border border-live/25 px-3.5 py-3">
-                      <AlertTriangle className="w-4 h-4 text-live mt-px shrink-0" />
-                      <p className="text-[12px] text-white/85 leading-relaxed flex-1">{error}</p>
-                      <button onClick={() => setError(null)} className="text-[11px] text-tertiary underline shrink-0 min-h-[20px]">
-                        Dismiss
-                      </button>
-                    </div>
-                  )}
-
-                  {/* CTA */}
                   {appleMissing ? (
-                    <p className="mt-4 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-4 py-3.5 text-[13px] text-secondary text-center">
-                      Plus is coming to the App Store soon.
-                    </p>
+                    <p className="mt-5 text-chat text-primary">Plus can&apos;t be bought in the app right now.</p>
                   ) : !data.salesEnabled ? (
-                    <p className="mt-4 rounded-2xl bg-white/[0.03] border border-white/[0.07] px-4 py-3.5 text-[13px] text-secondary text-center">
-                      Plus isn&apos;t on sale right now.
-                    </p>
+                    <p className="mt-5 text-chat text-primary">Plus isn&apos;t on sale right now.</p>
                   ) : (
                     <button
                       ref={ctaRef}
+                      type="button"
                       onClick={join}
                       disabled={working || applePending}
-                      className="glimmer overflow-hidden btn-couture w-full min-h-[52px] mt-4 text-base font-extrabold flex items-center justify-center gap-2 no-select disabled:opacity-60"
+                      aria-busy={working || applePending || undefined}
+                      className="q-btn q-btn-gold q-btn-lg mt-5 w-full"
                     >
-                      {working ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          Opening…
-                        </>
-                      ) : applePending ? (
-                        <>
-                          Join Plus ·{' '}
-                          <span className="inline-block w-16 h-[1em] rounded-full bg-black/15 align-middle" aria-label="loading price" />
-                        </>
-                      ) : (
-                        <>Join Plus · {priceLabel} / month</>
-                      )}
+                      {working ? 'Opening' : applePending ? 'Getting the price' : `Join Plus, ${priceLabel} a month`}
                     </button>
                   )}
 
                   {/* Honest terms. The Apple paragraph is the same one
                       SubscribeTierSheet uses, verbatim (Guideline 3.1.2). */}
-                  <p className="text-[11px] leading-relaxed text-tertiary mt-2.5">
+                  <p className="mt-3 text-[13px] leading-[18px] text-secondary">
                     {useAppleIAP
                       ? 'Payment will be charged to your Apple ID account at confirmation of purchase. Subscription automatically renews monthly unless canceled at least 24 hours before the end of the current period. Your account will be charged for renewal within 24 hours prior to the end of the current period. You can manage and cancel your subscriptions by going to your Apple ID Settings → Subscriptions after purchase. No refunds for partial billing periods.'
-                      : `${priceLabel || '$7.99'} renews monthly. Cancel anytime and keep Plus through the month you've paid for. Each drop is about $2.38 of gifts to a creator — they keep 80%.`}
+                      : `${priceLabel || '$7.99'} renews monthly. Cancel anytime and keep Plus through the month you've paid for. Each month's ${CURRENCY.many} are about $2.38 of gifts to a creator, and they keep 80%.`}
                   </p>
 
-                  <div className="flex items-center gap-4 mt-2 text-[11px] text-tertiary">
-                    <a href="/terms" className="underline underline-offset-2 min-h-[22px] inline-flex items-center">Terms</a>
-                    <a href="/privacy" className="underline underline-offset-2 min-h-[22px] inline-flex items-center">Privacy</a>
-                    <button
-                      onClick={restore}
-                      disabled={restoring}
-                      className="underline underline-offset-2 inline-flex items-center gap-1.5 min-h-[22px] disabled:opacity-50"
-                    >
-                      {restoring ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
-                      Restore purchases
+                  <div className="mt-1 flex items-center gap-5 text-[13px] text-secondary">
+                    <a href="/terms" className="inline-flex min-h-[44px] min-w-[44px] items-center underline underline-offset-2">Terms</a>
+                    <a href="/privacy" className="inline-flex min-h-[44px] items-center underline underline-offset-2">Privacy</a>
+                    <button type="button" onClick={restore} disabled={restoring} aria-busy={restoring || undefined} className="inline-flex min-h-[44px] items-center underline underline-offset-2">
+                      {restoring ? 'Restoring' : 'Restore purchases'}
                     </button>
                   </div>
-
-                  {restoreResult && (
-                    <p className="mt-1.5 text-[11px] text-secondary">{restoreResult}</p>
-                  )}
+                  {restoreResult && <p role="status" className="text-body text-secondary">{restoreResult}</p>}
                 </>
               )}
             </div>
@@ -403,13 +339,14 @@ export function PlusPaywallSheet({
   );
 }
 
-/** A perk tile. Not a control: no tap target, no hover, no checkmark. */
-function PerkTile({ icon, label, sub }: { icon: ReactNode; label: string; sub: string }) {
+function Perk({ icon, label, sub }: { icon: ReactNode; label: string; sub: string }) {
   return (
-    <li className="relative rounded-[18px] px-2 pt-3 pb-2.5 min-h-[98px] overflow-hidden flex flex-col items-center gap-[7px] text-center bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/[0.08]">
-      <span className="h-[30px] flex items-center justify-center">{icon}</span>
-      <b className="text-[12px] font-bold leading-[1.15] min-h-[28px] flex items-center justify-center text-white">{label}</b>
-      <small className="text-[11px] leading-[1.2] text-tertiary">{sub}</small>
+    <li className="flex items-start gap-2.5">
+      <span className="flex h-7 w-7 flex-none items-center justify-center">{icon}</span>
+      <span className="min-w-0">
+        <b className="block text-body font-semibold text-primary">{label}</b>
+        <span className="block text-body text-secondary">{sub}</span>
+      </span>
     </li>
   );
 }

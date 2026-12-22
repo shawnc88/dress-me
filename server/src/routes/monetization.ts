@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { getBlockedUserIds } from '../utils/moderation';
 
 export const monetizationRouter = Router();
 
@@ -69,9 +70,11 @@ monetizationRouter.post('/events', authenticate, async (req: Request, res: Respo
 
 // ─── ALL-TIME SUPPORTER LEADERBOARD PER CREATOR ─────────────────
 
-// GET /api/monetization/leaderboard/:creatorId — Top all-time gifters for a creator
-monetizationRouter.get('/leaderboard/:creatorId', async (req: Request, res: Response, next: NextFunction) => {
+// GET /api/monetization/leaderboard/:creatorId — Top all-time gifters for a
+// creator. Signed-in viewers only; hidden, deleted and blocked people left out.
+monetizationRouter.get('/leaderboard/:creatorId', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
+    if (!req.user) return res.json({ leaderboard: [] });
     const creatorId = req.params.creatorId;
 
     // Get all streams for this creator
@@ -88,17 +91,17 @@ monetizationRouter.get('/leaderboard/:creatorId', async (req: Request, res: Resp
     // Aggregate gifts across all streams
     const gifts = await prisma.gift.groupBy({
       by: ['senderId'],
-      where: { streamId: { in: streamIds } },
+      where: { streamId: { in: streamIds }, senderId: { notIn: [...(await getBlockedUserIds(req.user.userId))] } },
       _sum: { threads: true },
       _count: true,
       orderBy: { _sum: { threads: 'desc' } },
-      take: 10,
+      take: 30,
     });
 
     const userIds = gifts.map(g => g.senderId);
     const [users, subscriptions] = await Promise.all([
       prisma.user.findMany({
-        where: { id: { in: userIds } },
+        where: { id: { in: userIds }, hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } },
         select: { id: true, username: true, displayName: true, avatarUrl: true },
       }),
       prisma.fanSubscription.findMany({
@@ -110,9 +113,9 @@ monetizationRouter.get('/leaderboard/:creatorId', async (req: Request, res: Resp
     const userMap = new Map(users.map(u => [u.id, u]));
     const subMap = new Map(subscriptions.map(s => [s.userId, s.tier?.name || null]));
 
-    const leaderboard = gifts.map((g, i) => ({
+    const leaderboard = gifts.filter((g) => userMap.has(g.senderId)).slice(0, 10).map((g, i) => ({
       rank: i + 1,
-      user: userMap.get(g.senderId) || { username: 'unknown', displayName: 'Unknown' },
+      user: userMap.get(g.senderId)!,
       totalThreads: g._sum.threads || 0,
       giftCount: g._count,
       tier: subMap.get(g.senderId) || null,

@@ -68,30 +68,16 @@ export function useStreamSocket(streamId: string | undefined, token: string | nu
         username: 'system',
         displayName: 'System',
         role: 'SYSTEM',
-        content: `Your message was blocked: ${data.reason}`,
+        content: `That message wasn't sent. ${data.reason}`,
         timestamp: new Date().toISOString(),
       });
     };
-    const onViewerJoined = (data: any) => {
-      addMessage({
-        id: `join-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        type: 'system',
-        username: 'system',
-        displayName: 'System',
-        role: 'SYSTEM',
-        badge: data.badge,
-        content: `${data.displayName} joined`,
-        timestamp: new Date().toISOString(),
-      });
-    };
-
     socket.on('connect', onConnect);
     socket.on('chat-history', onChatHistory);
     socket.on('disconnect', onDisconnect);
     socket.on('new-message', onNewMessage);
     socket.on('gift-received', onGiftReceived);
     socket.on('message-blocked', onMessageBlocked);
-    socket.on('viewer-joined', onViewerJoined);
 
     // The shared socket may already be connected (an overlay opened it first),
     // in which case 'connect' won't fire again — join immediately.
@@ -108,7 +94,6 @@ export function useStreamSocket(streamId: string | undefined, token: string | nu
       socket.off('new-message', onNewMessage);
       socket.off('gift-received', onGiftReceived);
       socket.off('message-blocked', onMessageBlocked);
-      socket.off('viewer-joined', onViewerJoined);
       clearMessages();
       // Do NOT disconnectSocket(): the singleton is shared with the gift /
       // entrance / heart overlays — disconnecting here kills their effects until

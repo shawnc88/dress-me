@@ -1,52 +1,52 @@
 import { useRouter } from 'next/router';
-import { goBack } from '@/lib/back';
-import { useState, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { ChatOverlay } from '@/components/chat/ChatOverlay';
+import { MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react';
+import { muxStill } from '@/components/home/ClipApron';
+import { Stage, type StageMode } from '@/components/stage/Stage';
+import { ShowPoster } from '@/components/stage/ShowPoster';
+import { PeopleEdge } from '@/components/room/PeopleEdge';
+import { RoomSentence } from '@/components/room/RoomSentence';
+import { RoomMoreSheet } from '@/components/room/RoomMoreSheet';
+import { GiftMoment, ROOM_FOOT, ROOM_FOOT_KEYBOARD } from '@/components/room/GiftMoment';
+import { RoomChat } from '@/components/chat/RoomChat';
+import { RoomComposer } from '@/components/chat/RoomComposer';
 import { ChatPin } from '@/components/chat/ChatPin';
 import { GiftPanel, hasArmedGift } from '@/components/video/GiftPanel';
 import { PollOverlay } from '@/components/video/PollOverlay';
-import { FloatingActions } from '@/components/ui/FloatingActions';
-import { GiftGoalBar } from '@/components/stream/GiftGoalBar';
-import { haptic } from '@/utils/native';
-import { NumberRoller } from '@/components/ui/NumberRoller';
-import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
-import { LiveEffectsEngine } from '@/components/live-effects/LiveEffectsEngine';
-import { HeartTapOverlay, tapHeart } from '@/components/ui/HeartTapOverlay';
-import { ShareSheet } from '@/components/ui/ShareSheet';
-import { ReportSheet } from '@/components/ui/ReportSheet';
-import { GiftLeaderboard } from '@/components/ui/GiftLeaderboard';
-import { TopGifters } from '@/components/ui/TopGifters';
-import { FollowPrompt } from '@/components/ui/FollowPrompt';
-import { useFeedEvents } from '@/hooks/useFeedEvents';
-import { useViewerPresence } from '@/hooks/useViewerPresence';
-import { useEngagement } from '@/hooks/useEngagement';
-import { X, ChevronLeft, Sparkles, Volume2, VolumeX, Gift, Heart } from 'lucide-react';
-import { SpendingTriggers } from '@/components/stream/SpendingTriggers';
+import { roomVideo } from '@/components/video/roomVideo';
+import type { VideoState } from '@/components/video/VideoSurface';
 import { ClubPoolStrip } from '@/components/stream/ClubPoolStrip';
-import { LiveGiftCallout } from '@/components/stream/LiveGiftCallout';
+import { GiftGoalBar, type DoubleImpactWindow } from '@/components/stream/GiftGoalBar';
+import { EntranceLayer } from '@/components/live-effects/EntranceLayer';
+import { MoneyMomentLayer } from '@/components/live-effects/MoneyMomentLayer';
 import { SuiteInviteModal } from '@/components/suite/SuiteInviteModal';
-import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
-import { SupporterLeaderboard } from '@/components/monetization/SupporterLeaderboard';
-import { ScarcityBadge } from '@/components/monetization/ScarcityBadge';
-import { VipBadge } from '@/components/ui/VipBadge';
-import { fetchWithTimeout } from '@/utils/api';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { Face } from '@/components/ui/Face';
+import { HeartTapOverlay, tapHeart } from '@/components/ui/HeartTapOverlay';
+import { useEngagement } from '@/hooks/useEngagement';
+import { useFeedEvents } from '@/hooks/useFeedEvents';
+import { useReminder } from '@/hooks/useReminder';
+import { useRoomPeople } from '@/hooks/useRoomPeople';
+import { useViewerPresence } from '@/hooks/useViewerPresence';
+import { useVisibleHeight } from '@/hooks/useVisibleHeight';
+import { goSignIn } from '@/lib/signIn';
+import { goBack } from '@/lib/back';
+import { usePool } from '@/lib/pools';
+import { fetchShows, firstName, showState, wasLiveLabel, type Show } from '@/lib/shows';
+import { useChatStore } from '@/store/chatStore';
+import { ApiError, apiFetch } from '@/utils/api';
+import { getStoredUser } from '@/utils/authUser';
+import { haptic } from '@/utils/native';
 import { getSocket, connectSocket } from '@/utils/socket';
-import type { DoubleImpactWindow } from '@/components/stream/GiftGoalBar';
 
 const VideoSurface = dynamic(
   () => import('@/components/video/VideoSurface').then((m) => m.VideoSurface),
-  { ssr: false }
+  { ssr: false, loading: () => <div className="h-full w-full bg-ink-900" /> }
 );
 
-/*
- * 3D is EVENT-DRIVEN only (gifts + entrances via LiveEffectsEngine + GiftScene).
- * GUARDRAIL: never a WebGL canvas behind/over the live video — and no ambient
- * 3D backdrops on the LOADING / SCHEDULED / ENDED states either. Those states
- * use the cheap colorful CSS `.celebration-canvas` instead.
- */
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface StreamData {
@@ -55,81 +55,221 @@ interface StreamData {
   description: string | null;
   status: string;
   streamType: string;
-  viewerCount: number;
-  peakViewers: number;
   startedAt: string | null;
-  muxPlaybackId: string | null;
+  endedAt: string | null;
+  thumbnailUrl: string | null;
+  /** Left out by the server when this viewer may not watch. */
+  muxPlaybackId?: string | null;
+  replayUrl?: string | null;
+  creatorId: string;
   creator: {
-    user: { username: string; displayName: string; avatarUrl?: string };
+    id: string;
+    userId: string;
+    user: { username: string; displayName: string; avatarUrl?: string | null };
   };
-  polls: Array<{ id: string; question: string; options: any[]; isActive: boolean }>;
+  polls?: Array<{ id: string; question: string; options: any[]; isActive: boolean }>;
+}
+
+/** "14 min", "1 h 5 min". Nothing in the first minute. */
+function minutes(from: string | null, to: number): string {
+  const m = from ? Math.floor((to - new Date(from).getTime()) / 60_000) : 0;
+  if (m < 1) return '';
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
+/** A screen with nothing on it but one sentence and a way out. */
+function Alone({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="fixed inset-0 bg-ground px-4 text-primary">
+      <Head><title>Be With Me</title></Head>
+      <div className="mx-auto max-w-[398px]" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        <button type="button" onClick={onClose} aria-label="Close" className="top-action -mr-2.5 ml-auto"><X aria-hidden className="h-6 w-6" strokeWidth={1.9} /></button>
+        <div className="pt-[22vh]">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** A short hiccup is not worth words. After 4 seconds it is. */
+function SlowNote({ text }: { text: string | null }) {
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (!text) { setShown(null); return; }
+    const t = setTimeout(() => setShown(text), 4000);
+    return () => clearTimeout(t);
+  }, [text]);
+  return shown ? <p role="status" className="flex min-h-[44px] items-center text-chat text-secondary">{shown}</p> : null;
+}
+
+/** The show is over: the recording if there is one, the next show, Follow. */
+function AfterRoom({ stream, own, following, onFollow }: { stream: StreamData; own: boolean; following: boolean | null; onFollow: () => void }) {
+  const router = useRouter();
+  const first = firstName(stream.creator.user.displayName);
+  const [next, setNext] = useState<Show | null>(null);
+  useEffect(() => {
+    let alive = true;
+    fetchShows()
+      .then(({ upcoming }) => { if (alive) setNext(upcoming.find((s) => s.creator.creatorId === stream.creatorId && showState(s) !== 'missed') ?? null); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [stream.creatorId]);
+  const { mine, busy, error, toggle } = useReminder(next?.id);
+  const ran = stream.endedAt ? minutes(stream.startedAt, new Date(stream.endedAt).getTime()) : '';
+  const canFollow = !own && following === false;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col pt-5">
+      <h1 className="t-h2 text-primary">{own ? 'Your show has ended' : `${first}'s show has ended`}</h1>
+      <p className="mt-1 text-body text-secondary">{stream.title}{ran && `, ${ran}`}</p>
+      <div className="mt-2 min-h-0 flex-1 overflow-y-auto">
+        {next && <ShowPoster show={next} size="strip" mine={mine} remindBusy={busy} onRemind={toggle} onOpen={() => router.push(`/class/${next.id}`)} />}
+        {error && <p role="alert" className="text-label text-live">{error}</p>}
+      </div>
+      <div className="flex flex-none gap-3 pt-3" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+        {stream.replayUrl ? (
+          <>
+            <button type="button" onClick={() => router.push(`/replay/${stream.id}`)} className="q-btn q-btn-lg q-btn-gold flex-1">Watch the recording</button>
+            {canFollow && <button type="button" onClick={onFollow} className="q-btn q-btn-lg q-btn-quiet">Follow</button>}
+          </>
+        ) : canFollow ? (
+          <button type="button" onClick={onFollow} className="q-btn q-btn-lg q-btn-gold flex-1">Follow {first}</button>
+        ) : own ? (
+          <button type="button" onClick={() => router.push('/dashboard')} className="q-btn q-btn-lg q-btn-gold flex-1">Go to your dashboard</button>
+        ) : (
+          <button type="button" onClick={() => router.push(`/profile/${stream.creator.user.username}`)} className="q-btn q-btn-lg q-btn-quiet flex-1">See {first}&apos;s page</button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Where a piece of the page goes when its real home is moved about. */
+function Slot({ node }: { node: HTMLElement }) {
+  const at = useRef<HTMLDivElement>(null);
+  useEffect(() => { at.current?.appendChild(node); }, [node]);
+  return <div ref={at} className="flex min-h-0 flex-1 flex-col" />;
 }
 
 export default function StreamPage() {
   const router = useRouter();
-  const { id } = router.query;
+  const id = typeof router.query.id === 'string' ? router.query.id : undefined;
   const [stream, setStream] = useState<StreamData | null>(null);
-  const [playbackId, setPlaybackId] = useState<string | null>(null);
-  const [error, setError] = useState('');
-  const [showGifts, setShowGifts] = useState(false);
-  const [showLeaders, setShowLeaders] = useState(false);
-  const [showBuyCoins, setShowBuyCoins] = useState(false);
-  const [showShare, setShowShare] = useState(false);
-  const [threadBalance, setThreadBalance] = useState(0);
-  const [showReport, setShowReport] = useState(false);
-  const [showChat, setShowChat] = useState(true);
-  const [liked, setLiked] = useState(false);
-  const [following, setFollowing] = useState(false);
-  const [audioEnabled, setAudioEnabled] = useState(false);
-  const [suiteError, setSuiteError] = useState('');
-  const quickGiftRef = useRef(0);
+  const [error, setError] = useState<'missing' | 'offline' | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [me, setMe] = useState<{ id?: string } | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
   useEffect(() => {
-    if (!suiteError) return;
-    const t = setTimeout(() => setSuiteError(''), 4000);
-    return () => clearTimeout(t);
-  }, [suiteError]);
-  // Volume used to be binary — unmute jumped straight to 100%. Slider state
-  // lives here; the video element is resolved at interaction time.
-  const [volume, setVolume] = useState(1);
+    setSignedIn(!!localStorage.getItem('token'));
+    setMe(getStoredUser());
+  }, []);
+
+  const creatorId = stream?.creatorId;
+  const isLive = stream?.status === 'LIVE';
+  const gated = !!stream && stream.streamType !== 'PUBLIC' && !('muxPlaybackId' in stream);
+  const own = !!stream && !!me?.id && me.id === stream.creator.userId;
+  /** In the room: it is live and this person may see it. */
+  const watching = isLive && !gated;
+
+  // ── The show ──
+  useEffect(() => {
+    if (!id) return;
+    setStream(null);
+    setError(null);
+  }, [id]);
+  const joinedTrackedRef = useRef(false); // one stream_join per visit, though we read again and again
   const { trackEvent, trackViewDuration } = useFeedEvents();
-  const { viewerCount: liveViewerCount } = useViewerPresence(id as string | undefined);
-  const { trackEvent: trackEngagement } = useEngagement(id as string | undefined);
-  const [suiteInvite, setSuiteInvite] = useState<{ expiresAt: string } | null>(null);
-  const [showSuiteInvite, setShowSuiteInvite] = useState(false);
-  const seenInviteIds = useRef<Set<string>>(new Set());
-  // Only send stream_join once per mount — fetchStream polls every 5s
-  const joinedTrackedRef = useRef(false);
-  const [mySubBadge, setMySubBadge] = useState<string | null>(null);
-  const heartOverlayRef = useRef<{ tap: () => void; tapBurst: (n?: number) => void } | null>(null);
-  const reduceMotion = useReducedMotion();
-  // The creator's declared Double Impact hour — drives the goal-bar row and
-  // the gift panel's send sub-line. Null until we know.
-  const [doubleImpact, setDoubleImpact] = useState<DoubleImpactWindow | null>(null);
-  // A Halo buys its sender 60 seconds of a gold ring on every avatar they
-  // appear on in this room (chat + Top fans). username → expiry ms.
-  const [haloRings, setHaloRings] = useState<Record<string, number>>({});
-
-  // Check subscription badge for current user
+  const ended = !!stream && !isLive;
   useEffect(() => {
-    if (!stream) return;
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    const creatorId = (stream as any).creatorId;
+    if (!id) return;
+    let alive = true;
+    const read = () =>
+      apiFetch<{ stream: StreamData }>(`/api/streams/${id}`)
+        .then(({ stream: s }) => {
+          if (!alive) return;
+          setStream(s);
+          setError(null);
+          if (s?.creator && !joinedTrackedRef.current) {
+            joinedTrackedRef.current = true;
+            trackEvent(s.creatorId || s.creator.id || '', 'stream_join', undefined, s.id);
+          }
+        })
+        .catch((err) => {
+          if (!alive) return;
+          // Not found also means blocked: the same words for both. One missed
+          // read in the middle of a show is nothing; the next one comes soon.
+          if (err instanceof ApiError && (err.statusCode === 404 || err.statusCode === 400)) setError('missing');
+          else setError('offline');
+        });
+    read();
+    // Live: notice the end quickly. Ended: the recording takes a few minutes.
+    const timer = setInterval(() => { if (!document.hidden) read(); }, ended ? 20_000 : 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [id, retry, ended, trackEvent]);
+
+  // A booked show has nothing to watch yet. Its own page takes over and sends
+  // people back here the moment it starts.
+  useEffect(() => {
+    if (stream?.status === 'SCHEDULED') router.replace(`/class/${stream.id}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream?.status, stream?.id]);
+
+  useEffect(() => {
+    if (!creatorId || !id) return;
+    return trackViewDuration(creatorId, id);
+  }, [creatorId, id, trackViewDuration]);
+
+  // ── The people ──
+  useViewerPresence(watching ? id : undefined);
+  const { trackEvent: trackEngagement } = useEngagement(id);
+  // Ask who is here a moment after we came in, so the first answer has us in it.
+  const [peopleReady, setPeopleReady] = useState(false);
+  useEffect(() => {
+    setPeopleReady(false);
+    if (!watching) return;
+    const t = setTimeout(() => setPeopleReady(true), 700);
+    return () => clearTimeout(t);
+  }, [watching, id]);
+  const room = useRoomPeople(peopleReady ? id : null, stream?.creator.userId);
+
+  // "You came in" only once the server lists us: a hidden account is not seen,
+  // so it is not told that it was.
+  const listed = room.people.some((p) => p.isMe);
+  const saidHello = useRef(false);
+  const helloTimer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => () => clearTimeout(helloTimer.current), []);
+  const addMessage = useChatStore((s) => s.addMessage);
+  const hostFirst = stream ? firstName(stream.creator.user.displayName) : '';
+  useEffect(() => {
+    if (!listed || saidHello.current || own) return;
+    saidHello.current = true;
+    // Said once, then the line is given back to the conversation.
+    helloTimer.current = setTimeout(() => useChatStore.getState().removeMessage(`hello-${id}`), 6000);
+    addMessage({
+      id: `hello-${id}`, type: 'system', username: 'system', displayName: '', role: 'SYSTEM',
+      content: `You came in. ${hostFirst} can see you're here.`, timestamp: new Date().toISOString(),
+    });
+  }, [listed, own, id, hostFirst, addMessage]);
+
+  // ── What this person already has here ──
+  const [following, setFollowing] = useState<boolean | null>(null);
+  const [membership, setMembership] = useState<string | null>(null);
+  useEffect(() => {
     if (!creatorId) return;
-    fetch(`${API_URL}/api/fan-subscriptions/check/${creatorId}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-      .then(r => r.ok ? r.json() : null)
-      .then(data => {
-        if (data?.subscription?.tier?.name) setMySubBadge(data.subscription.tier.name.toLowerCase());
-      })
+    if (!localStorage.getItem('token')) { setFollowing(false); return; }
+    let alive = true;
+    apiFetch<{ following: string[] }>('/api/feed/following')
+      .then((d) => { if (alive) setFollowing(!!d?.following?.includes(creatorId)); })
       .catch(() => {});
-  }, [stream]);
+    apiFetch<any>(`/api/fan-subscriptions/check/${creatorId}`)
+      .then((d) => { if (alive) setMembership(d?.subscription?.tier?.name ?? null); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [creatorId]);
 
-  // Double Impact window for this creator — public, no auth needed.
+  // The creator's Double Impact hour opens and closes on the hour.
+  const [doubleImpact, setDoubleImpact] = useState<DoubleImpactWindow | null>(null);
   useEffect(() => {
-    const creatorId = (stream as any)?.creatorId;
-    if (!creatorId) return;
+    if (!creatorId || !watching) return;
     let alive = true;
     const load = () => {
       fetch(`${API_URL}/api/plus/double-impact?creatorId=${creatorId}`)
@@ -138,21 +278,14 @@ export default function StreamPage() {
         .catch(() => {});
     };
     load();
-    // The window opens and closes on the hour — re-check while the room is open.
     const t = setInterval(load, 60000);
     return () => { alive = false; clearInterval(t); };
-  }, [stream]);
+  }, [creatorId, watching]);
 
-  // Back from a purchase with a gift still queued? Open the sheet so the fan
-  // sees it go out instead of wondering where their threads went.
+  const [haloRings, setHaloRings] = useState<Record<string, number>>({});
+  // A Halo buys its sender 60 seconds of a gold ring in the chat.
   useEffect(() => {
-    if (!id || typeof id !== 'string') return;
-    if (hasArmedGift(id)) setShowGifts(true);
-  }, [id]);
-
-  // Halo ring — 60 seconds of gold on the sender's avatar, everywhere they show.
-  useEffect(() => {
-    if (!id) return;
+    if (!id || !watching) return;
     const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
     if (!token) return;
     const socket = getSocket() ?? connectSocket(token);
@@ -174,11 +307,20 @@ export default function StreamPage() {
     };
     socket.on('gift-received', onGift);
     return () => { socket.off('gift-received', onGift); };
-  }, [id]);
+  }, [id, watching]);
 
+  const [suiteInvite, setSuiteInvite] = useState<{ expiresAt: string } | null>(null);
+  const [showSuiteInvite, setShowSuiteInvite] = useState(false);
+  const [suiteError, setSuiteError] = useState('');
+  const seenInviteIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!suiteError) return;
+    const t = setTimeout(() => setSuiteError(''), 4000);
+    return () => clearTimeout(t);
+  }, [suiteError]);
   // Check for Suite invite — track seen IDs to prevent re-showing
   useEffect(() => {
-    if (!id) return;
+    if (!id || !watching) return;
     const token = localStorage.getItem('token');
     if (!token) return;
 
@@ -203,85 +345,14 @@ export default function StreamPage() {
     checkInvite();
     const interval = setInterval(checkInvite, 10000);
     return () => clearInterval(interval);
-  }, [id]);
-
-  useEffect(() => {
-    if (!id) return;
-
-    function fetchStream() {
-      fetchWithTimeout(`${API_URL}/api/streams/${id}`)
-        .then((r) => {
-          if (!r.ok) throw new Error('Stream not found');
-          return r.json();
-        })
-        .then((data) => {
-          setStream(data.stream);
-          setPlaybackId(data.stream?.muxPlaybackId || null);
-          if (data.stream?.creator && !joinedTrackedRef.current) {
-            joinedTrackedRef.current = true;
-            trackEvent(data.stream.creatorId || data.stream.creator.id || '', 'stream_join', undefined, data.stream.id);
-          }
-        })
-        .catch((err) => setError(err.message));
-    }
-
-    fetchStream();
-
-    // Poll every 5s to detect SCHEDULED → LIVE transition
-    const interval = setInterval(fetchStream, 5000);
-    return () => clearInterval(interval);
-  }, [id, trackEvent]);
-
-  // Hard cap: if the stream hasn't loaded after 12s (cold/hung backend),
-  // fall through to the existing error UI instead of hanging on the loader.
-  useEffect(() => {
-    if (!id || stream) return;
-    const t = setTimeout(() => setError('Stream not found'), 12000);
-    return () => clearTimeout(t);
-  }, [id, stream]);
-
-  // Track view duration
-  useEffect(() => {
-    if (!stream) return;
-    const creatorId = (stream as any).creatorId || '';
-    if (!creatorId) return;
-    return trackViewDuration(creatorId, stream.id);
-  }, [stream, trackViewDuration]);
-
-  // Fetch thread balance for spending triggers
-  useEffect(() => {
-    const t = localStorage.getItem('token');
-    if (!t) return;
-    fetch(`${API_URL}/api/threads/balance`, { headers: { Authorization: `Bearer ${t}` } })
-      .then(r => r.ok ? r.json() : null)
-      .then(data => { if (data?.balance != null) setThreadBalance(data.balance); })
-      .catch(() => {});
-  }, []);
-
-  // Check follow status when stream loads
-  useEffect(() => {
-    if (!stream) return;
-    const t = localStorage.getItem('token');
-    if (!t) return;
-    const creatorId = (stream as any).creatorId;
-    if (!creatorId) return;
-    fetch(`${API_URL}/api/feed/following`, {
-      headers: { Authorization: `Bearer ${t}` },
-    })
-      .then((r) => r.ok ? r.json() : null)
-      .then((data) => {
-        if (data?.following?.includes(creatorId)) setFollowing(true);
-      })
-      .catch(() => {});
-  }, [stream]);
+  }, [id, watching]);
 
   function handleFollow() {
     const t = localStorage.getItem('token');
     // Logged-out viewers used to hit a silent no-op here — the #1 "follow
     // button doesn't work" report. Send them to login like every other surface.
-    if (!t) { router.push('/auth/login'); return; }
+    if (!t) { goSignIn(); return; }
     if (!stream) return;
-    const creatorId = (stream as any).creatorId;
     if (!creatorId) return;
     // Optimistic UI
     setFollowing((prev) => !prev);
@@ -302,644 +373,327 @@ export default function StreamPage() {
       .catch(() => setFollowing((prev) => !prev)); // revert on error
   }
 
+  // ── Hearts are free. Money is only ever spent from the gift view. ──
+  const hearts = useRef<{ tap: () => void; tapBurst: (n?: number) => void } | null>(null);
+  const liked = useRef(false);
   function handleLike() {
     if (!stream) return;
-    // Flip the boolean state for the like button styling
-    setLiked(!liked);
-    // Always spawn a local heart so rapid tapping feels instant
-    heartOverlayRef.current?.tap();
-    // Broadcast to other viewers (rate-limited server-side)
+    hearts.current?.tap(); // at once, however fast they tap
+    haptic('light');
     tapHeart(stream.id);
-    if (!liked) {
-      trackEvent((stream as any).creatorId || '', 'like', undefined, stream.id);
-      trackEngagement('like');
-    }
+    if (liked.current) return;
+    liked.current = true;
+    trackEvent(stream.creatorId || '', 'like', undefined, stream.id);
+    trackEngagement('like');
   }
 
-  /* ─── ERROR state — stream not found (CSS celebration bg, no 3D) ─── */
-  if (error) {
+  // ── Picture and sound ──
+  const [video, setVideo] = useState<VideoState>('loading');
+  const [sound, setSound] = useState(false);
+  const [soundTried, setSoundTried] = useState(false);
+  const onVideoState = useCallback((s: VideoState) => {
+    setVideo(s);
+    if (s === 'loading') setSound(false);
+  }, []);
+  // Must run inside the tap: phones only allow sound from a real touch.
+  const toggleSound = () => {
+    const v = roomVideo();
+    if (!v) return;
+    setSoundTried(true);
+    if (sound && video !== 'blocked') { v.muted = true; setSound(false); return; }
+    v.muted = false;
+    v.volume = 1;
+    v.play()?.catch(() => {});
+    setSound(true);
+  };
+
+  // ── What is open ──
+  const [gifts, setGifts] = useState(false);
+  const [more, setMore] = useState(false);
+  const [showChat, setShowChat] = useState(true);
+  // Back from a purchase with a gift still queued: show it going out.
+  useEffect(() => { if (id && hasArmedGift(id)) setGifts(true); }, [id]);
+  const openGifts = () => {
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    setGifts(true);
+  };
+  useEffect(() => {
+    if (!gifts) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('[role="dialog"]')) setGifts(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [gifts]);
+
+  // One slim line above the chat at a time: arrival, poll, pool, goal.
+  const [arrival, setArrival] = useState(false);
+  const [bigGift, setBigGift] = useState(false);
+  const pools = usePool(watching ? id : undefined);
+  const poll = stream?.polls?.[0];
+  const poolOn = !!(pools.pool || pools.fired || pools.refunded);
+
+  const { keyboard } = useVisibleHeight();
+  const mode: StageMode = gifts ? 'gifts' : keyboard && !more ? 'keyboard' : 'room';
+
+  // The chat holds the connection, so it must outlive the switch to gifts and
+  // back. It lives in a box of its own that moves into the strip when shown.
+  const [chatBox, setChatBox] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = document.createElement('div');
+    el.className = 'flex min-h-0 flex-1 flex-col';
+    setChatBox(el);
+  }, []);
+
+  const leave = () => goBack('/?tab=live');
+  const toProfile = () => { if (stream?.creator.user.username) router.push(`/profile/${stream.creator.user.username}`); };
+
+  if (error === 'missing' || (error === 'offline' && !stream)) {
     return (
-      <div className="fixed inset-0 celebration-canvas grain overflow-hidden flex items-center justify-center px-8">
-        <div className="relative z-10 text-center max-w-sm animate-rise">
-          <p className="text-[11px] uppercase tracking-[0.4em] text-tertiary mb-4 no-select">
-            Stream not found
-          </p>
-          <h1 className="text-4xl font-extrabold tracking-tight text-white mb-4">
-            This stream isn&apos;t <span className="text-celebration">available</span>
-          </h1>
-          <p className="text-tertiary text-sm mb-8">{error}</p>
-          <button
-            onClick={() => router.push('/streams')}
-            className="btn-couture min-h-[48px] w-full shadow-glow"
-          >
-            Find who&apos;s live now
-          </button>
-        </div>
-      </div>
+      <Alone onClose={leave}>
+        {error === 'missing' ? (
+          <EmptyLine title="This show isn't here" detail="It may have been taken down, or the link is wrong." action={{ label: 'Go to Home', onClick: () => router.push('/?tab=live'), gold: true }} />
+        ) : (
+          <EmptyLine title="Can't reach Be With Me" detail="Check your connection and try again." action={{ label: 'Try again', onClick: () => { setError(null); setRetry((n) => n + 1); }, gold: true }} />
+        )}
+      </Alone>
     );
   }
 
-  /* ─── LOADING state — pre-join (CSS celebration bg, no 3D) ─── */
-  if (!stream) {
+  const user = stream?.creator.user;
+  const name = user?.displayName || '';
+  const liveFor = isLive ? minutes(stream!.startedAt, Date.now()) : '';
+  const crowd = room.total >= 10;
+  const edge = watching && !keyboard && !gifts && (room.people.length > 0 || crowd);
+
+  const top = (
+    <>
+      <div className="flex items-center gap-2.5 text-[#fff]">
+        {stream && (
+          <>
+            <button type="button" onClick={() => setMore(true)} aria-label={`About ${name}'s show`} className="flex min-h-[44px] min-w-0 items-center gap-2.5 text-left active:opacity-60">
+              <Face name={name} src={user!.avatarUrl} size={36} />
+              <span className="min-w-0">
+                <span className="t-name block truncate">{name}</span>
+                <span className="flex items-center gap-1.5 text-label">
+                  {isLive && <span aria-hidden className="h-2 w-2 flex-none rounded-full bg-live-dot" />}
+                  {isLive ? `Live${liveFor ? `, ${liveFor}` : ''}` : stream.endedAt ? wasLiveLabel(stream.endedAt) : 'Show ended'}
+                </span>
+              </span>
+            </button>
+            {isLive && following === false && !own && (
+              <button type="button" onClick={handleFollow} className="q-btn q-btn-sm q-btn-video ml-auto flex-none">Follow</button>
+            )}
+            <button type="button" onClick={() => setMore(true)} aria-label="More" className={`top-action flex-none !text-[#fff] ${isLive && following === false && !own ? '-ml-1.5' : 'ml-auto'}`}>
+              <MoreHorizontal aria-hidden className="h-6 w-6" strokeWidth={1.9} />
+            </button>
+          </>
+        )}
+        <button type="button" onClick={leave} aria-label="Close" className={`top-action -mr-2.5 flex-none !text-[#fff] ${stream ? '-ml-2.5' : 'ml-auto'}`}>
+          <X aria-hidden className="h-6 w-6" strokeWidth={1.9} />
+        </button>
+      </div>
+      {watching && id && (
+        <GiftMoment
+          streamId={id}
+          compact={mode === 'keyboard'}
+          onActive={setBigGift}
+          originFor={(u) => {
+            const i = crowd ? -1 : room.people.findIndex((p) => p.username === u);
+            return i < 0 ? 42 : 42 + i * 64;
+          }}
+        />
+      )}
+    </>
+  );
+
+  const moreSheet = stream && (
+    <RoomMoreSheet
+      open={more}
+      onClose={() => setMore(false)}
+      streamId={stream.id}
+      creatorId={creatorId}
+      creatorUsername={user!.username}
+      creatorName={name}
+      title={stream.title}
+      description={stream.description}
+      signedIn={signedIn}
+      own={own}
+      membership={membership}
+      chatShown={showChat}
+      onToggleChat={watching ? () => setShowChat((v) => !v) : undefined}
+      onProfile={toProfile}
+      onSignIn={() => goSignIn()}
+      onBlocked={() => router.push('/')}
+    />
+  );
+
+  if (stream && (gated || (ended && stream.status !== 'SCHEDULED'))) {
+    const recording = /stream\.mux\.com\/([^./?]+)/.exec(stream.replayUrl ?? '')?.[1];
+    const still = stream.thumbnailUrl || muxStill(recording);
     return (
-      <div className="fixed inset-0 celebration-canvas grain overflow-hidden">
-        <div className="relative z-10 h-full flex flex-col items-center justify-center px-8 text-center safe-area-pt safe-area-pb no-select">
-          <h1 className="text-5xl font-extrabold tracking-tight text-white animate-blur-in">
-            Be <span className="text-celebration">With</span> Me
-          </h1>
-          <p className="text-[11px] uppercase tracking-[0.4em] text-tertiary mt-5 animate-rise">
-            Joining the stream
-          </p>
-          <div className="mt-8 h-px w-40 overflow-hidden rounded-full bg-white/10">
-            <div className="h-full w-full animate-shimmer bg-[linear-gradient(90deg,transparent,rgba(245,192,68,0.9),rgba(255,106,61,0.9),transparent)] bg-[length:200%_100%]" />
+      <>
+        <Head><title>{`${stream.title || name} - Be With Me`}</title></Head>
+        <Stage
+          mode="room"
+          media={still
+            // eslint-disable-next-line @next/next/no-img-element
+            ? <img src={still} alt="" draggable={false} onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
+            : <div className="h-full w-full bg-ink-900" />}
+          top={top}
+          apron={gated ? (
+            <div className="flex flex-1 flex-col pt-5">
+              <h1 className="t-h2 text-primary">This show is for {hostFirst}&apos;s members</h1>
+              <p className="mt-1.5 text-body text-secondary">{signedIn ? stream.title : 'Already a member? Sign in to watch.'}</p>
+              <button type="button" onClick={signedIn ? toProfile : () => goSignIn()} className="q-btn q-btn-lg q-btn-gold mt-auto w-full" style={{ marginBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+                {signedIn ? 'See memberships' : 'Sign in'}
+              </button>
+            </div>
+          ) : (
+            <AfterRoom stream={stream} own={own} following={following} onFollow={handleFollow} />
+          )}
+        />
+        {moreSheet}
+      </>
+    );
+  }
+
+  const soundWords = video === 'blocked' ? 'Tap to play' : soundTried || mode !== 'room' ? '' : 'Tap for sound';
+  const soundButton = watching && stream!.muxPlaybackId && video !== 'failed' && !bigGift && (
+    <button
+      type="button"
+      onClick={toggleSound}
+      aria-label={video === 'blocked' ? 'Play' : sound ? 'Turn sound off' : 'Turn sound on'}
+      className={`q-btn q-btn-video ${soundWords ? '!px-4' : 'q-btn-icon'}`}
+    >
+      {sound && video !== 'blocked' ? <Volume2 aria-hidden className="h-6 w-6" strokeWidth={1.9} /> : <VolumeX aria-hidden className="h-6 w-6" strokeWidth={1.9} />}
+      {soundWords}
+    </button>
+  );
+
+  // Said once, in the strip, never over the picture.
+  const note = error === 'offline' || video === 'stalled' ? 'Reconnecting'
+    : video === 'failed' ? "This video can't play right now"
+    : watching && !stream!.muxPlaybackId ? `Waiting for ${hostFirst}'s picture` : null;
+
+  const chat = watching && id && stream && chatBox && createPortal(
+    <>
+      <div className={mode === 'keyboard' ? 'hidden' : edge && !crowd ? 'pt-[34px]' : crowd ? 'pt-3' : 'pt-5'}>
+        {!crowd && (room.ready
+          ? <RoomSentence room={room} hostName={name} as={own ? 'host' : signedIn ? 'viewer' : 'visitor'} />
+          : <p className="t-h2 invisible" aria-hidden>.</p>)}
+        <SlowNote text={note} />
+        <div className={note ? 'hidden' : ''}>
+          <EntranceLayer streamId={id} line onActive={setArrival} />
+          <div className={arrival ? 'hidden' : ''}>
+            {poll && <PollOverlay poll={poll} streamId={id} />}
+            <div className={poll ? 'hidden' : ''}>
+              <ClubPoolStrip streamId={id} creatorName={name} onChip={openGifts} />
+              <div className={poolOn ? 'hidden' : ''}><GiftGoalBar streamId={id} doubleImpact={doubleImpact} /></div>
+            </div>
           </div>
         </div>
       </div>
-    );
-  }
-
-  const isLive = stream.status === 'LIVE';
-  const isScheduled = stream.status === 'SCHEDULED';
-
-  // One unmute path for the top-bar toggle AND the big "Tap for sound" pill.
-  // Must run inside a tap handler — iOS only honors unmute from a gesture.
-  const enableAudio = () => {
-    const video = (document.querySelector('mux-player') as any)?.shadowRoot?.querySelector('video')
-      || document.querySelector('video');
-    if (video) {
-      video.muted = false;
-      video.volume = volume;
-      video.play().catch(() => {});
-      setAudioEnabled(true);
-    }
-  };
-  // A scheduled stream has no video to watch — this room is a dead end for
-  // anyone arriving from a shared link (dead volume, nothing to do). Send
-  // them to the landing page (creator card, content, follow, share) instead;
-  // it polls status and hands them back here the moment the stream goes live.
-  if (isScheduled && typeof window !== 'undefined') {
-    router.replace(`/class/${stream.id}`);
-    return null;
-  }
-  // Mirrors VideoSurface: ended/offline with no replay → plain fallback → ended cover
-  const showEndedCover = !isLive && !isScheduled && !playbackId;
-  const uptime = stream.startedAt
-    ? Math.round((Date.now() - new Date(stream.startedAt).getTime()) / 60000)
-    : 0;
-  const showSuiteCta = isLive && (stream.streamType === 'PREMIUM' || stream.streamType === 'ELITE');
-  const showFollowCta = isLive && !showSuiteCta && !following;
-  const hasMainCta = showSuiteCta || showFollowCta;
+      <div className={showChat ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        <div className="pt-1 empty:hidden"><ChatPin streamId={id} /></div>
+        {!signedIn && <p className="pt-3 text-body text-tertiary">Sign in to see what people are saying</p>}
+        <RoomChat streamId={id} hostUsername={user!.username} haloRings={haloRings} className="flex-1" />
+      </div>
+      {!showChat && <div className="flex-1" />}
+      <div className="flex-none pt-3" style={{ minHeight: mode === 'keyboard' ? ROOM_FOOT_KEYBOARD : ROOM_FOOT }}>
+        <RoomComposer streamId={id} hostName={name} onHeart={handleLike} onGift={own ? undefined : openGifts} isHost={own} />
+      </div>
+    </>,
+    chatBox,
+  );
 
   return (
     <>
-      <Head>
-        <title>{stream.title} - Be With Me</title>
-      </Head>
-
-      {/* ─── Full-Screen Vertical Layout ─── */}
-      <div className="surface-cinema fixed inset-0 bg-ink-950">
-        {/* Video fills entire screen */}
-        <div className="absolute inset-0 z-0">
+      <Head><title>{stream ? `${stream.title || name} - Be With Me` : 'Be With Me'}</title></Head>
+      <Stage
+        mode={mode}
+        largest="room"
+        focusY={0.35}
+        media={
           <VideoSurface
-            playbackId={playbackId}
-            streamId={stream.id}
-            streamStatus={stream.status}
-            creatorName={stream.creator.user.displayName}
-            title={stream.title}
+            playbackId={watching ? stream!.muxPlaybackId ?? null : null}
+            streamId={id}
+            streamStatus={stream?.status || ''}
+            creatorName={name}
+            title={stream?.title || ''}
+            viewerUserId={me?.id}
             isLive={isLive}
+            onState={onVideoState}
           />
+        }
+        // Stage's own words would land on the people's names; the strip says it instead.
+        state={video === 'loading' || video === 'failed' ? 'loading' : 'playing'}
+        still={stream?.thumbnailUrl}
+        top={top}
+        onPicture={!edge && soundButton ? <div className="flex justify-end">{soundButton}</div> : undefined}
+        edge={edge && (
+          <div className="relative">
+            <PeopleEdge people={room.people} total={room.total} />
+            {/* Beside a few faces, above many. */}
+            <div className={`absolute right-4 ${room.people.length > (soundWords ? 3 : 4) || crowd ? '-top-14' : '-top-[15px]'}`}>{soundButton}</div>
+          </div>
+        )}
+        apron={gifts && id ? (
+          <GiftPanel inline streamId={id} onClose={() => setGifts(false)} creatorName={name} streamTitle={stream?.title} doubleImpact={doubleImpact} />
+        ) : chatBox && <Slot node={chatBox} />}
+      />
+      {chat}
+
+      {watching && id && (
+        <div className="pointer-events-none fixed inset-y-0 left-1/2 z-20 w-full max-w-[430px] -translate-x-1/2 overflow-hidden">
+          <HeartTapOverlay streamId={id} controlRef={hearts} />
+          {own && <MoneyMomentLayer streamId={id} hold={bigGift} />}
         </div>
+      )}
+      {moreSheet}
 
-        {/* Cinematic scrims — legibility chrome over video (CSS only) */}
-        <div className="absolute inset-0 pointer-events-none" aria-hidden>
-          <div className="absolute top-0 inset-x-0 h-44 bg-gradient-to-b from-ink-950/85 via-ink-950/35 to-transparent" />
-          <div className="absolute bottom-0 inset-x-0 h-[22rem] bg-gradient-to-t from-ink-950/95 via-ink-950/45 to-transparent" />
-          {/* Faint neon color wash — pink energy low-left, cool blue depth high-right */}
-          <div className="absolute -bottom-16 -left-16 w-72 h-72 rounded-full bg-brand-500/10 blur-3xl" />
-          <div className="absolute -top-10 -right-14 w-60 h-60 rounded-full bg-accent-blue/10 blur-3xl" />
-        </div>
-
-        {/* ─── Cover: SCHEDULED — starting soon (CSS celebration bg, no 3D, no video underneath) ─── */}
-        {isScheduled && (
-          <div className="absolute inset-0 z-[5] celebration-canvas grain overflow-hidden pointer-events-none" aria-hidden>
-            <div className="relative z-10 h-full flex flex-col items-center justify-center px-8 pb-60 text-center no-select">
-              <div className="ring-creator mb-7">
-                <div className="w-20 h-20 rounded-full overflow-hidden bg-ink-800">
-                  {stream.creator.user.avatarUrl ? (
-                    <img src={stream.creator.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-2xl font-bold text-white">
-                      {stream.creator.user.displayName.charAt(0)}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <p className="text-[11px] uppercase tracking-[0.4em] text-accent-cyan/90 mb-4 animate-rise">
-                Starting soon
-              </p>
-              <h2 className="text-4xl font-extrabold tracking-tight text-white animate-blur-in">
-                {stream.creator.user.displayName}{' '}
-                <span className="text-celebration">is about to go live</span>
-              </h2>
-              <p className="text-tertiary text-sm mt-4">Hang tight — the stream kicks off any moment</p>
-              <div className="mt-8 h-px w-40 overflow-hidden rounded-full bg-white/10">
-                <div className="h-full w-full animate-shimmer bg-[linear-gradient(90deg,transparent,rgba(245,192,68,0.9),rgba(255,106,61,0.9),transparent)] bg-[length:200%_100%]" />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ─── Cover: ENDED / offline (no replay) — CSS celebration bg + CTAs, no 3D ─── */}
-        {showEndedCover && (
-          <div className="absolute inset-0 z-[5] celebration-canvas grain overflow-hidden pointer-events-none">
-            <div className="relative z-10 h-full flex flex-col items-center justify-center px-8 pb-64 text-center">
-              <p className="text-[11px] uppercase tracking-[0.4em] text-tertiary mt-2 no-select">
-                Offline
-              </p>
-              <h2 className="text-4xl font-extrabold tracking-tight text-white mt-3 animate-blur-in">
-                This stream <span className="text-celebration">has ended</span>
-              </h2>
-              <p className="text-tertiary text-sm mt-4">
-                {stream.creator.user.displayName}
-                {uptime > 0 ? ` was live for ${uptime} min — ` : ` has wrapped up — `}
-                catch them next time.
-              </p>
-              <div className="pointer-events-auto mt-8 w-full max-w-xs space-y-3">
-                <button
-                  onClick={() => router.push('/streams')}
-                  className="btn-couture w-full min-h-[48px] shadow-glow"
-                >
-                  Find who&apos;s live now
-                </button>
-                <button
-                  onClick={() => {
-                    if (stream.creator.user.username) {
-                      window.location.href = `/profile/${stream.creator.user.username}`;
-                    }
-                  }}
-                  className="btn-couture-ghost w-full min-h-[48px]"
-                >
-                  Visit {stream.creator.user.displayName}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ─── Top Bar — dark glass ─── */}
-        <div className="absolute top-0 left-0 right-0 z-30 safe-area-pt">
-          <div className="flex items-center justify-between gap-2 px-3 py-3 no-select">
-            {/* Back + Creator info */}
-            <div className="flex items-center gap-2 min-w-0">
-              <motion.button
-                whileTap={{ scale: 0.92 }}
-                onClick={() => {
-                  // Opened from a shared link = no in-app history; back must
-                  // still take the visitor somewhere, not silently no-op.
-                  goBack('/streams');
-                }}
-                aria-label="Back"
-                className="w-11 h-11 shrink-0 rounded-full bg-ink-950/55 backdrop-blur-xl border border-white/10 flex items-center justify-center shadow-glass-sm"
-              >
-                <ChevronLeft className="w-5 h-5 text-white" />
-              </motion.button>
-
-              <div className="flex items-center gap-2.5 min-w-0 rounded-full bg-ink-950/55 backdrop-blur-xl border border-white/10 pl-1.5 pr-4 py-1.5 shadow-glass-sm">
-                <div className={`shrink-0 ${isLive ? 'ring-creator' : ''}`}>
-                  <div className="w-8 h-8 rounded-full overflow-hidden bg-brand-500/25">
-                    {stream.creator.user.avatarUrl ? (
-                      <img src={stream.creator.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-xs font-bold text-brand-300">
-                        {stream.creator.user.displayName.charAt(0)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-                <div className="min-w-0">
-                  <p className="text-white text-xs font-semibold truncate">{stream.creator.user.displayName}</p>
-                  <p className="text-tertiary text-[11px] truncate">@{stream.creator.user.username}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Live badge + sound toggle + close */}
-            <div className="flex items-center gap-2 shrink-0">
-              {isLive && (
-                <motion.div
-                  initial={{ scale: 0.6, opacity: 0 }}
-                  animate={{ scale: 1, opacity: 1 }}
-                  transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                  className="flex h-11 items-center gap-2 rounded-full bg-ink-950/60 backdrop-blur-xl border border-live/30 pl-3 pr-3.5 shadow-glow-live"
-                >
-                  <motion.span
-                    animate={reduceMotion ? undefined : { scale: [1, 1.35, 1], opacity: [1, 0.65, 1] }}
-                    transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-                    className="w-2 h-2 rounded-full bg-live"
-                  />
-                  <span className="text-live text-[11px] font-bold tracking-[0.22em]">LIVE</span>
-                  <span className="w-px h-3.5 bg-white/15" />
-                  <span className="text-accent-cyan/90 text-[11px] font-medium tabular-nums">
-                    <NumberRoller value={liveViewerCount || stream.viewerCount} />
-                  </span>
-                </motion.div>
-              )}
-
-              {/* Sound — mute toggle + volume slider (was binary mute/100%).
-                  Only rendered when there's actually a player to control. */}
-              {!showEndedCover && (
-              <div
-                className={`flex items-center rounded-full backdrop-blur-xl border transition-colors ${
-                  audioEnabled
-                    ? 'bg-white/15 border-white/15 pr-3'
-                    : 'bg-live/70 border-live/40 shadow-glow-live'
-                }`}
-              >
-                <motion.button
-                  whileTap={{ scale: 0.92 }}
-                  aria-label={audioEnabled ? 'Mute' : 'Unmute'}
-                  onClick={() => {
-                    if (audioEnabled) {
-                      const video = (document.querySelector('mux-player') as any)?.shadowRoot?.querySelector('video')
-                        || document.querySelector('video');
-                      if (video) { video.muted = true; setAudioEnabled(false); }
-                    } else {
-                      enableAudio();
-                    }
-                  }}
-                  className="w-11 h-11 rounded-full flex items-center justify-center"
-                >
-                  {audioEnabled ? (
-                    <Volume2 className="w-4 h-4 text-white" />
-                  ) : (
-                    <VolumeX className="w-4 h-4 text-white" />
-                  )}
-                </motion.button>
-                {audioEnabled && (
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={Math.round(volume * 100)}
-                    aria-label="Volume"
-                    onChange={(e) => {
-                      const v = Number(e.target.value) / 100;
-                      setVolume(v);
-                      const video = document.querySelector('mux-player')?.shadowRoot?.querySelector('video')
-                        || document.querySelector('video');
-                      if (video) {
-                        video.muted = v === 0;
-                        video.volume = v;
-                      }
-                    }}
-                    className="w-20 h-11 accent-white cursor-pointer"
-                  />
-                )}
-              </div>
-              )}
-
-              <motion.button
-                whileTap={{ scale: 0.92 }}
-                onClick={() => router.push('/')}
-                aria-label="Close"
-                className="w-11 h-11 rounded-full bg-ink-950/55 backdrop-blur-xl border border-white/10 flex items-center justify-center shadow-glass-sm"
-              >
-                <X className="w-5 h-5 text-white" />
-              </motion.button>
-            </div>
-          </div>
-          {/* Neon hairline under the bar — multicolor signature */}
-          <div
-            className="mx-4 h-px pointer-events-none bg-[linear-gradient(90deg,transparent,rgba(245,192,68,0.35),rgba(255,106,61,0.3),rgba(124,92,255,0.35),transparent)]"
-            aria-hidden
-          />
-          {/* Top-3 gifters — permanently visible status. Tap → full leaderboard */}
-          {isLive && (
-            <div className="flex px-3 pt-2 pointer-events-none">
-              <TopGifters streamId={stream.id} onOpen={() => setShowLeaders(true)} haloRings={haloRings} />
-            </div>
-          )}
-        </div>
-
-        {/* ─── Community gift goal — fills as anyone gifts ─── */}
-        {isLive && (
-          <div className="absolute top-[76px] left-0 right-0 z-30 safe-area-pt">
-            <GiftGoalBar streamId={stream.id} doubleImpact={doubleImpact} />
-          </div>
-        )}
-
-        {/* ─── Club pool — the strip while one is open, then the fired banner
-            or the refund line. Renders nothing when no pool is running. ─── */}
-        {isLive && (
-          <ClubPoolStrip
-            streamId={stream.id}
-            creatorName={stream.creator.user.displayName}
-            onChip={() => setShowGifts(true)}
-          />
-        )}
-
-        {suiteError && (
-          <div className="absolute top-24 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-2xl bg-live/15 backdrop-blur-xl border border-live/40 text-white text-sm font-semibold max-w-[85%] text-center">
-            {suiteError}
-          </div>
-        )}
-
-        {/* ─── "Tap for sound" — streams start muted (browser rule); the tiny
-            top-bar pill was invisible to real viewers. One loud pill. ─── */}
-        {isLive && !audioEnabled && (
-          <button
-            onClick={enableAudio}
-            className="absolute bottom-[210px] left-1/2 -translate-x-1/2 z-30 px-5 py-3 min-h-[46px] rounded-full bg-ink-950/75 backdrop-blur-xl border border-white/25 shadow-glow flex items-center gap-2 animate-glow-breathe no-select"
-          >
-            <VolumeX className="w-4 h-4 text-white" />
-            <span className="text-white text-sm font-bold">Tap for sound</span>
-          </button>
-        )}
-
-        {/* ─── Right Side Actions (BIGO/TikTok style) ─── */}
-        <div className="absolute right-3 bottom-72 z-30">
-          {/* One-tap 1-thread heart — the lowest-friction gift; no sheet */}
-          {isLive && (
-            <motion.button
-              whileTap={{ scale: 1.25 }}
-              onClick={() => {
-                const token = localStorage.getItem('token');
-                if (!token) { router.push('/auth/login'); return; }
-                const now = Date.now();
-                if (now - quickGiftRef.current < 250) return;
-                quickGiftRef.current = now;
-                haptic('light');
-                fetch(`${API_URL}/api/threads/gift`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                  body: JSON.stringify({ streamId: stream.id, giftType: 'heart', threads: 1 }),
-                }).catch(() => {});
-              }}
-              aria-label="Send a heart (1 thread)"
-              className="mb-4 mx-auto w-12 h-12 rounded-full bg-red-500/20 border border-red-400/40 backdrop-blur-xl flex flex-col items-center justify-center shadow-glow no-select"
-            >
-              <span className="text-lg leading-none" aria-hidden>❤️</span>
-              <span className="text-[11px] font-bold text-primary leading-none mt-0.5">1</span>
-            </motion.button>
-          )}
-          <FloatingActions
-            liked={liked}
-            followed={following}
-            likeCount={stream.peakViewers}
-            onLike={handleLike}
-            onComment={() => setShowChat(!showChat)}
-            onGift={() => setShowGifts(!showGifts)}
-            onShare={() => setShowShare(true)}
-            onMore={() => setShowReport(true)}
-            onFollow={handleFollow}
-            showFollow
-          />
-        </div>
-
-        {/* ─── Bottom: Creator info + stream title ─── */}
-        <div className="absolute bottom-0 left-0 right-16 z-20 px-4 pb-8 safe-area-pb">
-          {/* Creator identity */}
-          <div className="flex items-center gap-3 mb-2.5 no-select">
-            <div className={`shrink-0 ${isLive ? 'ring-creator' : 'neon-hairline rounded-full p-[2px]'}`}>
-              <div className="w-10 h-10 rounded-full overflow-hidden bg-ink-800">
-                {stream.creator.user.avatarUrl ? (
-                  <img src={stream.creator.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xs font-bold text-brand-300">
-                    {stream.creator.user.displayName.charAt(0)}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <p className="text-white text-sm font-bold text-shadow truncate">@{stream.creator.user.username}</p>
-                {mySubBadge && <VipBadge tier={mySubBadge} size="sm" />}
-              </div>
-              <p className="text-primary text-[11px] text-shadow truncate">
-                {stream.creator.user.displayName}
-              </p>
-            </div>
-          </div>
-
-          {/* Stream title — bold universal voice */}
-          <h2 className="text-white text-2xl font-bold tracking-tight text-shadow-lg mb-1.5 line-clamp-2">
-            {stream.title}
-          </h2>
-          {stream.description && (
-            <p className="text-tertiary text-sm line-clamp-2 mb-3">{stream.description}</p>
-          )}
-
-          {/* CTA row — vibrant suite/follow CTA + colorful gift trigger */}
-          {isLive && (
-            <div className="flex items-stretch gap-2.5 mb-3">
-              {showSuiteCta && (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  onClick={() => {
-                    if (stream.creator.user.username) {
-                      window.location.href = `/profile/${stream.creator.user.username}`;
-                    }
-                  }}
-                  className="btn-couture flex-1 min-h-[48px] flex items-center justify-center gap-2 text-sm shadow-glow-violet"
-                >
-                  <Sparkles className="w-4 h-4 text-accent-yellow" />
-                  Join Be With Me Suite
-                </motion.button>
-              )}
-              {showFollowCta && (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
-                  onClick={handleFollow}
-                  className="btn-couture-ghost flex-1 min-h-[48px] flex items-center justify-center gap-2 text-sm hover:shadow-glow"
-                >
-                  <Heart className="w-4 h-4 text-brand-400" />
-                  Follow @{stream.creator.user.username}
-                </motion.button>
-              )}
-              <motion.button
-                whileTap={{ scale: 0.92 }}
-                onClick={() => setShowGifts(true)}
-                aria-label="Send a gift"
-                className={`relative overflow-hidden rounded-full neon-hairline backdrop-blur-xl flex items-center justify-center gap-2 shadow-glow-amber animate-glow-breathe ${
-                  hasMainCta ? 'w-12 min-h-[48px] shrink-0' : 'flex-1 min-h-[48px] px-6'
-                }`}
-              >
-                <span
-                  className="absolute inset-0 bg-gradient-to-br from-brand-500/25 via-transparent to-accent-cyan/20 pointer-events-none"
-                  aria-hidden
-                />
-                <Gift className="w-5 h-5 text-accent-amber relative" />
-                {!hasMainCta && (
-                  <span className="relative text-sm font-semibold text-white">Send a gift</span>
-                )}
-              </motion.button>
-            </div>
-          )}
-
-          {/* Chat overlay — cinematic fade at the top edge */}
-          <AnimatePresence>
-            {showChat && (
-              <motion.div
-                initial={{ opacity: 0, y: 20 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 20 }}
-                className="overflow-hidden"
-              >
-                {/* Pinned message holds the top of the chat column for 60s */}
-                <ChatPin streamId={stream.id} />
-                <div className="h-40 overflow-hidden [mask-image:linear-gradient(to_bottom,transparent,black_18%)]">
-                  <ChatOverlay streamId={stream.id} haloRings={haloRings} />
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* ─── Active Poll Overlay ─── */}
-        {stream.polls && stream.polls.length > 0 && (
-          <div className="absolute top-[5.5rem] left-4 right-4 z-30">
-            <PollOverlay poll={stream.polls[0]} streamId={stream.id} />
-          </div>
-        )}
-
-        {/* ─── Spending Triggers (emotional peak prompts) ─── */}
-        {isLive && (
-          <SpendingTriggers
-            streamId={stream.id}
-            onGift={() => setShowGifts(true)}
-            onBuyCoins={() => setShowBuyCoins(true)}
-            onSubscribe={() => {
-              // Navigate to creator profile for subscription
-              if (stream.creator.user.username) {
-                window.location.href = `/profile/${stream.creator.user.username}`;
-              }
-            }}
-            creatorName={stream.creator.user.displayName}
-            threadBalance={threadBalance}
-          />
-        )}
-
-        {/* ─── Live Gift Callout (big gifts) ─── */}
-        {isLive && <LiveGiftCallout />}
-
-        {/* ─── Live Effects Engine (gifts + tier-aware entrances) ─── */}
-        {isLive && <LiveEffectsEngine streamId={stream.id} />}
-
-        {/* ─── Tap-to-like heart shower (TikTok/Instagram-style) ─── */}
-        {isLive && <HeartTapOverlay streamId={stream.id} controlRef={heartOverlayRef} />}
-
-        {/* ─── Gift Panel (Bottom Sheet) ─── */}
-        <GlassBottomSheet open={showGifts} onClose={() => setShowGifts(false)} title="Send a gift">
-          <GiftPanel
-            streamId={stream.id}
-            onClose={() => setShowGifts(false)}
-            creatorName={stream.creator.user.displayName}
-            streamTitle={stream.title}
-            doubleImpact={doubleImpact}
-          />
-          <div className="mt-4 pt-4 border-t border-white/5">
-            <GiftLeaderboard streamId={stream.id} />
-          </div>
-          {(stream as any).creatorId && (
-            <div className="mt-4 pt-4 border-t border-white/5 space-y-3">
-              <SupporterLeaderboard creatorId={(stream as any).creatorId} compact />
-              <ScarcityBadge creatorId={(stream as any).creatorId} />
-            </div>
-          )}
-        </GlassBottomSheet>
-
-        {/* ─── Top Supporters (full leaderboard) ─── */}
-        <GlassBottomSheet open={showLeaders} onClose={() => setShowLeaders(false)} title="Top Supporters">
-          <GiftLeaderboard streamId={stream.id} />
-          {(stream as any).creatorId && (
-            <div className="mt-4 pt-4 border-t border-white/5">
-              <SupporterLeaderboard creatorId={(stream as any).creatorId} compact />
-            </div>
-          )}
-        </GlassBottomSheet>
-
-        {/* ─── Share Sheet ─── */}
-        <ShareSheet
-          open={showShare}
-          onClose={() => setShowShare(false)}
+      {suiteError && (
+        <p role="alert" className="fixed inset-x-4 z-50 mx-auto max-w-[398px] rounded-2xl bg-ink-900 px-4 py-3 text-body text-primary" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 60px)' }}>{suiteError}</p>
+      )}
+      {suiteInvite && stream && (
+        <SuiteInviteModal
           streamId={stream.id}
-          creatorName={stream.creator.user.username}
-          title={stream.title}
-        />
-
-        {/* ─── Follow Prompt ─── */}
-        {isLive && !following && (
-          <FollowPrompt
-            streamId={stream.id}
-            creatorName={stream.creator.user.displayName}
-            onFollow={handleFollow}
-          />
-        )}
-
-        {/* ─── Report Sheet ─── */}
-        <ReportSheet
-          open={showReport}
-          onClose={() => setShowReport(false)}
-          targetStreamId={stream.id}
-          targetCreatorId={(stream as any).creatorId || undefined}
-          targetName={stream.creator.user.username}
-          onBlocked={() => router.push('/')}
-        />
-
-        {/* ─── Buy Coins Modal ─── */}
-        <BuyCoinsModal
-          open={showBuyCoins}
-          onClose={() => setShowBuyCoins(false)}
-          currentBalance={threadBalance || 0}
-          onPurchased={(newBal) => setThreadBalance(newBal)}
-        />
-
-        {/* ─── Suite Invite Modal ─── */}
-        {suiteInvite && (
-          <SuiteInviteModal
-            streamId={stream.id}
-            isOpen={showSuiteInvite}
-            expiresAt={suiteInvite.expiresAt}
-            onAccept={async () => {
-              // SuiteInviteModal already called /respond — just get token and navigate
-              setShowSuiteInvite(false);
-              try {
-                const token = localStorage.getItem('token');
-                const res = await fetch(`${API_URL}/api/streams/${stream.id}/suite/join-token`, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-                });
-                const data = await res.json();
-                if (!res.ok) {
-                  setSuiteError(data.error?.message || 'Failed to join Suite');
-                  return;
-                }
-                if (data.token && data.wsUrl) {
-                  const params = new URLSearchParams({
-                    token: data.token,
-                    wsUrl: data.wsUrl,
-                    room: data.room,
-                    role: data.role,
-                  });
-                  router.push(`/suite/${stream.id}?${params.toString()}`);
-                } else {
-                  setSuiteError('Suite connection info missing. Please try again.');
-                }
-              } catch (err: any) {
-                setSuiteError(err.message || 'Failed to join Suite');
+          isOpen={showSuiteInvite}
+          expiresAt={suiteInvite.expiresAt}
+          onAccept={async () => {
+            // SuiteInviteModal already called /respond — just get token and navigate
+            setShowSuiteInvite(false);
+            try {
+              const token = localStorage.getItem('token');
+              const res = await fetch(`${API_URL}/api/streams/${stream.id}/suite/join-token`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+              });
+              const data = await res.json();
+              if (!res.ok) {
+                setSuiteError(data.error?.message || "You couldn't be added. Try again.");
+                return;
               }
-            }}
-            onDecline={() => {
-              // SuiteInviteModal already called /respond with accept:false
-              setShowSuiteInvite(false);
-              setSuiteInvite(null);
-            }}
-          />
-        )}
-      </div>
+              if (data.token && data.wsUrl) {
+                const params = new URLSearchParams({
+                  token: data.token,
+                  wsUrl: data.wsUrl,
+                  room: data.room,
+                  role: data.role,
+                });
+                router.push(`/suite/${stream.id}?${params.toString()}`);
+              } else {
+                setSuiteError("You couldn't be added. Try again.");
+              }
+            } catch (err: any) {
+              setSuiteError(err.message || "You couldn't be added. Try again.");
+            }
+          }}
+          onDecline={() => {
+            // SuiteInviteModal already called /respond with accept:false
+            setShowSuiteInvite(false);
+            setSuiteInvite(null);
+          }}
+        />
+      )}
     </>
   );
 }
-
-// Old GiftPrompt removed — replaced by SpendingTriggers component

@@ -5,32 +5,24 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface FloatingHeart {
   id: number;
-  color: string;
   size: number;
   driftX: number;
   startX: number;
   delay: number;
 }
 
-// Instagram/TikTok palette — pinks, reds, coral
-const HEART_COLORS = [
-  '#ef4444', '#f43f5e', '#ec4899', '#fb7185',
-  '#f87171', '#db2777', '#e11d48',
-];
-
 // Cap the DOM hearts to avoid runaway lists during raid-tap spikes
 const MAX_HEARTS = 60;
-const HEART_DURATION_MS = 2600;
+const HEART_DURATION_MS = 1400;
 
 let globalCounter = 0;
 
 function makeHeart(xPercent?: number): FloatingHeart {
   return {
     id: ++globalCounter,
-    color: HEART_COLORS[Math.floor(Math.random() * HEART_COLORS.length)],
-    size: 18 + Math.floor(Math.random() * 14), // 18-32px
-    driftX: (Math.random() - 0.5) * 80,         // -40 to +40 px horizontal drift
-    startX: xPercent ?? 85 + Math.random() * 10, // default right-side, like Instagram
+    size: 20 + Math.floor(Math.random() * 8),
+    driftX: (Math.random() - 0.5) * 36,
+    startX: xPercent ?? 71 + Math.random() * 3, // above the heart button
     delay: Math.floor(Math.random() * 100),
   };
 }
@@ -45,14 +37,9 @@ interface HeartTapOverlayProps {
 }
 
 /**
- * Floating hearts overlay for live streams — lightweight DOM/CSS, not three.js.
- *
- * Renders small heart SVGs that float up from the bottom of the container,
- * fade out around 80% up, drift slightly left/right. Triggered by:
- *   1) Local calls via `controlRef.current.tap()` (instant, no network)
- *   2) Incoming `heart:tapped` Socket.IO events (other viewers' taps)
- *
- * Designed to handle 5-15 concurrent hearts smoothly on low-end iPhones.
+ * A heart rises from the strip into the picture's corner when someone taps it.
+ * Local taps come through `controlRef`, everyone else's through `heart:tapped`.
+ * Still under reduced motion: the heart fades in and out where it stands.
  */
 export function HeartTapOverlay({ streamId, controlRef }: HeartTapOverlayProps) {
   const [hearts, setHearts] = useState<FloatingHeart[]>([]);
@@ -116,11 +103,16 @@ export function HeartTapOverlay({ streamId, controlRef }: HeartTapOverlayProps) 
       ))}
       <style jsx>{`
         @keyframes heart-float {
-          0%   { transform: translate(0, 0) scale(0.5); opacity: 0; }
-          10%  { transform: translate(0, -10%) scale(1.1); opacity: 1; }
-          40%  { transform: translate(var(--drift-40), -45%) scale(1); opacity: 1; }
-          80%  { transform: translate(var(--drift-80), -85%) scale(0.95); opacity: 0.6; }
-          100% { transform: translate(var(--drift-100), -110%) scale(0.8); opacity: 0; }
+          0%   { transform: translate(0, 0) scale(0.7); opacity: 0; }
+          15%  { transform: translate(0, -24px) scale(1); opacity: 1; }
+          60%  { opacity: 1; }
+          100% { transform: translate(var(--drift), -190px) scale(1); opacity: 0; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          @keyframes heart-float {
+            0%, 100% { opacity: 0; }
+            30%, 70% { opacity: 1; }
+          }
         }
       `}</style>
     </div>
@@ -131,21 +123,19 @@ function HeartBubble({ heart }: { heart: FloatingHeart }) {
   const style: React.CSSProperties & Record<string, string> = {
     position: 'absolute',
     left: `${heart.startX}%`,
-    bottom: '5%',
+    bottom: 'calc(72px + env(safe-area-inset-bottom, 0px))',
     width: `${heart.size}px`,
     height: `${heart.size}px`,
-    animation: `heart-float ${HEART_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1) ${heart.delay}ms forwards`,
-    '--drift-40': `${heart.driftX * 0.3}px`,
-    '--drift-80': `${heart.driftX * 0.8}px`,
-    '--drift-100': `${heart.driftX}px`,
+    animation: `heart-float ${HEART_DURATION_MS}ms cubic-bezier(.2,.8,.2,1) ${heart.delay}ms forwards`,
+    '--drift': `${heart.driftX}px`,
     willChange: 'transform, opacity',
   };
   return (
     <div style={style}>
-      <svg viewBox="0 0 24 24" width="100%" height="100%" style={{ filter: 'drop-shadow(0 2px 4px rgba(0,0,0,0.3))' }}>
+      <svg viewBox="0 0 24 24" width="100%" height="100%">
         <path
           d="M12 21s-7.5-4.5-10-9.5A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 10 5.5C19.5 16.5 12 21 12 21z"
-          fill={heart.color}
+          fill="#fff" stroke="rgb(7 6 14 / .35)" strokeWidth="1"
         />
       </svg>
     </div>

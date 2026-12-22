@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { getPersonalizedFeed, updateUserPreferences } from '../services/feedRanking';
+import { getActiveStoryGroups } from '../services/stories';
 
 export const personalizedFeedRouter = Router();
 
@@ -92,23 +93,7 @@ personalizedFeedRouter.get('/buckets', optionalAuth, async (req: Request, res: R
     const userId = req.user?.userId || null;
     const feed = await getPersonalizedFeed(userId);
 
-    // Add story groups
-    const now = new Date();
-    const stories = await prisma.story.findMany({
-      where: { expiresAt: { gt: now } },
-      orderBy: { createdAt: 'desc' },
-    });
-    const creatorIds = [...new Set(stories.map(s => s.creatorId))];
-    const creators = await prisma.creatorProfile.findMany({
-      where: { id: { in: creatorIds } },
-      include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
-    });
-    const creatorMap = new Map(creators.map(c => [c.id, c]));
-    const storyGroups = creatorIds.map(cid => ({
-      creatorId: cid,
-      user: creatorMap.get(cid)?.user,
-      stories: stories.filter(s => s.creatorId === cid),
-    })).filter(g => g.user);
+    const storyGroups = await getActiveStoryGroups(userId);
 
     res.json({
       stories: storyGroups,

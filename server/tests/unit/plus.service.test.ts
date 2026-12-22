@@ -91,9 +91,8 @@ describe('grantPlusDrop idempotency', () => {
     expect(h.emit).not.toHaveBeenCalled();
   });
 
-  it('builds a stable periodKey per provider + billing period', () => {
-    // 2026-11-14T00:00:00Z
-    expect(stripeDropPeriodKey(1794614400)).toBe('stripe:2026-11-14');
+  it('builds a stable periodKey per paid invoice or Apple period', () => {
+    expect(stripeDropPeriodKey('in_123')).toBe('stripe:in_123');
     expect(applePlusDropPeriodKey('200001', 1794614400000)).toBe('apple:200001:1794614400000');
   });
 });

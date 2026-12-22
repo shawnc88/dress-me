@@ -1,15 +1,15 @@
-/**
- * Gifting primitives — shared by the off-stage sheet, the gift wall and the
- * creator's away card.
- *
- * Two house rules live here so no surface can break them:
- *   1. NEVER a letter avatar in public. A missing portrait renders as a
- *      silhouette in the creator's accent (see the brand-kit ban on
- *      letter-avatar fallbacks in public lists).
- *   2. Threads are a currency: a glyph plus a number, never a bare integer.
- */
+/** Small pieces shared by gift surfaces across the app. */
 import React from 'react';
 import { Crown, Diamond, Flame, Flower2, Heart, PartyPopper, Sparkles, Star, Gift as GiftIcon } from 'lucide-react';
+
+/**
+ * Where a sheet that opens from inside another sheet (or the Stage) should be
+ * drawn: outside every transformed parent, but inside the app's own wrapper,
+ * which carries the fonts. `document.body` itself does not.
+ */
+export function pageRoot(): HTMLElement {
+  return document.querySelector<HTMLElement>('#__next > div') ?? document.body;
+}
 
 /** The Threads token — a thread spool seen end-on. Gold by default. */
 export function ThreadGlyph({ size = 11, className = '' }: { size?: number; className?: string }) {
@@ -48,18 +48,9 @@ export function GiftGlyph({ id, className = 'w-7 h-7' }: { id: string; className
   return <Icon className={className} />;
 }
 
-/** #RRGGBB → rgba(). Written out rather than `color-mix` so the tint also
- *  lands on the older WKWebViews the iOS shell still runs on. */
-function tint(hex: string, alpha: number): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return `rgba(245,192,68,${alpha})`;
-  const n = parseInt(m[1], 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
-}
-
 /**
- * A fan or creator portrait. `accent` tints the silhouette fallback so an
- * avatarless supporter still belongs to this creator's room.
+ * A picture of someone whose name is not at hand. With a name, use <Face>.
+ * `accent` is kept for callers and colours the ring only.
  */
 export function Portrait({
   src,
@@ -82,16 +73,16 @@ export function Portrait({
       style={{
         width: size,
         height: size,
-        background: tint(accent, 0.14),
-        boxShadow: ring ? `0 0 0 1.5px ${accent}` : `inset 0 0 0 1px rgba(255,255,255,0.10)`,
+        background: 'rgb(var(--ink-800))',
+        boxShadow: ring ? `0 0 0 2px ${accent}` : undefined,
       }}
     >
       {src ? (
         <img src={src} alt={alt} loading="lazy" decoding="async" className="w-full h-full object-cover" />
       ) : (
         <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
-          <circle cx="12" cy="9" r="3.6" fill={accent} opacity="0.55" />
-          <path d="M4.6 21c0-4 3.3-6.4 7.4-6.4S19.4 17 19.4 21Z" fill={accent} opacity="0.4" />
+          <circle cx="12" cy="9" r="3.6" fill="var(--text-tertiary)" />
+          <path d="M4.6 21c0-4 3.3-6.4 7.4-6.4S19.4 17 19.4 21Z" fill="var(--text-tertiary)" />
         </svg>
       )}
     </span>

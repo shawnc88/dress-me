@@ -59,6 +59,11 @@ export function NotificationBanner() {
       seenRef.current.add(n.id);
       // A ring has its own full-screen call screen (CallHost), not a banner.
       if (n.type === 'incoming_call') return;
+      // On camera: nothing slides over the controls, and no chime reaches the mic.
+      const at = pathRef.current;
+      if (at.startsWith('/dashboard/go-live')) return;
+      // In a room a gift is already on the screen.
+      if (n.type === 'gift_received' && /^\/(stream|suite)\//.test(at)) return;
       const isMessage = n.type === 'new_message';
       if (isMessage) playMessageChime();
       // Already reading that conversation: the message appears in the thread.
@@ -128,38 +133,39 @@ export function NotificationBanner() {
   function open(n: Notif) {
     dismiss();
     const d = n.data || {};
-    if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
+    if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
+    else if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
     else if ((n.type === 'new_message' || n.type === 'missed_call') && d.conversationId) router.push(`/messages/${d.conversationId}`);
     else if (n.type === 'new_follower') router.push('/profile');
-    else router.push('/notifications');
   }
 
   return (
     <AnimatePresence>
-      {current && (
+      {current && !router.pathname.startsWith('/dashboard/go-live') && (
         <motion.div
           key={current.id}
           initial={{ y: -140, opacity: 0 }}
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: -140, opacity: 0 }}
-          transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+          transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }}
           drag="y"
           dragConstraints={{ top: 0, bottom: 0 }}
           dragElastic={{ top: 0.9, bottom: 0.1 }}
           onDragEnd={(_, info) => {
             if (info.offset.y < -40 || info.velocity.y < -300) dismiss();
           }}
-          className="fixed top-0 inset-x-0 z-[95] px-3 pt-3 safe-area-pt"
+          role="status"
+          className="fixed top-0 inset-x-0 z-[95] mx-auto max-w-[430px] px-3"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
         >
           <button
             onClick={() => open(current)}
-            className="w-full text-left rounded-3xl border border-white/12 bg-ink-900/90 backdrop-blur-2xl shadow-couture px-4 py-3.5 active:scale-[0.99] transition-transform"
+            className="w-full text-left rounded-2xl bg-ink-800 px-4 pb-2.5 pt-3 active:opacity-80"
           >
             <div className="flex items-start gap-3">
-              <span className="mt-0.5 w-2 h-2 rounded-full gradient-celebration shadow-glow-cyan flex-shrink-0" aria-hidden />
               <div className="min-w-0 flex-1">
-                <p className="text-white text-sm font-bold truncate">{current.title}</p>
-                <p className="text-secondary text-[13px] leading-snug line-clamp-2">{current.body}</p>
+                <p className="t-name text-primary truncate">{current.title}</p>
+                <p className="text-body text-secondary line-clamp-2">{current.body}</p>
               </div>
             </div>
             {/* drag affordance */}

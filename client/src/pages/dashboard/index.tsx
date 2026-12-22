@@ -1,385 +1,199 @@
 import Head from 'next/head';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
-import { Layout } from '@/components/layout/Layout';
-import { CoachMark } from '@/components/ui/CoachMark';
-import { TodaysPlanCard } from '@/components/creator/TodaysPlanCard';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft } from 'lucide-react';
+import { AfterShow } from '@/components/creator/AfterShow';
 import { AnnounceCard } from '@/components/creator/AnnounceCard';
+import { ScheduleEditor } from '@/components/creator/ScheduleEditor';
+import { BookedShow } from '@/components/creator/YesPlaces';
+import AwayGiftsCard, { awayTotal, useAwayGifts } from '@/components/gift/AwayGiftsCard';
+import DoubleImpactSetting, { primeHourLabel, primeHourOf, type PrimeHour } from '@/components/gift/DoubleImpactSetting';
+import ThankYouCard, { useGiftWeek } from '@/components/gift/ThankYouCard';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { LiveTag } from '@/components/ui/LiveTag';
 import { LiveStreamMetrics } from '@/components/ui/LiveStreamMetrics';
-import { CreatorEarningsCard } from '@/components/ui/CreatorEarningsCard';
-import { CreatorPlaybookCard } from '@/components/creator/CreatorPlaybookCard';
-import AwayGiftsCard from '@/components/gift/AwayGiftsCard';
-import ThankYouCard from '@/components/gift/ThankYouCard';
-import DoubleImpactSetting from '@/components/gift/DoubleImpactSetting';
-import {
-  Radio, Eye, Heart, MessageCircle, DollarSign, TrendingUp, Zap,
-  ChevronRight, BarChart3, UserPen, Settings, Gift, Tv, Sparkles,
-  CalendarPlus, Users, BookOpen,
-} from 'lucide-react';
-import { apiFetch, fetchWithTimeout } from '@/utils/api';
+import { Row } from '@/components/ui/Row';
+import { goBack } from '@/lib/back';
+import { creatorUsd } from '@/lib/money';
+import { showState, toShow, wasLiveLabel, type Show } from '@/lib/shows';
+import { apiFetch } from '@/utils/api';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+interface Me { id: string; username: string; displayName: string; role: string }
+interface RecentStream { id: string; title: string; status: string; startedAt: string | null; endedAt: string | null }
+interface PastLive { id: string; title: string; endedAt: string; free: boolean; thumbUrl: string | null }
+type Sheet = 'recordings' | 'away' | 'thanks' | 'announce' | 'impact' | 'end' | null;
 
-interface DashboardData {
-  user: { id: string; displayName: string; username: string; role: string; threadBalance: number; avatarUrl: string | null };
-  creator?: { totalEarnings: number; threadBalance: number; isLive: boolean; streamKey: string };
-  stats: { totalStreams: number; totalViewers: number; avgViewers: number; totalGiftsReceived: number };
-  liveStream?: { id: string; title: string; viewerCount: number; peakViewers: number; startedAt: string };
-  recentStreams: Array<{ id: string; title: string; status: string; peakViewers: number; startedAt: string | null; endedAt: string | null; _count: { chatMessages: number; gifts: number } }>;
-}
+const HOUR = 3_600_000;
 
 export default function Dashboard() {
   const router = useRouter();
-  const [data, setData] = useState<DashboardData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [me, setMe] = useState<Me | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [recent, setRecent] = useState<RecentStream[] | null>(null);
+  const [booked, setBooked] = useState<Show | null>(null);
+  // Each figure is a value, 'failed', or undefined while it loads. Never a stand-in zero.
+  const [available, setAvailable] = useState<string | 'failed'>();
+  const [past, setPast] = useState<PastLive[] | 'failed'>();
+  const [prime, setPrime] = useState<PrimeHour | 'failed'>();
+  const [creatorId, setCreatorId] = useState('');
+  const [sheet, setSheet] = useState<Sheet>(null);
+  const [planning, setPlanning] = useState(false); // "Set the next one", from the recap
+  const [ending, setEnding] = useState(false);
+  const [endError, setEndError] = useState('');
 
-  useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) { router.push('/auth/login'); return; }
-    fetchDashboard(token);
-  }, [router]);
+  const creator = !!me;
+  const away = useAwayGifts(creator);
+  const week = useGiftWeek(me?.username);
 
-  async function fetchDashboard(token: string) {
+  const load = useCallback(async () => {
+    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    setFailed(false);
     try {
-      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      const { user } = await apiFetch<{ user: Me }>('/api/auth/me');
+      if (user.role !== 'CREATOR' && user.role !== 'ADMIN') { router.replace('/become-creator'); return; }
 
-      const userRes = await fetchWithTimeout(`${API_URL}/api/auth/me`, { headers });
-      // Only bounce to login on a real auth rejection — a transient/cold-backend
-      // failure must not nuke the session and strand the user.
-      if (userRes.status === 401 || userRes.status === 403) { localStorage.removeItem('token'); router.push('/auth/login'); return; }
-      if (!userRes.ok) { setError('Could not load your dashboard. Pull to retry.'); setLoading(false); return; }
-      const userData = await userRes.json();
+      apiFetch('/api/threads/payouts')
+        .then((d) => setAvailable(creatorUsd(d.withdrawable ?? Math.max(0, d.balance - (d.heldThreads || 0)))))
+        .catch(() => setAvailable('failed'));
+      apiFetch<{ pastLives: PastLive[] }>(`/api/users/profile/${encodeURIComponent(user.username)}`)
+        .then((d) => setPast(d.pastLives ?? [])).catch(() => setPast('failed'));
+      apiFetch('/api/creators/me')
+        .then((d) => { setPrime(primeHourOf(d.creator)); setCreatorId(d.creator.id); }).catch(() => setPrime('failed'));
 
-      // Redirect non-creators to become-creator page
-      if (userData.user.role !== 'CREATOR' && userData.user.role !== 'ADMIN') {
-        router.push('/become-creator');
-        return;
-      }
-
-      let creator = null;
-      let stats = { totalStreams: 0, totalViewers: 0, avgViewers: 0, totalGiftsReceived: 0 };
-      let liveStream = undefined;
-      let recentStreams: any[] = [];
-
-      if (userData.user.role === 'CREATOR' || userData.user.role === 'ADMIN') {
-        const [creatorRes, dashRes] = await Promise.all([
-          fetchWithTimeout(`${API_URL}/api/creators/me`, { headers }),
-          fetchWithTimeout(`${API_URL}/api/creators/dashboard`, { headers }),
-        ]);
-
-        if (creatorRes.ok) {
-          const cd = await creatorRes.json();
-          creator = cd.creator;
-          stats = cd.stats;
-        }
-
-        if (dashRes.ok) {
-          const dd = await dashRes.json();
-          recentStreams = dd.stats?.recentStreams || [];
-
-          // Find active live stream
-          const live = recentStreams.find((s: any) => s.status === 'LIVE');
-          if (live) {
-            liveStream = { id: live.id, title: live.title, viewerCount: live.viewerCount, peakViewers: live.peakViewers, startedAt: live.startedAt };
-          }
-        }
-      }
-
-      setData({ user: userData.user, creator, stats, liveStream, recentStreams });
-    } catch {
-      setError('Failed to load dashboard');
-    } finally {
-      setLoading(false);
+      // What comes first on the screen needs both of these.
+      const [dash, sched] = await Promise.all([
+        apiFetch<{ stats: { recentStreams: RecentStream[] } }>('/api/creators/dashboard'),
+        apiFetch<{ streams: any[] }>('/api/streams?status=SCHEDULED&limit=50'),
+      ]);
+      setBooked((sched.streams ?? []).map(toShow).find((s) => s.creator.userId === user.id && showState(s) !== 'missed') ?? null);
+      setRecent(dash.stats?.recentStreams ?? []);
+      setMe(user);
+    } catch (err: any) {
+      // Only a real refusal means signed out; a slow server does not.
+      if (err?.statusCode === 401) { localStorage.removeItem('token'); router.push('/auth/login'); return; }
+      setFailed(true);
     }
-  }
+  }, [router]);
+  const started = useRef(false);
+  useEffect(() => { if (!started.current) { started.current = true; load(); } }, [load]);
 
-  if (loading) {
-    return (
-      <Layout>
-        <div className="min-h-[60vh] flex items-center justify-center">
-          {/* Breathing multicolor orb — no bare spinner */}
-          <div className="relative w-16 h-16 pointer-events-none" aria-hidden>
-            <div className="absolute inset-0 rounded-full gradient-celebration opacity-30 blur-2xl animate-glow-breathe" />
-            <div className="absolute inset-3 rounded-full neon-hairline animate-float" />
-          </div>
-        </div>
-      </Layout>
-    );
-  }
-
-  if (error || !data) {
-    return (
-      <Layout>
-        <div className="min-h-[60vh] flex items-center justify-center">
-          <p className="text-tertiary text-sm">{error || 'Something went wrong'}</p>
-        </div>
-      </Layout>
-    );
-  }
-
-  const isCreator = data.user.role === 'CREATOR' || data.user.role === 'ADMIN';
-
-  return (
-    <Layout>
-      <Head><title>Your Dashboard - Be With Me</title></Head>
-
-      <div className="max-w-[630px] mx-auto px-4 py-6 pb-24 safe-area-pb space-y-6">
-        {isCreator && (
-          <CoachMark id="dash-consistency">
-            Consistency beats polish: 3 lives a week at the same times trains your
-            fans to show up. Announce your next live before you end this one.
-          </CoachMark>
-        )}
-        {/* ─── Celebration hero header — CSS color, no ambient 3D ─── */}
-        <div className="glisten relative overflow-hidden celebration-canvas rounded-4xl border border-white/10 shadow-couture px-5 pt-6 pb-5" style={{ animationDelay: '0s' }}>
-          <div
-            className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-brand-500/50 via-gold-400/50 to-gold-400/50"
-            aria-hidden
-          />
-          <div className="relative z-[2] flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 animate-rise min-w-0">
-              <div className="w-14 h-14 rounded-full overflow-hidden bg-brand-500/10 ring-1 ring-brand-500/40 shadow-glow-sm flex-shrink-0">
-                {data.user.avatarUrl ? (
-                  <img src={data.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-xl font-bold text-brand-400">
-                    {data.user.displayName.charAt(0)}
-                  </div>
-                )}
-              </div>
-              <div className="min-w-0">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
-                  Hey, {data.user.displayName}
-                </p>
-                <h1 className="font-extrabold tracking-tight text-2xl text-white leading-[1.05]">
-                  Your <span className="text-celebration">dashboard</span>
-                </h1>
-                <p className="text-xs text-tertiary mt-0.5 truncate">@{data.user.username}</p>
-              </div>
-            </div>
-            {isCreator && (
-              <Link href="/dashboard/go-live" className="flex-shrink-0">
-                <motion.div
-                  whileTap={{ scale: 0.95 }}
-                  className="glimmer flex items-center gap-2 bg-live hover:brightness-110 text-white text-sm font-bold px-5 h-11 min-h-[44px] rounded-full overflow-hidden shadow-glow-live transition-all no-select"
-                >
-                  <span className="w-2 h-2 bg-white rounded-full animate-pulse" />
-                  Go Live
-                </motion.div>
-              </Link>
-            )}
-          </div>
-        </div>
-
-        {/* ─── Money first: the gifts that landed while the room was dark ─── */}
-        {isCreator && <AwayGiftsCard />}
-
-        {/* ─── Gratitude as a post — the card fans reshare ─── */}
-        {isCreator && <ThankYouCard username={data.user.username} displayName={data.user.displayName} />}
-
-        {/* ─── Today's plan — playbook, surfaced (was a buried page) ─── */}
-        {isCreator && <TodaysPlanCard />}
-
-        {/* ─── Megaphone: 1/day announcement to followers + fan club ─── */}
-        {isCreator && <AnnounceCard />}
-
-        {/* ─── Live Status Panel ─── */}
-        {data.liveStream && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="relative overflow-hidden bg-gradient-to-br from-live/10 via-brand-500/10 to-gold-400/10 backdrop-blur-xl rounded-3xl border border-live/25 shadow-glow-live p-5"
-          >
-            <div
-              className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-live/60 via-brand-500/50 to-gold-400/40"
-              aria-hidden
-            />
-            <div className="flex items-center gap-2 mb-3">
-              <div className="flex items-center gap-1.5 bg-live text-white text-xs font-bold uppercase tracking-[0.14em] px-2.5 py-1 rounded-full">
-                <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                LIVE
-              </div>
-              <span className="text-sm text-white font-semibold">{data.liveStream.title}</span>
-            </div>
-
-            <LiveStreamMetrics streamId={data.liveStream.id} />
-
-            <div className="flex gap-3 mt-4">
-              <Link
-                href={`/stream/${data.liveStream.id}`}
-                className="flex-1 min-h-[44px] py-2.5 rounded-full bg-white/10 border border-white/10 text-white text-sm font-semibold text-center flex items-center justify-center hover:bg-white/15 transition-colors no-select"
-              >
-                View Stream
-              </Link>
-              <Link
-                href="/dashboard/go-live"
-                className="flex-1 min-h-[44px] py-2.5 rounded-full bg-live/15 border border-live/30 text-live text-sm font-semibold text-center flex items-center justify-center hover:bg-live/25 transition-colors no-select"
-              >
-                Manage
-              </Link>
-            </div>
-          </motion.div>
-        )}
-
-        {/* ─── Performance Stats — multi-accent spectrum ─── */}
-        {isCreator && (
-          <div className="grid grid-cols-4 gap-2.5">
-            {[
-              { icon: Eye, value: data.stats.totalViewers, label: 'Views', color: 'text-gold-400', bg: 'bg-gold-400/10' },
-              { icon: Tv, value: data.stats.totalStreams, label: 'Streams', color: 'text-brand-400', bg: 'bg-brand-500/10' },
-              { icon: Gift, value: data.stats.totalGiftsReceived, label: 'Gifts', color: 'text-accent-amber', bg: 'bg-accent-amber/10' },
-              { icon: Users, value: data.stats.avgViewers, label: 'Avg View', color: 'text-gold-400', bg: 'bg-gold-400/10' },
-            ].map((stat, i) => (
-              <motion.div
-                key={stat.label}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
-                className="glimmer bg-white/[0.04] backdrop-blur-xl rounded-2xl overflow-hidden border border-white/[0.08] p-3 text-center"
-              >
-                <div className={`w-8 h-8 rounded-xl ${stat.bg} flex items-center justify-center mx-auto mb-1.5`}>
-                  <stat.icon className={`w-4 h-4 ${stat.color}`} />
-                </div>
-                <p className="text-base font-bold tracking-tight text-white">
-                  {stat.value > 999 ? `${(stat.value / 1000).toFixed(1)}K` : stat.value}
-                </p>
-                <p className="text-[11px] text-tertiary uppercase tracking-[0.16em]">{stat.label}</p>
-              </motion.div>
-            ))}
-          </div>
-        )}
-
-        {/* ─── Weekly Playbook Card ─── */}
-        {isCreator && <CreatorPlaybookCard />}
-
-        {/* ─── Viewer Stats (non-creator) ─── */}
-        {!isCreator && (
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-white/[0.04] backdrop-blur-xl rounded-2xl border border-white/[0.08] p-4">
-              <div className="w-9 h-9 rounded-xl bg-accent-amber/10 flex items-center justify-center mb-2">
-                <Sparkles className="w-5 h-5 text-accent-amber" />
-              </div>
-              <p className="text-xl font-bold tracking-tight text-white">{data.user.threadBalance}</p>
-              <p className="text-[11px] text-tertiary uppercase tracking-[0.16em]">Thread Balance</p>
-            </div>
-            <Link href="/become-creator" className="bg-white/[0.04] backdrop-blur-xl rounded-2xl border border-brand-500/25 shadow-glow-sm p-4 hover:border-brand-500/50 transition-colors no-select">
-              <div className="w-9 h-9 rounded-xl bg-brand-500/10 flex items-center justify-center mb-2">
-                <Radio className="w-5 h-5 text-brand-400" />
-              </div>
-              <p className="text-sm font-bold text-white">Become a creator</p>
-              <p className="text-[11px] text-tertiary">Go live, get paid</p>
-            </Link>
-          </div>
-        )}
-
-        {/* ─── Recent Streams ─── */}
-        {isCreator && data.recentStreams.length > 0 && (
-          <div className="animate-rise">
-            <div className="flex items-end justify-between mb-3">
-              <div>
-                <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
-                  Replay the party
-                </p>
-                <h2 className="text-lg font-extrabold tracking-tight text-white">Recent streams</h2>
-              </div>
-              <Link href="/dashboard/analytics" className="text-[11px] text-gold-400 font-semibold flex items-center gap-0.5 min-h-[44px] px-2 -mr-2 hover:text-gold-400/80 transition-colors">
-                See all <ChevronRight className="w-3 h-3" />
-              </Link>
-            </div>
-            <div className="space-y-2">
-              {data.recentStreams.slice(0, 5).map((s, i) => {
-                const duration = s.startedAt && s.endedAt
-                  ? Math.round((new Date(s.endedAt).getTime() - new Date(s.startedAt).getTime()) / 60000)
-                  : null;
-                return (
-                  <motion.div
-                    key={s.id}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.04 }}
-                  >
-                    <Link
-                      href={`/stream/${s.id}`}
-                      className="flex items-center gap-3 bg-white/[0.04] backdrop-blur-xl rounded-2xl border border-white/[0.08] p-3.5 min-h-[56px] hover:border-white/20 transition-colors no-select"
-                    >
-                      <div className="w-10 h-10 rounded-xl bg-brand-500/10 border border-brand-500/20 flex items-center justify-center flex-shrink-0">
-                        <Tv className="w-5 h-5 text-brand-400" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-white truncate">{s.title}</p>
-                        <div className="flex items-center gap-3 mt-0.5 text-[11px] text-tertiary">
-                          <span className="flex items-center gap-0.5"><Eye className="w-3 h-3 text-gold-400/70" />{s.peakViewers}</span>
-                          <span className="flex items-center gap-0.5"><MessageCircle className="w-3 h-3 text-gold-400/70" />{s._count?.chatMessages || 0}</span>
-                          <span className="flex items-center gap-0.5"><Gift className="w-3 h-3 text-accent-amber/70" />{s._count?.gifts || 0}</span>
-                          {duration && <span>{duration}m</span>}
-                        </div>
-                      </div>
-                      <span className={`text-[11px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded ${
-                        s.status === 'LIVE' ? 'bg-live/15 text-live' :
-                        s.status === 'ENDED' ? 'bg-white/[0.06] text-tertiary' :
-                        'bg-gold-400/10 text-gold-400'
-                      }`}>{s.status}</span>
-                    </Link>
-                  </motion.div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* ─── Earnings ─── */}
-        {isCreator && (
-          <div className="animate-rise">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
-              Money moves
-            </p>
-            <h2 className="text-lg font-extrabold tracking-tight text-white mb-3">Your earnings</h2>
-            <CreatorEarningsCard />
-          </div>
-        )}
-
-        {/* ─── One hour a week where Plus gifts count double ─── */}
-        {isCreator && <DoubleImpactSetting />}
-
-        {/* ─── Quick Actions ─── */}
-        <div className="animate-rise">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80 mb-1">
-            Jump in
-          </p>
-          <h2 className="text-lg font-extrabold tracking-tight text-white mb-3">Quick actions</h2>
-          <div className="grid grid-cols-2 gap-2.5">
-            {isCreator && (
-              <>
-                <QuickAction href="/dashboard/go-live" icon={Radio} color="text-live" bg="bg-live/10 border border-live/20" label="Go Live" />
-                <QuickAction href="/dashboard/playbook" icon={BookOpen} color="text-accent-amber" bg="bg-accent-amber/10 border border-accent-amber/20" label="Weekly Playbook" />
-                <QuickAction href="/dashboard/subscriptions" icon={Users} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Your People" />
-                <QuickAction href="/dashboard/analytics" icon={BarChart3} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Analytics" />
-              </>
-            )}
-            <QuickAction href="/streams" icon={Tv} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Discover" />
-            <QuickAction href="/profile" icon={UserPen} color="text-gold-400" bg="bg-gold-400/10 border border-gold-400/20" label="Edit Profile" />
-          </div>
-        </div>
-      </div>
-    </Layout>
+  const back = (
+    <button type="button" onClick={() => goBack('/profile')} aria-label="Back" className="top-action -ml-2.5 flex-none">
+      <ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} />
+    </button>
   );
-}
+  const frame = (children: React.ReactNode) => (
+    <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground text-primary" style={{ paddingBottom: 'calc(var(--tabbar-h) + 24px)' }}>
+      <Head><title>Your shows - Be With Me</title></Head>
+      {children}
+    </main>
+  );
 
-function QuickAction({ href, icon: Icon, color, bg, label }: { href: string; icon: any; color: string; bg: string; label: string }) {
-  return (
-    <Link href={href}>
-      <motion.div
-        whileTap={{ scale: 0.97 }}
-        className="glimmer bg-white/[0.04] backdrop-blur-xl rounded-2xl overflow-hidden border border-white/[0.08] p-4 min-h-[60px] flex items-center gap-3 hover:border-white/20 transition-colors no-select"
-      >
-        <div className={`w-10 h-10 rounded-xl ${bg} flex items-center justify-center flex-shrink-0`}>
-          <Icon className={`w-4 h-4 ${color}`} />
+  if (failed) {
+    return frame(
+      <div className="px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        {back}
+        <EmptyLine title="Can't load your shows" detail="Check your connection and try again." action={{ label: 'Try again', onClick: load, gold: true }} />
+      </div>,
+    );
+  }
+  if (!me || !recent) return frame(<div role="status" aria-label="Loading" className="h-[430px] rounded-b-[28px] bg-ink-900" />);
+
+  const live = recent.find((s) => s.status === 'LIVE');
+  const last = recent.find((s) => s.startedAt && s.endedAt && (s.status === 'ENDED' || s.status === 'ARCHIVED') && Date.now() - Date.parse(s.endedAt) < 48 * HOUR);
+  const due = !!booked && showState(booked) !== 'upcoming';
+  const goLive = () => router.push('/dashboard/go-live');
+
+  async function endShow() {
+    if (!live || ending) return;
+    setEnding(true); setEndError('');
+    try {
+      await apiFetch(`/api/streams/${live.id}/end`, { method: 'POST' });
+      setSheet(null);
+      await load();
+    } catch {
+      setEndError("Your show didn't end. Try again.");
+    }
+    setEnding(false);
+  }
+
+  // One next step, by what is most pressing.
+  const next = live ? (
+    <section aria-label="Your show is live" className="rounded-b-[28px] bg-ink-900 px-4 pb-5" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+      {back}
+      <LiveTag className="mt-8" />
+      <h1 className="t-h1 mt-3 break-words">{live.title || 'Your show is live'}</h1>
+      <div className="mt-3"><LiveStreamMetrics streamId={live.id} /></div>
+      <div className="mt-4 flex flex-wrap gap-3">
+        <button type="button" onClick={() => setSheet('end')} className="q-btn q-btn-quiet q-btn-lg flex-1">End show</button>
+        <button type="button" onClick={() => router.push(`/stream/${live.id}`)} className="q-btn q-btn-gold q-btn-lg flex-1">See your room</button>
+      </div>
+    </section>
+  ) : booked && (due || !last) ? (
+    <BookedShow show={booked} onGoLive={goLive} top={<div className="flex items-center gap-1">{back}<h1 className="t-h2">Your next show</h1></div>} />
+  ) : last && !planning ? (
+    <AfterShow streamId={last.id} creatorId={creatorId} top={back} next={booked} onSetNext={() => { setPlanning(true); window.scrollTo(0, 0); }} />
+  ) : (
+    <ScheduleEditor
+      heading="Pick your night"
+      leading={planning ? (
+        <button type="button" onClick={() => setPlanning(false)} aria-label="Back" className="top-action flex-none"><ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} /></button>
+      ) : <span className="block pl-2.5">{back}</span>}
+      onScheduled={(s) => { setBooked({ ...s, creator: { ...s.creator, userId: me.id } }); setPlanning(false); window.scrollTo(0, 0); }}
+    />
+  );
+
+  return frame(
+    <>
+      {next}
+      <nav aria-label="Your tools" className="px-4 pt-4">
+        {!live && !due && <Row title="Go live now" href="/dashboard/go-live" />}
+        <Row title="Recordings" detail={past === 'failed' ? "Can't load these right now." : undefined}
+          value={Array.isArray(past) && past.length ? past.length : undefined} onClick={() => setSheet('recordings')} />
+        <Row title="Earnings" detail={available === 'failed' ? "Can't load your balance right now." : undefined}
+          value={available && available !== 'failed' ? `${available} available` : undefined} href="/dashboard/earnings" />
+        {away && <Row title="Gifts while you were away" value={awayTotal(away)} onClick={() => setSheet('away')} />}
+        {week && <Row title="Say thank you" detail="A card with this week's names on it." onClick={() => setSheet('thanks')} />}
+        <Row title="Tell your followers" onClick={() => setSheet('announce')} />
+        <Row title="Members" href="/dashboard/subscriptions" />
+        <Row title="Playbook" href="/dashboard/playbook" />
+        <Row title="Analytics" href="/dashboard/analytics" />
+        <Row title="Double Impact" detail={prime === 'failed' ? "Can't load this right now." : undefined}
+          value={prime && prime !== 'failed' ? primeHourLabel(prime) : undefined} onClick={prime && prime !== 'failed' ? () => setSheet('impact') : undefined} />
+      </nav>
+
+      <GlassBottomSheet open={sheet === 'recordings'} onClose={() => setSheet(null)} title="Recordings" maxHeight="80vh">
+        {past === undefined ? <p role="status" className="py-4 text-body text-secondary">Loading</p>
+          : past === 'failed' ? <EmptyLine title="Can't load your recordings" detail="Close this and try again in a moment." />
+            : !past.length ? <EmptyLine title="No recordings yet" detail="When a show has ended and its recording is ready, it shows up here." />
+              : past.map((p) => (
+                <Row key={p.id} title={p.title || 'Untitled'} detail={wasLiveLabel(p.endedAt)} href={`/replay/${p.id}`}
+                  leading={p.thumbUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={p.thumbUrl} alt="" className="h-[60px] w-11 flex-none rounded-[10px] bg-ink-800 object-cover" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
+                  ) : undefined} />
+              ))}
+      </GlassBottomSheet>
+      <GlassBottomSheet open={sheet === 'away'} onClose={() => setSheet(null)} title="While you were away" maxHeight="80vh">
+        {away && <AwayGiftsCard data={away} />}
+      </GlassBottomSheet>
+      <GlassBottomSheet open={sheet === 'thanks'} onClose={() => setSheet(null)} title="Say thank you" maxHeight="90vh">
+        {week && <ThankYouCard username={me.username} displayName={me.displayName} wall={week} />}
+      </GlassBottomSheet>
+      <GlassBottomSheet open={sheet === 'announce'} onClose={() => setSheet(null)} title="Tell your followers" maxHeight="80vh">
+        <AnnounceCard onDone={() => setSheet(null)} />
+      </GlassBottomSheet>
+      <GlassBottomSheet open={sheet === 'impact'} onClose={() => setSheet(null)} title="Double Impact" maxHeight="80vh">
+        {prime && prime !== 'failed' && <DoubleImpactSetting value={prime} onChange={setPrime} />}
+      </GlassBottomSheet>
+      <GlassBottomSheet open={sheet === 'end'} onClose={() => setSheet(null)} title="End your show?">
+        <p className={`pb-5 text-body ${endError ? 'text-live' : 'text-secondary'}`} role={endError ? 'alert' : undefined}>{endError || 'It ends for everyone in the room.'}</p>
+        <div className="flex flex-wrap gap-3">
+          <button type="button" onClick={() => setSheet(null)} className="q-btn q-btn-quiet q-btn-lg flex-1">Keep going</button>
+          <button type="button" onClick={endShow} aria-busy={ending || undefined} className="q-btn q-btn-live q-btn-lg flex-1">{ending ? 'Ending' : 'End show'}</button>
         </div>
-        <span className="text-sm font-semibold text-white">{label}</span>
-      </motion.div>
-    </Link>
+      </GlassBottomSheet>
+    </>,
   );
 }

@@ -1,27 +1,16 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { useRouter } from 'next/router';
-import { Radio, RefreshCw, ArrowLeft } from 'lucide-react';
-import { ReelCard } from './ReelCard';
+import { ChevronLeft } from 'lucide-react';
+import { goSignIn } from '@/lib/signIn';
+import { isHouseAccount } from '@/lib/shows';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { goBack } from '@/lib/back';
+import { apiFetch } from '@/utils/api';
+import { ReelCard, type ReelData } from './ReelCard';
 import { ReelComments } from './ReelComments';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
-interface ReelData {
-  id: string;
-  creatorId: string;
-  videoUrl: string;
-  muxPlaybackId?: string;
-  caption?: string;
-  hashtags: string[];
-  likesCount: number;
-  commentsCount: number;
-  sharesCount: number;
-  viewsCount: number;
-  creator: { id: string; username: string; displayName: string; avatarUrl?: string } | null;
-}
-
 export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; showBack?: boolean }) {
-  const router = useRouter();
   const [reels, setReels] = useState<ReelData[]>(seedReel ? [seedReel] : []);
   const [activeIndex, setActiveIndex] = useState(0);
   // Trails activeIndex until the scroll has come to rest, so cards and video
@@ -29,7 +18,6 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
   const [settledIndex, setSettledIndex] = useState(0);
   const [showComments, setShowComments] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const watchStartRef = useRef<number>(Date.now());
   const activeIndexRef = useRef(0);
@@ -37,51 +25,56 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
   // Seed the "seen" set so a deep-linked reel isn't duplicated by /suggested.
   const seenIdsRef = useRef(new Set<string>(seedReel ? [seedReel.id] : []));
 
-  function goBack() {
-    if (window.history.length > 1) router.back();
-    else router.push('/');
-  }
-
   activeIndexRef.current = activeIndex;
   reelsRef.current = reels;
   const viewCountRef = useRef(new Map<string, number>()); // track replay count per reel
 
-  const fetchReels = useCallback(async (refresh = false) => {
-    if (refresh) setRefreshing(true);
-    const token = localStorage.getItem('token');
-    const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+  // Following, once for the whole feed: every card of one creator agrees.
+  const [followed, setFollowed] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!localStorage.getItem('token')) return;
+    apiFetch<{ following: string[] }>('/api/feed/following')
+      .then((d) => setFollowed((f) => ({ ...Object.fromEntries((d.following || []).map((id) => [id, true])), ...f })))
+      .catch(() => {});
+  }, []);
+  function toggleFollow(creatorId: string) {
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    const next = !followed[creatorId];
+    setFollowed((f) => ({ ...f, [creatorId]: next }));
+    apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId }) })
+      .catch(() => setFollowed((f) => ({ ...f, [creatorId]: !next })));
+  }
+
+  const [loaded, setLoaded] = useState(false);
+  const fetchReels = useCallback(async () => {
     try {
-      const res = await fetch(`${API_URL}/api/reels/suggested`, { headers });
-      const data = await res.json();
-      if (data?.reels) {
-        if (refresh) {
-          seenIdsRef.current.clear();
-          if (seedReel) seenIdsRef.current.add(seedReel.id);
-        }
-        const unique = dedupeReels(data.reels, seenIdsRef.current);
-        // When deep-linked to a specific reel, keep it first and append the rest.
-        setReels(prev => (seedReel && !refresh) ? [...prev, ...unique] : unique);
-        if (refresh) setActiveIndex(0);
-      }
+      const data = await apiFetch<{ reels: ReelData[] }>('/api/reels/suggested');
+      const unique = dedupeReels(data.reels || [], seenIdsRef.current);
+      // Opened on one clip: it stays first and the rest follow.
+      setReels((prev) => [...prev, ...unique]);
     } catch {}
-    setRefreshing(false);
-  }, [seedReel]);
+    setLoaded(true);
+  }, []);
 
-  useEffect(() => { fetchReels(); }, [fetchReels]);
+  // Once, also when React runs effects twice in development: the second run
+  // would find every clip already seen.
+  const started = useRef(false);
+  useEffect(() => { if (!started.current) { started.current = true; fetchReels(); } }, [fetchReels]);
 
-  // Infinite scroll
+  // More, by date, from the newest down. A page can hold nothing new (the
+  // suggested clips are in it too), so keep going until one does.
+  const cursorRef = useRef<string | null | undefined>(undefined);
   const loadMore = useCallback(async () => {
-    if (loadingMore) return;
-    const currentReels = reelsRef.current;
-    if (currentReels.length === 0) return;
+    if (loadingMore || cursorRef.current === null) return;
     setLoadingMore(true);
     try {
-      const lastId = currentReels[currentReels.length - 1].id;
-      const res = await fetch(`${API_URL}/api/reels?cursor=${lastId}&limit=10`);
-      const data = await res.json();
-      if (data?.reels?.length) {
-        const unique = dedupeReels(data.reels, seenIdsRef.current);
-        if (unique.length > 0) setReels(prev => [...prev, ...unique]);
+      for (let page = 0; page < 5; page++) {
+        const at: string = cursorRef.current ? `&cursor=${cursorRef.current}` : '';
+        const data = await apiFetch<{ reels: ReelData[]; nextCursor: string | null }>(`/api/reels?limit=20${at}`);
+        cursorRef.current = data.nextCursor ?? null;
+        const unique = dedupeReels(data.reels || [], seenIdsRef.current);
+        if (unique.length > 0) setReels((prev) => [...prev, ...unique]);
+        if (unique.length > 0 || !cursorRef.current) break;
       }
     } catch {}
     setLoadingMore(false);
@@ -161,38 +154,25 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
 
   // Load more when near end
   useEffect(() => {
-    if (reels.length > 0 && activeIndex >= reels.length - 3) loadMore();
-  }, [activeIndex, reels.length, loadMore]);
+    if (loaded && activeIndex >= reels.length - 3) loadMore();
+  }, [activeIndex, reels.length, loadMore, loaded]);
 
   if (reels.length === 0) {
     return (
-      <div className="relative flex items-center justify-center h-[100dvh] surface-cinema bg-surface-dark">
-        <BackButton onClick={goBack} />
-        <div className="text-center animate-rise motion-reduce:animate-none px-8">
-          <div className="w-16 h-16 rounded-2xl bg-brand-500/10 border border-brand-500/25 shadow-glow-sm flex items-center justify-center mx-auto mb-4">
-            <Radio className="w-8 h-8 text-brand-400" />
-          </div>
-          <p className="text-white font-bold text-base mb-1">Nothing live yet</p>
-          <p className="text-tertiary text-sm">Your feed is warming up — check back soon.</p>
-        </div>
+      <div className="under-notch min-h-[100dvh] bg-ground px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 64px)' }}>
+        <Back />
+        {loaded && <EmptyLine title="Nothing to watch yet" detail="New clips come here." action={{ label: 'Go to Home', href: '/' }} />}
       </div>
     );
   }
 
   return (
     <>
-      {/* Pull to refresh indicator */}
-      {refreshing && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50">
-          <RefreshCw className="w-5 h-5 text-brand-500 animate-spin" />
-        </div>
-      )}
-
-      {showBack && <BackButton onClick={goBack} />}
+      {showBack && <Back />}
 
       <div
         ref={containerRef}
-        className="surface-cinema h-[100dvh] overflow-y-scroll overscroll-none snap-y snap-mandatory scrollbar-hide bg-black"
+        className="scrollbar-hide fixed inset-0 snap-y snap-mandatory overflow-y-scroll overscroll-none bg-ground"
       >
         {reels.map((reel, i) => {
           // Build the reel on screen and its neighbours; the window moves once
@@ -202,26 +182,33 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
             <div
               key={reel.id}
               data-index={i}
-              className="h-[100dvh] w-full snap-start snap-always flex-shrink-0"
+              className="h-full w-full snap-start snap-always flex-shrink-0"
             >
               {shouldRender ? (
                 <ReelCard
                   reel={reel}
                   isActive={i === activeIndex}
+                  following={!!followed[reel.creatorId]}
+                  onFollow={() => toggleFollow(reel.creatorId)}
                   onComment={() => setShowComments(true)}
                   onBlocked={(creatorId) => setReels(prev => prev.filter(r => r.creatorId !== creatorId))}
                 />
               ) : (
                 // Placeholder for non-rendered reels (maintains scroll position)
-                <div className="w-full h-full bg-black" />
+                <div className="h-full w-full bg-ground" />
               )}
             </div>
           );
         })}
       </div>
 
-      {showComments && reels[activeIndex] && (
-        <ReelComments reelId={reels[activeIndex].id} onClose={() => setShowComments(false)} />
+      {reels[activeIndex] && (
+        <ReelComments
+          open={showComments}
+          reelId={reels[activeIndex].id}
+          onClose={() => setShowComments(false)}
+          onAdded={() => setReels((prev) => prev.map((r, i) => (i === activeIndexRef.current ? { ...r, commentsCount: r.commentsCount + 1 } : r)))}
+        />
       )}
 
       {/* App navigation (bottom tab bar) renders once in _app — always present here. */}
@@ -229,18 +216,18 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
   );
 }
 
-function BackButton({ onClick }: { onClick: () => void }) {
+/** Rides on the picture's top scrim, like the row on Home. */
+function Back() {
   return (
-    <button
-      onClick={onClick}
-      aria-label="Go back"
-      className="fixed top-4 left-3 z-50 w-10 h-10 min-w-[44px] min-h-[44px] rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center safe-area-pt active:scale-90 transition-transform"
-    >
-      <ArrowLeft className="w-5 h-5 text-white" />
-    </button>
+    <div className="pointer-events-none fixed inset-x-0 z-40 mx-auto max-w-[430px] px-1.5" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+      <button type="button" onClick={() => goBack('/')} aria-label="Back" className="top-action pointer-events-auto !text-[#fff]">
+        <ChevronLeft aria-hidden className="h-[26px] w-[26px]" strokeWidth={1.9} />
+      </button>
+    </div>
   );
 }
 
+/** Only clips not shown yet, and in each batch real people before our own channels. */
 function dedupeReels(newReels: ReelData[], seenIds: Set<string>): ReelData[] {
   const unique: ReelData[] = [];
   for (const r of newReels) {
@@ -249,5 +236,5 @@ function dedupeReels(newReels: ReelData[], seenIds: Set<string>): ReelData[] {
       unique.push(r);
     }
   }
-  return unique;
+  return [...unique.filter((r) => !isHouseAccount(r.creator?.username)), ...unique.filter((r) => isHouseAccount(r.creator?.username))];
 }

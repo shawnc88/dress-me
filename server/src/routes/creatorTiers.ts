@@ -181,11 +181,11 @@ creatorTierRouter.put(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const schema = z.object({
-        priceCents: z.number().min(99).max(99999).optional(),
+        priceCents: z.number().int().min(99).max(99999).optional(),
         description: z.string().max(500).optional(),
         benefits: z.array(z.string().max(200)).max(10).optional(),
         active: z.boolean().optional(),
-        slotLimit: z.number().min(1).max(10000).nullable().optional(),
+        slotLimit: z.number().int().min(1).max(10000).nullable().optional(),
       });
       const data = schema.parse(req.body);
 
@@ -203,7 +203,15 @@ creatorTierRouter.put(
 
       const updated = await prisma.creatorTier.update({
         where: { id: req.params.tierId },
-        data,
+        data: {
+          ...data,
+          // A Stripe Price is immutable. Forget the cached one when the price
+          // changes so the next checkout creates a new one; current members
+          // stay on the price they agreed to.
+          ...(data.priceCents !== undefined && data.priceCents !== tier.priceCents
+            ? { stripePriceId: null }
+            : {}),
+        },
       });
 
       res.json({ tier: updated });
