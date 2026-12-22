@@ -313,8 +313,12 @@ model Gift {
   // (anti-laundering: coins on a stolen card → self-gift → payout).
   holdUntil DateTime?
   message   String?
+  // The sender's own id for one press of Send. A repeat of it is answered with
+  // this gift instead of being charged again.
+  attemptId String?
   createdAt DateTime @default(now())
 
+  @@unique([senderId, attemptId])
   @@index([streamId])
   @@index([senderId])
   @@index([creatorId])
