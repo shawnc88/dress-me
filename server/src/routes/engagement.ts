@@ -5,6 +5,8 @@ import { authenticate, optionalAuth } from '../middleware/auth';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { threadsToCents } from '../utils/revenue';
 import { getViewerFlair } from '../services/viewerFlair';
+import { AppError } from '../middleware/error';
+import { STALE_MS, syncViewerCount } from '../services/presence';
 
 export const engagementRouter = Router();
 
@@ -28,11 +30,7 @@ engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res:
       },
     });
 
-    // Update stream viewer count
-    await prisma.stream.update({
-      where: { id: streamId },
-      data: { viewerCount: { increment: 1 } },
-    }).catch(() => {});
+    await syncViewerCount(streamId).catch(() => {});
 
     // Track engagement event + emit realtime viewer:joined to creator's stream room
     if (userId) {
@@ -83,16 +81,29 @@ engagementRouter.post('/:streamId/join', optionalAuth, async (req: Request, res:
   }
 });
 
+/**
+ * The caller's own session in this room. A signed-in person's session answers
+ * only to them; a guest's answers to whoever holds its id (only they were given it).
+ */
+async function ownSession(req: Request) {
+  const { sessionId } = z.object({ sessionId: z.string() }).parse(req.body);
+  const session = await prisma.viewerSession.findUnique({ where: { id: sessionId } });
+  if (!session || session.streamId !== req.params.streamId) throw new AppError(404, 'Session not found');
+  if (session.userId && session.userId !== req.user?.userId) throw new AppError(403, 'Not your session');
+  return session;
+}
+
 // POST /api/engagement/:streamId/ping — Heartbeat (every 15-20s)
-engagementRouter.post('/:streamId/ping', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+engagementRouter.post('/:streamId/ping', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { sessionId } = z.object({ sessionId: z.string() }).parse(req.body);
-
-    await prisma.viewerSession.update({
-      where: { id: sessionId },
-      data: { lastSeenAt: new Date() },
-    }).catch(() => {});
-
+    const session = await ownSession(req);
+    // A phone that slept comes back into the count. Someone who left does not:
+    // only `leave` sets leftAt.
+    await prisma.viewerSession.updateMany({
+      where: { id: session.id, leftAt: null },
+      data: { lastSeenAt: new Date(), isActive: true },
+    });
+    if (!session.isActive) await syncViewerCount(req.params.streamId).catch(() => {});
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -100,22 +111,33 @@ engagementRouter.post('/:streamId/ping', authenticate, async (req: Request, res:
 });
 
 // POST /api/engagement/:streamId/leave — Viewer leaves
-engagementRouter.post('/:streamId/leave', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+engagementRouter.post('/:streamId/leave', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { sessionId } = z.object({ sessionId: z.string() }).parse(req.body);
-
-    const session = await prisma.viewerSession.update({
-      where: { id: sessionId },
+    const session = await ownSession(req);
+    // Only the call that actually ends the session announces it.
+    const ended = await prisma.viewerSession.updateMany({
+      where: { id: session.id, isActive: true },
       data: { isActive: false, leftAt: new Date() },
-    }).catch(() => null);
+    });
+    if (ended.count === 0) {
+      // Already out of the count (stale, or left before): just close it.
+      await prisma.viewerSession.updateMany({ where: { id: session.id, leftAt: null }, data: { leftAt: new Date() } });
+      return res.json({ ok: true });
+    }
 
-    await prisma.stream.update({
-      where: { id: req.params.streamId },
-      data: { viewerCount: { decrement: 1 } },
-    }).catch(() => {});
+    await syncViewerCount(req.params.streamId).catch(() => {});
 
-    // Emit viewer:left so creator's UI can update
-    if (session?.userId) {
+    // Emit viewer:left so creator's UI can update, unless they are still here
+    // on another screen.
+    const stillHere = session.userId
+      ? await prisma.viewerSession.count({
+          where: {
+            streamId: session.streamId, userId: session.userId, isActive: true,
+            lastSeenAt: { gte: new Date(Date.now() - STALE_MS) },
+          },
+        })
+      : 0;
+    if (session.userId && !stillHere) {
       const io = req.app.locals.io;
       io?.to(`stream:${req.params.streamId}`).emit('viewer:left', {
         streamId: req.params.streamId,
@@ -133,39 +155,7 @@ engagementRouter.post('/:streamId/leave', authenticate, async (req: Request, res
 // GET /api/engagement/:streamId/viewer-count — Live viewer count
 engagementRouter.get('/:streamId/viewer-count', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // Clean up stale sessions (lastSeenAt > 45 seconds ago)
-    const staleThreshold = new Date(Date.now() - 45000);
-    await prisma.viewerSession.updateMany({
-      where: {
-        streamId: req.params.streamId,
-        isActive: true,
-        lastSeenAt: { lt: staleThreshold },
-      },
-      data: { isActive: false, leftAt: new Date() },
-    });
-
-    const count = await prisma.viewerSession.count({
-      where: { streamId: req.params.streamId, isActive: true },
-    });
-
-    // Sync stream.viewerCount
-    await prisma.stream.update({
-      where: { id: req.params.streamId },
-      data: { viewerCount: count },
-    }).catch(() => {});
-
-    // Update peak viewers
-    const stream = await prisma.stream.findUnique({
-      where: { id: req.params.streamId },
-      select: { peakViewers: true },
-    });
-    if (stream && count > stream.peakViewers) {
-      await prisma.stream.update({
-        where: { id: req.params.streamId },
-        data: { peakViewers: count },
-      }).catch(() => {});
-    }
-
+    const count = await syncViewerCount(req.params.streamId);
     res.json({ count });
   } catch (err) {
     next(err);

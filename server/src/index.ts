@@ -59,6 +59,7 @@ import { recoverOpenPools } from './services/pools';
 import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
+import { sweepViewerCounts } from './services/presence';
 import rateLimit from 'express-rate-limit';
 import { logger } from './utils/logger';
 
@@ -294,6 +295,9 @@ httpServer.listen(env.PORT, () => {
   // Imported YouTube uploads: refresh every 30 minutes (and once shortly after boot)
   setInterval(() => { sweepSocialImports().catch(() => {}); }, 30 * 60 * 1000);
   setTimeout(() => { sweepSocialImports().catch(() => {}); }, 60 * 1000);
+
+  // People who close the app without leaving drop out of the viewer counts.
+  setInterval(() => { sweepViewerCounts().catch(() => {}); }, 15 * 1000);
 
   // T-15 show reminders — appointment viewing is the retention loop
   setInterval(() => {

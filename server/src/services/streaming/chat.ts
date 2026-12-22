@@ -150,11 +150,7 @@ export function setupChatSocket(io: SocketServer) {
         currentStreamCreatorId = stream?.creatorId || null;
       } catch {}
 
-      // Increment viewer count
-      await prisma.stream.update({
-        where: { id: streamId },
-        data: { viewerCount: { increment: 1 } },
-      }).catch(() => {});
+      // Viewers are counted by /api/engagement (join, ping, leave), not here.
 
       // Get badge + flair (fan club, wealth level) for the joining user
       const [badge, flair] = await Promise.all([
@@ -273,21 +269,11 @@ export function setupChatSocket(io: SocketServer) {
       socket.leave(`stream:${streamId}`);
       joinedStreams.delete(streamId);
       currentStreamCreatorId = null;
-      await prisma.stream.update({
-        where: { id: streamId },
-        data: { viewerCount: { decrement: 1 } },
-      }).catch(() => {});
     });
 
     // Disconnect — clean up ALL joined streams
     socket.on('disconnect', async () => {
       logger.debug(`Chat disconnected: ${user.username} (was in ${joinedStreams.size} streams)`);
-      for (const streamId of joinedStreams) {
-        await prisma.stream.update({
-          where: { id: streamId },
-          data: { viewerCount: { decrement: 1 } },
-        }).catch(() => {});
-      }
       joinedStreams.clear();
       currentStreamCreatorId = null;
     });
