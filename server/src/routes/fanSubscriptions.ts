@@ -6,15 +6,9 @@ import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
-import { verifyAppleNotification, verifyAppleTransaction } from '../services/appleIap';
-import { creatorNetCents } from '../utils/revenue';
-import {
-  handlePlusAppleNotification,
-  handlePlusStripeEvent,
-  isApplePlusProduct,
-} from '../services/plus';
-// Wave 2: gifted Plus / sponsored seats ride this same signed endpoint.
-import { handleGiftStripeEvent } from '../services/plusGifts';
+import { AppleIapError, verifyAppleNotification, verifyAppleTransaction } from '../services/appleIap';
+import { handleAppleNotification, restoreAppleTransaction, type EventOutcome } from '../services/appleEvents';
+import { handleStripeWebhook } from '../services/stripeEvents';
 import { getActiveFanSubGrant } from '../services/fanGrants';
 
 export const fanSubscriptionRouter = Router();
@@ -279,6 +273,16 @@ fanSubscriptionRouter.post(
       if (!newTier || !newTier.active || newTier.creatorId !== creatorId) {
         throw new AppError(404, 'Target tier not found');
       }
+      if (newTier.id === existing.tierId) return res.json({ subscription: existing });
+
+      // Apple changes plans in its own purchase sheet; only Stripe can be
+      // changed from here, and nothing moves until it says so.
+      if (existing.provider !== 'STRIPE') {
+        throw new AppError(400, 'Change this membership from the iOS app or your Apple subscriptions.');
+      }
+      if (env.NODE_ENV === 'production' && (!stripe || !existing.providerSubscriptionId)) {
+        throw new AppError(503, 'Plan changes are unavailable right now.');
+      }
 
       // Check slot limit
       if (newTier.slotLimit) {
@@ -317,14 +321,24 @@ fanSubscriptionRouter.post(
           });
         }
 
-        await stripe.subscriptions.update(existing.providerSubscriptionId, {
+        // An upgrade is charged now and fails as a whole if the card does; a
+        // downgrade leaves a credit on the next invoice.
+        const upgrading = newTier.priceCents > existing.tier.priceCents;
+        const changed = await stripe.subscriptions.update(existing.providerSubscriptionId, {
           items: [{
             id: stripeSub.items.data[0].id,
             price: priceId,
           }],
-          proration_behavior: 'create_prorations',
+          proration_behavior: upgrading ? 'always_invoice' : 'create_prorations',
+          payment_behavior: 'error_if_incomplete',
           metadata: { tierId: newTier.id, tierName: newTier.name },
+        }).catch((err: any) => {
+          if (err?.type !== 'StripeCardError' && err?.statusCode !== 402) throw err;
+          throw new AppError(402, 'Your card was declined, so your membership was not changed.');
         });
+        if (changed.status !== 'active' || changed.items.data[0]?.price.id !== priceId) {
+          throw new AppError(402, 'The payment did not go through, so your membership was not changed.');
+        }
       }
 
       const updated = await prisma.fanSubscription.update({
@@ -357,7 +371,7 @@ fanSubscriptionRouter.post(
         throw new AppError(404, 'No active subscription found');
       }
 
-      if (stripe && sub.providerSubscriptionId) {
+      if (stripe && sub.provider === 'STRIPE' && sub.providerSubscriptionId) {
         await stripe.subscriptions.update(sub.providerSubscriptionId, {
           cancel_at_period_end: true,
         });
@@ -409,10 +423,11 @@ fanSubscriptionRouter.post(
       });
 
       if (existing && existing.status === 'ACTIVE') {
-        // Allow re-using the existing sub for renewals/upgrades; just attach token
+        // Allow re-using the existing sub for renewals/upgrades; just attach the
+        // token. The tier changes when Apple confirms the purchase, not before.
         await prisma.fanSubscription.update({
           where: { id: existing.id },
-          data: { appleAccountToken: appAccountToken, tierId: tier.id },
+          data: { appleAccountToken: appAccountToken },
         });
       } else {
         await prisma.fanSubscription.upsert({
@@ -441,8 +456,6 @@ fanSubscriptionRouter.post(
     }
   }
 );
-
-// ─── POST /api/fan-subscriptions/webhook/stripe — Stripe webhook ──
 
 // ─── POST /api/fan-subscriptions/switch-creator — Re-point an Apple membership ──
 //
@@ -485,7 +498,11 @@ fanSubscriptionRouter.post(
         return res.json({ switched: false, alreadyOnCreator: true });
       }
 
-      const targetTierName = (tierName || activeSub.tier.name) as any;
+      // Same price only: a different tier has to be bought from Apple.
+      if (tierName && tierName !== activeSub.tier.name) {
+        throw new AppError(400, 'Changing tier needs a new purchase.');
+      }
+      const targetTierName = activeSub.tier.name;
       const targetTier = await prisma.creatorTier.findUnique({
         where: { creatorId_name: { creatorId, name: targetTierName } },
       });
@@ -494,6 +511,10 @@ fanSubscriptionRouter.post(
       }
 
       await prisma.$transaction(async (tx) => {
+        const target = await tx.fanSubscription.findUnique({
+          where: { userId_creatorId: { userId, creatorId } },
+        });
+        if (target?.status === 'ACTIVE') throw new AppError(409, 'You already support this creator.');
         // Retire any existing row for the target creator (unique userId_creatorId)
         await tx.fanSubscription.deleteMany({
           where: { userId, creatorId, NOT: { id: activeSub.id } },
@@ -501,6 +522,11 @@ fanSubscriptionRouter.post(
         await tx.fanSubscription.update({
           where: { id: activeSub.id },
           data: { creatorId, tierId: targetTier.id },
+        });
+        // Restores read the creator from here, so it has to follow the move.
+        await tx.appleTransactionBinding.updateMany({
+          where: { originalTransactionId: activeSub.providerSubscriptionId ?? '', userId },
+          data: { creatorId },
         });
       });
 
@@ -512,687 +538,114 @@ fanSubscriptionRouter.post(
   }
 );
 
-fanSubscriptionRouter.post(
-  '/webhook/stripe',
-  async (req: Request, res: Response) => {
-    if (!stripe) return res.status(503).json({ error: 'Stripe not configured' });
+// ─── POST /api/fan-subscriptions/webhook/stripe — Stripe webhook ──
+// Same handler as /api/threads/webhook; see services/stripeEvents.
 
-    let event: Stripe.Event;
-
-    if (env.STRIPE_WEBHOOK_SECRET) {
-      const sig = req.headers['stripe-signature'] as string;
-      try {
-        event = stripe.webhooks.constructEvent(req.body, sig, env.STRIPE_WEBHOOK_SECRET);
-      } catch (err: any) {
-        logger.error(`Fan sub webhook signature failed: ${err.message}`);
-        return res.status(400).json({ error: 'Webhook signature failed' });
-      }
-    } else if (env.NODE_ENV === 'production') {
-      logger.error('STRIPE_WEBHOOK_SECRET not configured in production — rejecting webhook');
-      return res.status(500).json({ error: 'Webhook secret not configured' });
-    } else {
-      event = req.body;
-    }
-
-    // Idempotency check — skip if we've already processed this event
-    const eventId = event.id;
-    if (eventId) {
-      const existing = await prisma.webhookEventLog.findUnique({ where: { id: eventId } });
-      if (existing) {
-        logger.info(`Webhook event ${eventId} already processed, skipping`);
-        return res.json({ received: true, duplicate: true });
-      }
-    }
-
-    try {
-      // ─── Be With Me Plus rides this same webhook ──────────────────────
-      // Plus events are tagged metadata.kind = 'plus' (set on both the
-      // Checkout Session and the Subscription in routes/plus.ts), so they
-      // never collide with fan_subscription events below. Handled first and
-      // returned early; the fan-subscription switch is untouched.
-      const plusHandled = await handlePlusStripeEvent(event);
-      if (plusHandled) {
-        if (eventId) {
-          await prisma.webhookEventLog.create({
-            data: { id: eventId, provider: 'stripe', eventType: event.type },
-          }).catch(() => {});
-        }
-        return res.json({ received: true, plus: true });
-      }
-
-      // ─── Gifted Plus / sponsored seats (metadata.kind 'plus_gift' |
-      // 'seat_gift') — one-time payments, handled right next to Plus so both
-      // configured Stripe endpoints work and the event log guard still holds.
-      const giftHandled = await handleGiftStripeEvent(event);
-      if (giftHandled) {
-        if (eventId) {
-          await prisma.webhookEventLog.create({
-            data: { id: eventId, provider: 'stripe', eventType: event.type },
-          }).catch(() => {});
-        }
-        return res.json({ received: true, gift: true });
-      }
-
-      switch (event.type) {
-        case 'customer.subscription.created':
-        case 'customer.subscription.updated': {
-          const sub = event.data.object as Stripe.Subscription;
-          const meta = sub.metadata;
-          if (meta.type !== 'fan_subscription') break;
-
-          const status = mapStripeStatus(sub.status);
-
-          // Check previous status to only track revenue on transitions TO active
-          const prevSub = await prisma.fanSubscription.findUnique({
-            where: { userId_creatorId: { userId: meta.userId, creatorId: meta.creatorId } },
-          });
-          const wasActive = prevSub?.status === 'ACTIVE';
-
-          await prisma.fanSubscription.upsert({
-            where: {
-              userId_creatorId: {
-                userId: meta.userId,
-                creatorId: meta.creatorId,
-              },
-            },
-            update: {
-              tierId: meta.tierId,
-              status,
-              providerSubscriptionId: sub.id,
-              currentPeriodEnd: new Date(sub.current_period_end * 1000),
-              cancelAtPeriodEnd: sub.cancel_at_period_end,
-            },
-            create: {
-              userId: meta.userId,
-              creatorId: meta.creatorId,
-              tierId: meta.tierId,
-              status,
-              provider: 'STRIPE',
-              providerSubscriptionId: sub.id,
-              currentPeriodEnd: new Date(sub.current_period_end * 1000),
-            },
-          });
-
-          // Track revenue only on NEW activation (not re-processing same active state)
-          if (status === 'ACTIVE' && !wasActive) {
-            const tier = await prisma.creatorTier.findUnique({ where: { id: meta.tierId } });
-            if (tier) {
-              const creatorNet = creatorNetCents(tier.priceCents, 'STRIPE');
-              await prisma.creatorProfile.update({
-                where: { id: meta.creatorId },
-                data: { totalEarnings: { increment: creatorNet } },
-              });
-            }
-          }
-
-          logger.info(`Fan subscription ${event.type}: user=${meta.userId}, creator=${meta.creatorId}, status=${status}`);
-          break;
-        }
-
-        case 'customer.subscription.deleted': {
-          const sub = event.data.object as Stripe.Subscription;
-          const meta = sub.metadata;
-          if (meta.type !== 'fan_subscription') break;
-
-          await prisma.fanSubscription.update({
-            where: {
-              userId_creatorId: {
-                userId: meta.userId,
-                creatorId: meta.creatorId,
-              },
-            },
-            data: {
-              status: 'CANCELED',
-              endsAt: new Date(),
-            },
-          });
-
-          logger.info(`Fan subscription canceled: user=${meta.userId}, creator=${meta.creatorId}`);
-          break;
-        }
-
-        case 'invoice.payment_failed': {
-          const invoice = event.data.object as Stripe.Invoice;
-          const subId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
-          if (subId) {
-            await prisma.fanSubscription.updateMany({
-              where: { providerSubscriptionId: subId },
-              data: { status: 'PAST_DUE' },
-            });
-          }
-          break;
-        }
-
-        case 'invoice.paid': {
-          // Revenue confirmation — subscription renewals
-          const invoice = event.data.object as Stripe.Invoice;
-          const subId = typeof invoice.subscription === 'string' ? invoice.subscription : invoice.subscription?.id;
-          if (!subId) break;
-
-          // Re-activate PAST_DUE subscriptions on successful payment
-          await prisma.fanSubscription.updateMany({
-            where: { providerSubscriptionId: subId, status: 'PAST_DUE' },
-            data: { status: 'ACTIVE' },
-          });
-
-          // Track renewal revenue. Initial activation is already credited in
-          // customer.subscription.created. Here we only credit renewal cycles.
-          const billingReason = invoice.billing_reason;
-          const isRenewal =
-            billingReason === 'subscription_cycle' ||
-            billingReason === 'subscription_threshold';
-          if (!isRenewal) break;
-
-          // Per-invoice idempotency — prevents double-credit on webhook retries
-          const invoiceEventId = `stripe_invoice_${invoice.id}`;
-          const alreadyCredited = await prisma.webhookEventLog.findUnique({
-            where: { id: invoiceEventId },
-          });
-          if (alreadyCredited) break;
-
-          const fanSub = await prisma.fanSubscription.findFirst({
-            where: { providerSubscriptionId: subId },
-            include: { tier: true },
-          });
-          if (!fanSub?.tier) break;
-
-          const creatorNet = creatorNetCents(fanSub.tier.priceCents, 'STRIPE');
-          await prisma.creatorProfile.update({
-            where: { id: fanSub.creatorId },
-            data: { totalEarnings: { increment: creatorNet } },
-          });
-          await prisma.webhookEventLog.create({
-            data: { id: invoiceEventId, provider: 'stripe', eventType: 'invoice.paid.renewal' },
-          }).catch(() => {});
-
-          logger.info(`Stripe renewal: user=${fanSub.userId}, creator=${fanSub.creatorId}, invoice=${invoice.id}, creatorNet=${creatorNet}`);
-          break;
-        }
-      }
-
-      // Log event as processed for idempotency
-      if (eventId) {
-        await prisma.webhookEventLog.create({
-          data: { id: eventId, provider: 'stripe', eventType: event.type },
-        }).catch(() => {}); // ignore dup key race
-      }
-    } catch (err) {
-      logger.error('Fan subscription webhook error:', err);
-    }
-
-    res.json({ received: true });
-  }
-);
+fanSubscriptionRouter.post('/webhook/stripe', handleStripeWebhook);
 
 // ─── POST /api/fan-subscriptions/webhook/apple — Apple IAP webhook ──
-
-// ─── Apple IAP product → tier mapping ──
-// Must stay in sync with PRODUCT_TIER_MAP in client/src/services/iap.ts.
-// The bwm_* generation has matching IDs/names/prices (Supporter $4.99 /
-// VIP $19.99 / Inner Circle $39.99). The un-prefixed legacy products had
-// crossed IDs and prices ($44.99 Inner Circle lived under `supporter_monthly`
-// and vice versa; Apple never allowed renaming an ID) and were removed from
-// sale after the Guideline 3.0 rejection — their entries stay so any historical
-// transaction still resolves, and their crossed tiers below are correct.
-const APPLE_PRODUCT_TIER_MAP: Record<string, string> = {
-  'bwm2_supporter_monthly': 'SUPPORTER',
-  'bwm2_supporter_yearly': 'SUPPORTER',
-  'bwm2_vip_monthly': 'VIP',
-  'bwm2_vip_yearly': 'VIP',
-  'bwm2_inner_circle_monthly': 'INNER_CIRCLE',
-  'bwm2_inner_circle_yearly': 'INNER_CIRCLE',
-  // Membership slot groups (bwm_s2..s5): identical products in additional ASC
-  // subscription groups. Apple allows ONE active sub per group per Apple ID,
-  // so extra identical groups let a fan hold memberships to multiple creators
-  // at once. Same tiers/prices as bwm2; the client assigns slots.
-  'bwm_s2_supporter_monthly': 'SUPPORTER',
-  'bwm_s2_supporter_yearly': 'SUPPORTER',
-  'bwm_s2_vip_monthly': 'VIP',
-  'bwm_s2_vip_yearly': 'VIP',
-  'bwm_s2_inner_circle_monthly': 'INNER_CIRCLE',
-  'bwm_s2_inner_circle_yearly': 'INNER_CIRCLE',
-  'bwm_s3_supporter_monthly': 'SUPPORTER',
-  'bwm_s3_supporter_yearly': 'SUPPORTER',
-  'bwm_s3_vip_monthly': 'VIP',
-  'bwm_s3_vip_yearly': 'VIP',
-  'bwm_s3_inner_circle_monthly': 'INNER_CIRCLE',
-  'bwm_s3_inner_circle_yearly': 'INNER_CIRCLE',
-  'bwm_s4_supporter_monthly': 'SUPPORTER',
-  'bwm_s4_supporter_yearly': 'SUPPORTER',
-  'bwm_s4_vip_monthly': 'VIP',
-  'bwm_s4_vip_yearly': 'VIP',
-  'bwm_s4_inner_circle_monthly': 'INNER_CIRCLE',
-  'bwm_s4_inner_circle_yearly': 'INNER_CIRCLE',
-  'bwm_s5_supporter_monthly': 'SUPPORTER',
-  'bwm_s5_supporter_yearly': 'SUPPORTER',
-  'bwm_s5_vip_monthly': 'VIP',
-  'bwm_s5_vip_yearly': 'VIP',
-  'bwm_s5_inner_circle_monthly': 'INNER_CIRCLE',
-  'bwm_s5_inner_circle_yearly': 'INNER_CIRCLE',
-  // bwm_* generation (wedged ASC group, never sold — kept for safety)
-  'bwm_supporter_monthly': 'SUPPORTER',
-  'bwm_supporter_yearly': 'SUPPORTER',
-  'bwm_vip_monthly': 'VIP',
-  'bwm_vip_yearly': 'VIP',
-  'bwm_inner_circle_monthly': 'INNER_CIRCLE',
-  'bwm_inner_circle_yearly': 'INNER_CIRCLE',
-  // Legacy crossed products — do not "correct" these
-  'supporter_monthly': 'INNER_CIRCLE',
-  'supporter_yearly': 'INNER_CIRCLE',
-  'vip_monthly': 'VIP',
-  'vip_yearly': 'VIP',
-  'inner_circle_monthly': 'SUPPORTER',
-  'inner_circle_yearly': 'SUPPORTER',
-};
+//
+// A failure answers 5xx and stays out of the event log, so Apple sends it
+// again; everything in services/appleEvents is safe to repeat.
 
 fanSubscriptionRouter.post(
   '/webhook/apple',
   async (req: Request, res: Response) => {
+    // Apple Server Notifications V2 sends { signedPayload: "JWS..." }.
+    // This route may be mounted with express.raw (Buffer body) OR express.json,
+    // so normalize both — a Buffer would otherwise destructure to undefined and
+    // 400 every notification (renewals/cancels/refunds silently dropped).
+    let signedPayload: unknown;
     try {
-      // Apple Server Notifications V2 sends { signedPayload: "JWS..." }.
-      // This route may be mounted with express.raw (Buffer body) OR express.json,
-      // so normalize both — a Buffer would otherwise destructure to undefined and
-      // 400 every notification (renewals/cancels/refunds silently dropped).
-      const body = Buffer.isBuffer(req.body)
-        ? JSON.parse(req.body.toString('utf8'))
-        : req.body;
-      const { signedPayload } = body || {};
-      if (!signedPayload) {
-        logger.warn('Apple webhook: missing signedPayload');
-        return res.status(400).json({ error: 'Missing signedPayload' });
-      }
-
-      // Verify JWS signature, certificate chain, and decode payload
-      let notification;
-      try {
-        notification = verifyAppleNotification(signedPayload);
-      } catch (err: any) {
-        logger.error(`Apple webhook: JWS verification failed: ${err.message}`);
-        return res.status(400).json({ error: 'Invalid signed payload' });
-      }
-
-      const { notificationType, subtype, notificationUUID, transaction: txInfo } = notification;
-      const { originalTransactionId, productId, expiresDate, appAccountToken, bundleId } = txInfo;
-
-      // Bundle ID defense: reject transactions from apps that aren't ours.
-      // Apple's root-signed JWS guarantees a real app signed it, but we still
-      // need to verify which app. If IOS_BUNDLE_ID is configured, enforce it.
-      if (env.IOS_BUNDLE_ID && bundleId && bundleId !== env.IOS_BUNDLE_ID) {
-        logger.warn(`Apple webhook: bundleId mismatch. Got ${bundleId}, expected ${env.IOS_BUNDLE_ID}`);
-        return res.status(400).json({ error: 'Bundle ID mismatch' });
-      }
-
-      if (!originalTransactionId || !productId) {
-        logger.warn('Apple webhook: missing required fields in verified transaction');
-        return res.json({ received: true });
-      }
-
-      // Idempotency check
-      const eventId = notificationUUID || `apple_${originalTransactionId}_${notificationType}_${subtype || 'none'}`;
-      const existing = await prisma.webhookEventLog.findUnique({ where: { id: eventId } });
-      if (existing) {
-        logger.info(`Apple webhook event ${eventId} already processed`);
-        return res.json({ received: true, duplicate: true });
-      }
-
-      // ─── Be With Me Plus rides this handler too ───────────────────────
-      // Plus lives in its own ASC subscription group (bwm_plus_*), so it is
-      // never in APPLE_PRODUCT_TIER_MAP and would be dropped as "unknown
-      // product" below. Branch it out early; all Plus logic is in
-      // services/plus.ts so this file keeps its shape.
-      if (isApplePlusProduct(productId)) {
-        await handlePlusAppleNotification({
-          notificationType,
-          subtype,
-          productId,
-          originalTransactionId,
-          expiresDate,
-          appAccountToken,
-        });
-        await prisma.webhookEventLog.create({
-          data: { id: eventId, provider: 'apple', eventType: `${notificationType}_${subtype || ''}` },
-        }).catch(() => {});
-        return res.json({ received: true, plus: true });
-      }
-
-      // Map Apple product ID to tier
-      const tierName = APPLE_PRODUCT_TIER_MAP[productId];
-      if (!tierName) {
-        logger.warn(`Apple webhook: unknown productId ${productId}`);
-        return res.json({ received: true });
-      }
-
-      // Resolve userId + creatorId from the appAccountToken mapping we stored
-      // during /prepare-iap. Fall back to split(':') for any old clients that
-      // may still encode the pair in the token (pre-rebrand). Fall back to
-      // lookup-by-existing-transaction for renewals.
-      let userId: string | undefined;
-      let creatorId: string | undefined;
-
-      if (appAccountToken) {
-        // Prefer the mapping table (new flow)
-        const pendingSub = await prisma.fanSubscription.findUnique({
-          where: { appleAccountToken: appAccountToken },
-          select: { userId: true, creatorId: true },
-        });
-        if (pendingSub) {
-          userId = pendingSub.userId;
-          creatorId = pendingSub.creatorId;
-        } else if (appAccountToken.includes(':')) {
-          // Legacy fallback — raw "userId:creatorId" format
-          const [u, c] = appAccountToken.split(':');
-          if (u && c) { userId = u; creatorId = c; }
-        }
-      }
-
-      // Renewal fallback: existing sub already has providerSubscriptionId
-      if ((!userId || !creatorId) && originalTransactionId) {
-        const existingSub = await prisma.fanSubscription.findFirst({
-          where: { providerSubscriptionId: originalTransactionId },
-          select: { userId: true, creatorId: true },
-        });
-        if (existingSub) {
-          userId = existingSub.userId;
-          creatorId = existingSub.creatorId;
-        }
-      }
-
-      if (!userId || !creatorId) {
-        logger.warn(`Apple webhook: could not resolve userId/creatorId for token ${appAccountToken}, txId ${originalTransactionId}`);
-        return res.json({ received: true });
-      }
-
-      // Find the matching tier for this creator
-      const tier = await prisma.creatorTier.findUnique({
-        where: { creatorId_name: { creatorId, name: tierName as any } },
-      });
-      if (!tier) {
-        logger.warn(`Apple webhook: no tier ${tierName} for creator ${creatorId}`);
-        return res.json({ received: true });
-      }
-
-      switch (notificationType) {
-        case 'SUBSCRIBED':
-        case 'DID_RENEW':
-        case 'OFFER_REDEEMED': {
-          await prisma.fanSubscription.upsert({
-            where: { userId_creatorId: { userId, creatorId } },
-            update: {
-              tierId: tier.id,
-              status: 'ACTIVE',
-              provider: 'APPLE_IAP',
-              providerSubscriptionId: originalTransactionId,
-              currentPeriodEnd: expiresDate ? new Date(expiresDate) : null,
-              cancelAtPeriodEnd: false,
-            },
-            create: {
-              userId,
-              creatorId,
-              tierId: tier.id,
-              status: 'ACTIVE',
-              provider: 'APPLE_IAP',
-              providerSubscriptionId: originalTransactionId,
-              currentPeriodEnd: expiresDate ? new Date(expiresDate) : null,
-            },
-          });
-
-          // One Apple subscription (originalTransactionId) backs at most ONE
-          // creator membership — a plan-change purchase for a new creator
-          // reuses the same transaction lineage, so retire any row still
-          // pointing that lineage at a different creator.
-          await prisma.fanSubscription.updateMany({
-            where: {
-              userId,
-              provider: 'APPLE_IAP',
-              providerSubscriptionId: originalTransactionId,
-              status: 'ACTIVE',
-              NOT: { creatorId },
-            },
-            data: { status: 'CANCELED' },
-          });
-
-          // Track revenue on every subscription event (initial + renewals).
-          // 80% of NET receipts — Apple remits env.APPLE_STORE_RATE of gross.
-          const creatorNet = creatorNetCents(tier.priceCents, 'APPLE_IAP');
-          await prisma.creatorProfile.update({
-            where: { id: creatorId },
-            data: { totalEarnings: { increment: creatorNet } },
-          });
-
-          logger.info(`Apple subscription ${notificationType}: user=${userId}, creator=${creatorId}, tier=${tierName}`);
-          break;
-        }
-
-        case 'DID_CHANGE_RENEWAL_STATUS': {
-          if (subtype === 'AUTO_RENEW_DISABLED') {
-            await prisma.fanSubscription.updateMany({
-              where: { providerSubscriptionId: originalTransactionId },
-              data: { cancelAtPeriodEnd: true },
-            });
-          } else if (subtype === 'AUTO_RENEW_ENABLED') {
-            await prisma.fanSubscription.updateMany({
-              where: { providerSubscriptionId: originalTransactionId },
-              data: { cancelAtPeriodEnd: false },
-            });
-          }
-          break;
-        }
-
-        case 'EXPIRED':
-        case 'REVOKE': {
-          await prisma.fanSubscription.updateMany({
-            where: { providerSubscriptionId: originalTransactionId },
-            data: { status: 'CANCELED', endsAt: new Date() },
-          });
-          logger.info(`Apple subscription ${notificationType}: txId=${originalTransactionId}`);
-          break;
-        }
-
-        case 'DID_FAIL_TO_RENEW': {
-          await prisma.fanSubscription.updateMany({
-            where: { providerSubscriptionId: originalTransactionId },
-            data: { status: 'PAST_DUE' },
-          });
-          break;
-        }
-
-        case 'DID_CHANGE_RENEWAL_INFO': {
-          // Upgrade / downgrade — product may have changed
-          if (txInfo.productId) {
-            const newTierName = APPLE_PRODUCT_TIER_MAP[txInfo.productId];
-            if (newTierName) {
-              const newTier = await prisma.creatorTier.findUnique({
-                where: { creatorId_name: { creatorId, name: newTierName as any } },
-              });
-              if (newTier) {
-                await prisma.fanSubscription.updateMany({
-                  where: { providerSubscriptionId: originalTransactionId },
-                  data: { tierId: newTier.id },
-                });
-              }
-            }
-          }
-          break;
-        }
-      }
-
-      // Log event as processed
-      await prisma.webhookEventLog.create({
-        data: { id: eventId, provider: 'apple', eventType: `${notificationType}_${subtype || ''}` },
-      }).catch(() => {});
-
-    } catch (err) {
-      logger.error('Apple IAP webhook error:', err);
+      const body = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString('utf8')) : req.body;
+      signedPayload = body?.signedPayload;
+    } catch {}
+    if (typeof signedPayload !== 'string') {
+      logger.warn('Apple webhook: missing signedPayload');
+      return res.status(400).json({ error: 'Missing signedPayload' });
     }
 
-    res.json({ received: true });
+    try {
+      let id: string;
+      let eventType: string;
+      let handle: () => Promise<EventOutcome>;
+      try {
+        const notification = verifyAppleNotification(signedPayload);
+        id = notification.notificationUUID;
+        eventType = `${notification.notificationType}_${notification.subtype || ''}`;
+        handle = () => handleAppleNotification(notification);
+      } catch (err) {
+        if (!(err instanceof AppleIapError)) throw err;
+        if (err.code !== 'NO_TRANSACTION' || !err.notification) {
+          logger.error(`Apple webhook: JWS verification failed: ${err.message}`);
+          return res.status(400).json({ error: 'Invalid signed payload' });
+        }
+        // Genuine, but about no purchase (Apple's TEST notification).
+        id = err.notification.notificationUUID;
+        eventType = `${err.notification.notificationType}_${err.notification.subtype || ''}`;
+        handle = async () => 'ignored';
+      }
+
+      if (await prisma.webhookEventLog.findUnique({ where: { id } })) {
+        logger.info(`Apple webhook event ${id} already processed`);
+        return res.json({ received: true, duplicate: true });
+      }
+      const outcome = await handle();
+      await prisma.webhookEventLog.createMany({
+        data: [{ id, provider: 'apple', eventType, outcome }],
+        skipDuplicates: true,
+      });
+      res.json({ received: true });
+    } catch (err: any) {
+      logger.error(`Apple webhook failed, will be retried: ${err?.message || err}`);
+      res.status(500).json({ error: 'Webhook handling failed' });
+    }
   }
 );
 
 // ─── POST /api/fan-subscriptions/restore — Restore Apple IAP purchases ──
+//
+// Also how the app syncs a purchase it just made, memberships and Plus alike.
+// Only Apple's signed transaction (StoreKit 2's jwsRepresentation, which the
+// native plugin sends as signedTransactionInfo) counts as proof. A creatorId
+// in the body is accepted from older clients and ignored.
 
 fanSubscriptionRouter.post(
   '/restore',
   authenticate,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      // Accept EITHER a JWS-signed transaction string (the raw payload from
-      // Apple server-to-server notifications) OR a pre-verified transaction
-      // JSON object (what StoreKit 2 returns on-device after local cert-chain
-      // verification). The authenticated request proves the user owns the
-      // Apple receipt; StoreKit 2 would not have returned it otherwise.
       const { signedTransactions } = z.object({
-        signedTransactions: z.array(z.object({
-          signedTransaction: z.union([z.string(), z.record(z.any())]),
-          creatorId: z.string().optional(),
-        })),
+        signedTransactions: z.array(z.object({ signedTransaction: z.unknown() })).max(50),
       }).parse(req.body);
 
       const restored: string[] = [];
-      const errors: string[] = [];
+      const failures: AppError[] = [];
 
-      for (const item of signedTransactions) {
+      for (const { signedTransaction } of signedTransactions) {
         try {
-          let productId: string;
-          let originalTransactionId: string;
-          let expiresDate: number | undefined;
-          let appAccountToken: string | undefined;
-          let bundleId: string | undefined;
-
-          if (typeof item.signedTransaction === 'string' && item.signedTransaction.split('.').length === 3) {
-            // JWS path — try full cert-chain + signature verification first.
-            // If verification itself errors (sandbox cert-chain quirks have
-            // burned us in App Review), fall back to decoding the payload
-            // without signature proof: the request is authenticated and the
-            // JWS came out of StoreKit 2's on-device verification, the same
-            // trust basis as the object path below.
-            let tx: any;
-            try {
-              tx = verifyAppleTransaction(item.signedTransaction);
-            } catch (verifyErr: any) {
-              logger.warn(`Restore: JWS verify failed (${verifyErr.message}) — decoding without signature proof`);
-              tx = JSON.parse(Buffer.from(item.signedTransaction.split('.')[1], 'base64url').toString());
-            }
-            productId = tx.productId;
-            originalTransactionId = tx.originalTransactionId;
-            expiresDate = tx.expiresDate;
-            appAccountToken = tx.appAccountToken;
-            bundleId = tx.bundleId;
-          } else {
-            // iOS client path — parsed transaction object from StoreKit 2.
-            // Trust it because (a) the request is authenticated and (b) StoreKit 2
-            // verifies transactions on-device before returning them.
-            const parsed: any =
-              typeof item.signedTransaction === 'string'
-                ? JSON.parse(item.signedTransaction)
-                : item.signedTransaction;
-            productId = parsed.productId;
-            originalTransactionId = parsed.originalTransactionId;
-            expiresDate = parsed.expiresDate;
-            appAccountToken = parsed.appAccountToken;
-            bundleId = parsed.bundleId;
+          if (typeof signedTransaction !== 'string') {
+            throw new AppError(400, 'Apple’s signed receipt is missing. Please update the app and try again.')
+              .withCode('SIGNED_TRANSACTION_REQUIRED');
           }
-
-          // Bundle ID check — defense against cross-app transaction replay.
-          // Require a matching bundleId whenever IOS_BUNDLE_ID is configured: the
-          // previous `bundleId && …` let an attacker OMIT bundleId to skip the
-          // check entirely and claim free subs via the unverified object path.
-          // (Proper hardening: move restore to JWS-only + verifyAppleTransaction.)
-          if (env.IOS_BUNDLE_ID && bundleId !== env.IOS_BUNDLE_ID) {
-            logger.warn(`Restore: bundleId reject — ${bundleId} vs expected ${env.IOS_BUNDLE_ID}`);
-            errors.push(`${originalTransactionId ?? '?'}: bundleId mismatch`);
-            continue;
-          }
-
-          if (!productId || !originalTransactionId) {
-            errors.push('transaction missing productId/originalTransactionId');
-            continue;
-          }
-
-          const tierName = APPLE_PRODUCT_TIER_MAP[productId];
-          if (!tierName) {
-            errors.push(`${originalTransactionId}: unknown product ${productId}`);
-            continue;
-          }
-
-          // Resolve creatorId: prefer client-provided, fall back to
-          // appAccountToken mapping, fall back to existing sub lookup.
-          let creatorId: string | undefined = item.creatorId;
-          if (!creatorId && appAccountToken) {
-            const mapping = await prisma.fanSubscription.findUnique({
-              where: { appleAccountToken: appAccountToken },
-              select: { creatorId: true },
-            });
-            creatorId = mapping?.creatorId;
-          }
-          if (!creatorId) {
-            const bySubId = await prisma.fanSubscription.findFirst({
-              where: { providerSubscriptionId: originalTransactionId },
-              select: { creatorId: true },
-            });
-            creatorId = bySubId?.creatorId;
-          }
-          if (!creatorId) {
-            errors.push(`${originalTransactionId}: cannot resolve creator`);
-            continue;
-          }
-
-          const tier = await prisma.creatorTier.findUnique({
-            where: { creatorId_name: { creatorId, name: tierName as any } },
-          });
-          if (!tier) {
-            errors.push(`${originalTransactionId}: creator ${creatorId} has no ${tierName} tier`);
-            continue;
-          }
-
-          const isExpired = expiresDate && expiresDate < Date.now();
-          if (isExpired) {
-            errors.push(`${originalTransactionId}: expired`);
-            continue;
-          }
-
-          await prisma.fanSubscription.upsert({
-            where: { userId_creatorId: { userId: req.user!.userId, creatorId } },
-            update: {
-              tierId: tier.id,
-              status: 'ACTIVE',
-              provider: 'APPLE_IAP',
-              providerSubscriptionId: originalTransactionId,
-              currentPeriodEnd: expiresDate ? new Date(expiresDate) : null,
-            },
-            create: {
-              userId: req.user!.userId,
-              creatorId,
-              tierId: tier.id,
-              status: 'ACTIVE',
-              provider: 'APPLE_IAP',
-              providerSubscriptionId: originalTransactionId,
-              currentPeriodEnd: expiresDate ? new Date(expiresDate) : null,
-            },
-          });
-
-          // Same rule as the webhook: one Apple transaction lineage backs one
-          // creator membership — retire stale rows pointing it elsewhere.
-          await prisma.fanSubscription.updateMany({
-            where: {
-              userId: req.user!.userId,
-              provider: 'APPLE_IAP',
-              providerSubscriptionId: originalTransactionId,
-              status: 'ACTIVE',
-              NOT: { creatorId },
-            },
-            data: { status: 'CANCELED' },
-          });
-
-          restored.push(creatorId);
+          restored.push(await restoreAppleTransaction(verifyAppleTransaction(signedTransaction), req.user!.userId));
         } catch (err: any) {
-          errors.push(err.message);
-          logger.warn(`Restore iteration failed: ${err.message}`);
+          logger.warn(`Restore refused for ${req.user!.userId}: ${err.message}`);
+          if (err instanceof AppError) failures.push(err);
+          else if (err instanceof AppleIapError) {
+            failures.push(new AppError(400, 'Apple’s receipt could not be verified.').withCode(err.code));
+          } else throw err;
         }
       }
 
-      logger.info(`Apple IAP restore: user=${req.user!.userId}, restored=${restored.length}, errors=${errors.length}`);
-      res.json({ restored, count: restored.length, errors: errors.length > 0 ? errors : undefined });
+      logger.info(`Apple IAP restore: user=${req.user!.userId}, restored=${restored.length}, errors=${failures.length}`);
+      // A single purchase that was refused has to say so; a batch reports per item.
+      if (signedTransactions.length === 1 && failures.length === 1) throw failures[0];
+      res.json({
+        restored,
+        count: restored.length,
+        errors: failures.length > 0 ? failures.map((f) => f.message) : undefined,
+      });
     } catch (err) {
       next(err);
     }
@@ -1229,21 +682,3 @@ fanSubscriptionRouter.get(
     }
   }
 );
-
-function mapStripeStatus(stripeStatus: string): 'ACTIVE' | 'PAST_DUE' | 'CANCELED' | 'INCOMPLETE' {
-  switch (stripeStatus) {
-    case 'active':
-    case 'trialing':
-      return 'ACTIVE';
-    case 'past_due':
-    case 'unpaid':
-      // Stripe 'unpaid' means retry window exhausted but NOT truly canceled —
-      // there's still a grace period for the user to update payment. Treat as
-      // past-due so access stays gated but the sub isn't killed prematurely.
-      return 'PAST_DUE';
-    case 'canceled':
-      return 'CANCELED';
-    default:
-      return 'INCOMPLETE';
-  }
-}
