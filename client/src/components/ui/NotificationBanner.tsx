@@ -309,6 +309,10 @@ function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, 
     if (!queue.isNew(n)) { queue.markSeen(n); return; }
     // A ring has its own full-screen call screen (CallHost), not a banner.
     if (n.type === 'incoming_call') { queue.markSeen(n); return; }
+    // On camera: nothing slides over the controls, and no chime reaches the mic.
+    if (path().startsWith('/dashboard/go-live')) { queue.markSeen(n); return; }
+    // In a room a gift is already on the screen.
+    if (n.type === 'gift_received' && /^\/(stream|suite)\//.test(path())) { queue.markSeen(n); return; }
     if (n.type === 'new_message') {
       playMessageChime();
       // Already reading that conversation: the message appears in the thread.
