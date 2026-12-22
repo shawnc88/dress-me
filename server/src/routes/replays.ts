@@ -185,6 +185,8 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
       throw new AppError(404, 'Replay not found');
     }
     if (stream.creator?.user?.hiddenFromPublic) throw new AppError(404, 'Replay not found');
+    // Someone who deleted their account took their recordings with them.
+    if (stream.creator?.user?.username?.startsWith('deleted_')) throw new AppError(404, 'Replay not found');
 
     if (userId) {
       const blocked = await getBlockedCreatorIds(userId);
