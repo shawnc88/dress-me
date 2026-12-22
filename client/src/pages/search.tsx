@@ -10,7 +10,7 @@ import { NotificationBell } from '@/components/ui/NotificationBell';
 import { RingAvatar } from '@/components/ui/RingAvatar';
 import { Row } from '@/components/ui/Row';
 import { StreakBanner } from '@/components/ui/StreakBanner';
-import { fetchWithTimeout } from '@/utils/api';
+import { apiFetch, fetchWithTimeout } from '@/utils/api';
 import { CATEGORIES } from '@/lib/categories';
 import { isHouseAccount } from '@/lib/shows';
 
@@ -114,9 +114,7 @@ export default function SearchRoute() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetchWithTimeout(`${API_URL}/api/search?q=${encodeURIComponent(q)}`);
-      if (!res.ok) throw new Error('search');
-      const data = await res.json();
+      const data = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
       if (queryRef.current !== q) return;
       setError('');
       setUsers(data.users || []);
@@ -135,11 +133,7 @@ export default function SearchRoute() {
   // Nothing typed: live rooms and clips together, filterable by category
   const explore = useCallback(async (cat: string) => {
     try {
-      const res = await fetchWithTimeout(
-        `${API_URL}/api/search/explore${cat ? `?category=${encodeURIComponent(cat)}` : ''}`,
-      );
-      if (!res.ok) return;
-      const data = await res.json();
+      const data = await apiFetch(`/api/search/explore${cat ? `?category=${encodeURIComponent(cat)}` : ''}`);
       // Typed a search while this was loading: the search results stay.
       if (queryRef.current) return;
       setStreams(data.streams || []);

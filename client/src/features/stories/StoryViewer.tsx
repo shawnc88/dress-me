@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X } from 'lucide-react';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -13,7 +13,7 @@ interface Story {
   viewCount: number;
 }
 
-interface StoryGroup {
+export interface StoryGroup {
   creatorId: string;
   user: { id: string; username: string; displayName: string; avatarUrl?: string };
   stories: Story[];
@@ -100,6 +100,8 @@ export function StoryViewer({ groups, initialIndex, onClose }: StoryViewerProps)
   return (
     <AnimatePresence>
       <motion.div
+        role="dialog"
+        aria-label={`${group.user.displayName}'s story`}
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
@@ -126,20 +128,20 @@ export function StoryViewer({ groups, initialIndex, onClose }: StoryViewerProps)
               {group.user.avatarUrl ? (
                 <img src={group.user.avatarUrl} alt="" className="w-full h-full object-cover" />
               ) : (
-                <div className="w-full h-full flex items-center justify-center text-xs font-bold text-secondary">
+                <div className="w-full h-full flex items-center justify-center text-label text-secondary">
                   {group.user.displayName.charAt(0)}
                 </div>
               )}
             </div>
             <div>
-              <p className="text-white text-xs font-semibold">{group.user.username}</p>
-              <p className="text-tertiary text-[11px]">
+              <p className="text-label text-white">{group.user.username}</p>
+              <p className="text-label font-normal text-white/80">
                 {new Date(story.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center">
-            <X className="w-4 h-4 text-white" />
+          <button type="button" onClick={onClose} aria-label="Close" className="q-btn q-btn-icon q-btn-video">
+            <X aria-hidden className="h-5 w-5" />
           </button>
         </div>
 
@@ -164,24 +166,15 @@ export function StoryViewer({ groups, initialIndex, onClose }: StoryViewerProps)
           )}
         </div>
 
+        <div className="scrim-top" />
+
         {/* Caption */}
         {story.caption && (
           <div className="absolute bottom-20 left-0 right-0 z-10 px-6 text-center">
-            <p className="text-white text-sm font-medium text-shadow">{story.caption}</p>
+            <p className="text-body font-semibold text-white">{story.caption}</p>
           </div>
         )}
 
-        {/* Navigation arrows (desktop) */}
-        {groupIdx > 0 && (
-          <button onClick={goBack} className="absolute left-2 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/30 flex items-center justify-center hidden md:flex">
-            <ChevronLeft className="w-5 h-5 text-white" />
-          </button>
-        )}
-        {groupIdx < groups.length - 1 && (
-          <button onClick={advance} className="absolute right-2 top-1/2 -translate-y-1/2 z-10 w-8 h-8 rounded-full bg-black/30 flex items-center justify-center hidden md:flex">
-            <ChevronRight className="w-5 h-5 text-white" />
-          </button>
-        )}
       </motion.div>
     </AnimatePresence>
   );

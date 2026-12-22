@@ -73,11 +73,13 @@ export function ShowPoster({
   const left = show.scheduledFor ? Math.max(0, Math.ceil((new Date(show.scheduledFor).getTime() - now) / 1000)) : 0;
   const by = `${host}${show.weekly ? ', every week' : ''}`;
   const live = state === 'live';
-  const missed = state === 'missed' || state === 'ended';
+  const ended = state === 'ended';
+  const missed = state === 'missed' || ended; // over, one way or the other
+  const over = ended ? 'Ended' : 'Did not start';
 
   const spoken = live
     ? `${host} is live now${show.title ? `: ${show.title}` : ''}`
-    : `${host}, ${when!.spokenDay} at ${when!.time}${missed ? ', did not start' : ''}`;
+    : `${host}, ${when!.spokenDay} at ${when!.time}${missed ? `, ${over.toLowerCase()}` : ''}`;
 
   // ── Buttons. One gold at most: Join, Remind me, or Share on your own show. ──
   const canRemind = !live && !missed && !isOwn && !!onRemind;
@@ -106,9 +108,9 @@ export function ShowPoster({
       <>
         <Face name={host} src={show.creator.avatarUrl} size={44} live={live} />
         <span className="min-w-0 flex-1 text-left">
-          <span className="t-h2 block truncate">{live ? `${first} is live` : missed ? 'Did not start' : when!.time}</span>
+          <span className="t-h2 block truncate">{live ? `${first} is live` : missed ? over : `${when!.distance === 'today' ? 'Today' : when!.weekday} ${when!.time}`}</span>
           <span className="block truncate text-body text-secondary">
-            {live ? show.title : `${first}, ${missed || when!.distance !== 'today' ? when!.day : 'today'}`}
+            {live ? show.title : `${first}, ${missed ? when!.short : state === 'starting' ? 'starting any minute' : state === 'soon' ? 'within the hour' : when!.distance === 'today' ? 'today' : `${when!.short}, ${when!.distance}`}`}
           </span>
         </span>
       </>
@@ -168,7 +170,7 @@ export function ShowPoster({
       </div>
       {!live && (
         <p className={`t-h2 ${small ? 'mt-3' : 'mt-5'}`} aria-hidden>
-          {missed ? 'Did not start' : state === 'starting' ? 'Starting any minute' : state === 'soon' ? `Starts at ${when!.time}` : when!.day}{' '}
+          {missed ? over : state === 'starting' ? 'Starting any minute' : state === 'soon' ? `Starts at ${when!.time}` : when!.day}{' '}
           <span className="whitespace-nowrap text-[15px] font-normal tracking-normal text-secondary" style={{ fontFamily: 'var(--font-inter)' }}>
             {missed ? `${when!.day}, ${when!.time}` : state === 'upcoming' ? when!.distance : ''}
           </span>

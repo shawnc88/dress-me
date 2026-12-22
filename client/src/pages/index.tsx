@@ -3,14 +3,14 @@ import { useRouter } from 'next/router';
 import { memo, useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion';
-import { ClipApron, ClipMoreSheet, Note, SoundButton, isHouse, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
+import { ClipApron, ClipMoreSheet, Note, SoundButton, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
 import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
 import { NextShowStrip } from '@/components/home/NextShowStrip';
 import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
-import { fetchShows, fetchWasLive, formatShow, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
+import { fetchShows, fetchWasLive, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
 import { apiFetch } from '@/utils/api';
@@ -571,7 +571,7 @@ export default function Home() {
       // Someone is live, or will be within a day: open on Live. Otherwise on people.
       const soon = s?.upcoming.some((u) => {
         const st = showState(u);
-        return st !== 'missed' && st !== 'ended' && !isHouse(u.creator.username) && Date.parse(u.scheduledFor!) - Date.now() < DAY;
+        return st !== 'missed' && st !== 'ended' && !isHouseAccount(u.creator.username) && Date.parse(u.scheduledFor!) - Date.now() < DAY;
       });
       setTab((t) => t ?? (s && (s.live.length > 0 || soon) ? 'live' : 'for_you'));
       if (s && !cache) setLiveOnTop((prev) => (prev.length ? prev : s.live));
@@ -690,7 +690,7 @@ export default function Home() {
   // Real people's shows first; one that did not start goes last.
   const booked = useMemo(() => {
     const list = (shows?.upcoming ?? []).filter((s) => s.scheduledFor && !blocked.has(s.creator.creatorId));
-    const rank = (s: Show) => (showState(s) === 'missed' ? 2 : isHouse(s.creator.username) ? 1 : 0);
+    const rank = (s: Show) => (showState(s) === 'missed' ? 2 : isHouseAccount(s.creator.username) ? 1 : 0);
     return [...list].sort((a, b) => rank(a) - rank(b));
   }, [shows, blocked]);
   const next = booked.find((s) => showState(s) !== 'missed') ?? null;
@@ -966,7 +966,7 @@ function suggestions(feed: FeedItem[], blocked: Set<string>) {
   const by = new Map<string, FeedItem>();
   for (const i of feed) if (!by.has(i.creatorId) && !blocked.has(i.creatorId)) by.set(i.creatorId, i);
   const all = [...by.values()];
-  const real = all.filter((i) => !isHouse(i.username));
+  const real = all.filter((i) => !isHouseAccount(i.username));
   return (real.length ? real : all).slice(0, 8);
 }
 

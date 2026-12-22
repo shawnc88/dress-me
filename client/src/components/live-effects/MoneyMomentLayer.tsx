@@ -5,7 +5,7 @@ import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
 import { track } from '@/lib/analytics';
 import { creatorUsd } from '@/lib/money';
-import { giftWords } from '@/components/room/GiftMoment';
+import { giftWords } from '@/lib/liveEffects/catalog';
 import { useStageStore } from '@/components/live-effects/glb/stageStore';
 
 // Money moments: only the creator sees these. A gift is a number of threads

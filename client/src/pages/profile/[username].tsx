@@ -24,6 +24,10 @@ import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid
 import { useReminder } from '@/hooks/useReminder';
 import { fetchWithTimeout } from '@/utils/api';
 import type { GetServerSideProps } from 'next';
+import dynamic from 'next/dynamic';
+import type { StoryGroup } from '@/features/stories/StoryViewer';
+
+const StoryViewer = dynamic(() => import('@/features/stories/StoryViewer').then((m) => m.StoryViewer), { ssr: false });
 
 // No ambient WebGL on this page — the hero is pure CSS (.profile-wash + .grain).
 // 3D is reserved for live gift/entrance moments via the Live Effects Engine.
@@ -104,6 +108,20 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [externalPosts, setExternalPosts] = useState<{ id: string; platform: string; url: string; title: string; thumbnailUrl: string | null }[]>([]);
   const [loading, setLoading] = useState(true);
   const [zoomSrc, setZoomSrc] = useState<string | null>(null);
+  // Stories open from the photo, for as long as they last.
+  const [stories, setStories] = useState<StoryGroup | null>(null);
+  const [storyOpen, setStoryOpen] = useState(false);
+  const creatorId = user?.creatorProfile?.id;
+  useEffect(() => {
+    setStories(null);
+    if (!creatorId) return;
+    let on = true;
+    fetchWithTimeout(`${API_URL}/api/stories`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (on) setStories(d?.storyGroups?.find((g: StoryGroup) => g.creatorId === creatorId) ?? null); })
+      .catch(() => {});
+    return () => { on = false; };
+  }, [creatorId]);
   const [error, setError] = useState('');
   const [following, setFollowing] = useState(false);
   const [pastLives, setPastLives] = useState<PastLive[]>([]);
@@ -280,7 +298,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
               }`}>
                 <div className="w-full h-full rounded-full overflow-hidden bg-surface-dark">
                   {user.avatarUrl ? (
-                    <button type="button" onClick={() => setZoomSrc(user.avatarUrl)} aria-label="View profile photo" className="block w-full h-full">
+                    <button type="button" onClick={() => (stories ? setStoryOpen(true) : setZoomSrc(user.avatarUrl))} aria-label={stories ? `Watch ${user.displayName}'s story` : 'View profile photo'} className="block w-full h-full">
                       <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                     </button>
                   ) : (
@@ -782,6 +800,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         targetName={user.username}
         onBlocked={() => router.replace('/')}
       />
+      {storyOpen && stories && <StoryViewer groups={[stories]} initialIndex={0} onClose={() => setStoryOpen(false)} />}
       <ImageLightbox src={zoomSrc} onClose={() => setZoomSrc(null)} />
     </Layout>
   );

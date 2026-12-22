@@ -44,6 +44,8 @@ const bricolage = Bricolage_Grotesque({
 const TAB_BAR_HIDDEN = new Set([
   '/auth/login',
   '/auth/signup',
+  '/auth/forgot-password',
+  '/auth/reset-password',
   '/onboarding',
   '/stream/[id]',
   '/suite/[streamId]',

@@ -201,7 +201,7 @@ export default function EarningsPage() {
           </section>
         )}
 
-        <p className="pt-7 text-body text-secondary">{currencyAmount(210)} are $1.00 to you, with no fee. New gifts show as pending first and become available {holdDays} days after they&apos;re sent. The minimum payout is $10.</p>
+        <p className="pt-7 text-body text-secondary">{currencyAmount(210)} are $1.00 to you, with no fee. New gifts show as pending first and become available {holdDays} days after they&apos;re sent.</p>
       </div>
 
       <GlassBottomSheet open={!!open} onClose={() => setOpen(null)} title={open?.title || 'This show'} maxHeight="80vh">

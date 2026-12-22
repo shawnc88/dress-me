@@ -149,7 +149,7 @@ export default function Founding() {
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-gold-400/60 to-transparent" aria-hidden />
 
         <div className="relative mx-auto max-w-[560px]">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.34em] text-gold-400">Founding 25</p>
+          <p className="text-[13px] font-semibold uppercase tracking-[0.34em] text-gold-400">Founding 25</p>
 
           <h1 className="mt-4 font-display text-[40px] font-extrabold leading-[0.98] tracking-tight sm:text-[52px]">
             A 1,000-coin gift
@@ -192,7 +192,7 @@ export default function Founding() {
         <div className="mx-auto max-w-[560px]">
           <div className="relative overflow-hidden rounded-3xl border border-gold-400/25 bg-white/[0.03] px-5 py-6">
             <div className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-gold-400/60 to-transparent" aria-hidden />
-            <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-tertiary">What lands in your pocket</p>
+            <p className="text-[13px] font-semibold uppercase tracking-[0.28em] text-tertiary">What lands in your pocket</p>
 
             <dl className="mt-5 space-y-5">
               {LEDGER.map((row) => (
@@ -227,7 +227,7 @@ export default function Founding() {
           </ul>
 
           <div className="mt-6 rounded-2xl border border-white/[0.10] bg-white/[0.04] px-4 py-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-gold-400/80">What we ask</p>
+            <p className="text-[13px] font-semibold uppercase tracking-[0.28em] text-gold-400/80">What we ask</p>
             <p className="mt-1.5 text-[15px] leading-relaxed text-primary">
               One scheduled show a week for four weeks, and one story or bio-link post to your own audience. That&rsquo;s
               the whole deal.
@@ -292,7 +292,7 @@ export default function Founding() {
                 <div className="mt-5 space-y-3">
                   {FIELDS.map((f) => (
                     <div key={f.key}>
-                      <label htmlFor={`f-${f.key}`} className="text-[11px] font-semibold uppercase tracking-[0.2em] text-tertiary">
+                      <label htmlFor={`f-${f.key}`} className="text-[13px] font-semibold uppercase tracking-[0.2em] text-tertiary">
                         {f.label}
                       </label>
                       <input
@@ -343,7 +343,7 @@ export default function Founding() {
             )}
           </div>
 
-          <p className="mt-6 text-center text-[11px] text-tertiary">
+          <p className="mt-6 text-center text-[13px] text-tertiary">
             Already have an account?{' '}
             <Link href="/become-creator" className="font-semibold text-gold-400">
               Set your room up now

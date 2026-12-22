@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { useRouter } from 'next/router';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Layout } from '@/components/layout/Layout';
 import { EmptyLine } from '@/components/ui/EmptyLine';
@@ -13,6 +14,7 @@ const nameOf = (n?: string) => (n ? TIER[n] ?? n.replace(/_/g, ' ') : 'Member');
 const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
 
 export default function SubscriptionDashboard() {
+  const router = useRouter();
   const id = useId();
   const [tiers, setTiers] = useState<any[] | null>(null);
   const [mrr, setMrr] = useState(0);
@@ -39,7 +41,10 @@ export default function SubscriptionDashboard() {
       setError(err?.statusCode === 403 || err?.statusCode === 404 ? 'creator' : 'failed');
     }
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    load();
+  }, [router, load]);
 
   async function start() {
     if (starting) return;

@@ -5,7 +5,7 @@ import { useAuthStore } from '@/store/authStore';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
 import { usePlus } from '@/lib/plus';
-import { getGift } from '@/lib/liveEffects/catalog';
+import { giftWords } from '@/lib/liveEffects/catalog';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Face } from '@/components/ui/Face';
@@ -45,6 +45,7 @@ export function RoomChat({ streamId, hostUsername, haloRings, className = '' }: 
 
   // ── Stay at the newest message unless the reader scrolled up ──
   const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const [waiting, setWaiting] = useState(false);
   const toEnd = useCallback(() => {
@@ -61,8 +62,10 @@ export function RoomChat({ streamId, hostUsername, haloRings, className = '' }: 
   }, [newest?.id]);
   useEffect(() => {
     if (!box.current) return;
-    const ro = new ResizeObserver(() => { if (atEnd.current) toEnd(); }); // keyboard, gifts
+    // The keyboard, the gift view, and pictures that arrive after their line.
+    const ro = new ResizeObserver(() => { if (atEnd.current) toEnd(); });
     ro.observe(box.current);
+    if (list.current) ro.observe(list.current);
     return () => ro.disconnect();
   }, [toEnd]);
 
@@ -107,7 +110,7 @@ export function RoomChat({ streamId, hostUsername, haloRings, className = '' }: 
         className="scrollbar-hide flex h-full flex-col overflow-y-auto overscroll-contain pt-6"
         style={{ WebkitMaskImage: 'linear-gradient(transparent, #000 24px)', maskImage: 'linear-gradient(transparent, #000 24px)' }}
       >
-        <div className="mt-auto" />
+        <div ref={list} className="mt-auto flex-none">
         {messages.map((m) => (
           <Line
             key={m.id}
@@ -117,6 +120,7 @@ export function RoomChat({ streamId, hostUsername, haloRings, className = '' }: 
             onHold={plus && !!me && m.username === me && m.type === 'text' ? pin : undefined}
           />
         ))}
+        </div>
       </div>
       {waiting && (
         <button type="button" onClick={toEnd} className="q-btn q-btn-sm q-btn-quiet absolute bottom-2 left-1/2 -translate-x-1/2">
@@ -155,7 +159,7 @@ function Line({ msg, host, haloed, onHold }: { msg: ChatMessage; host: boolean; 
         {host && <span className="ml-1.5 text-label text-tertiary">Host</span>}{' '}
         {isGift ? (
           <>
-            sent {quantity > 1 ? `${quantity} × ` : 'a '}{getGift(msg.giftType!).label}
+            sent {giftWords(msg.giftType!, quantity)}
             <GiftArt id={msg.giftType!} size={28} className="-my-1.5 ml-2 align-middle" />
             {msg.scoreMultiplier === 2 && <span className="ml-1.5 text-label text-tertiary">counts double</span>}
             {msg.content && <span className="block">{msg.content}</span>}

@@ -10,8 +10,7 @@
  */
 import { useEffect, useState } from 'react';
 import { Face } from '@/components/ui/Face';
-import { giftWords } from '@/components/room/GiftMoment';
-import { getGift } from '@/lib/liveEffects/catalog';
+import { getGift, giftWords } from '@/lib/liveEffects/catalog';
 import { currencyAmount } from '@/lib/currency';
 import { firstName } from '@/lib/shows';
 import { clearPoolMoment, formatPoolClock, poolTimeLeft, usePool } from '@/lib/pools';

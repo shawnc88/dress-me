@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/router';
 import { ChevronLeft } from 'lucide-react';
-import { isHouse } from '@/components/home/ClipApron';
+import { isHouseAccount } from '@/lib/shows';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { goBack } from '@/lib/back';
 import { apiFetch } from '@/utils/api';
@@ -237,5 +237,5 @@ function dedupeReels(newReels: ReelData[], seenIds: Set<string>): ReelData[] {
       unique.push(r);
     }
   }
-  return [...unique.filter((r) => !isHouse(r.creator?.username)), ...unique.filter((r) => isHouse(r.creator?.username))];
+  return [...unique.filter((r) => !isHouseAccount(r.creator?.username)), ...unique.filter((r) => isHouseAccount(r.creator?.username))];
 }

@@ -96,7 +96,7 @@ export default function Giveaways() {
             aria-hidden
           />
           <div className="relative z-[2] animate-rise">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-accent-amber/90 mb-3 flex items-center justify-center gap-2">
+            <p className="text-[13px] font-semibold uppercase tracking-[0.3em] text-accent-amber/90 mb-3 flex items-center justify-center gap-2">
               <Sparkles className="w-3 h-3" aria-hidden />
               Prizes dropping
               <Sparkles className="w-3 h-3" aria-hidden />
@@ -165,14 +165,14 @@ export default function Giveaways() {
 
         {/* Legal Disclaimer */}
         <div className="mt-16 px-6 py-6 rounded-3xl bg-white/[0.03] border border-white/[0.08] backdrop-blur-xl text-center">
-          <p className="text-xs text-tertiary leading-relaxed max-w-2xl mx-auto">
+          <p className="text-[13px] text-tertiary leading-relaxed max-w-2xl mx-auto">
             NO PURCHASE NECESSARY TO ENTER OR WIN. A purchase does not improve your chances of winning.
             All giveaways are subject to official rules available on each giveaway&apos;s detail page.
             Must meet eligibility requirements. Void where prohibited by law.
           </p>
           <Link
             href="/giveaway-rules"
-            className="inline-flex items-center justify-center min-h-[44px] px-4 mt-1 text-xs font-semibold text-accent-amber/80 hover:text-accent-amber transition-colors"
+            className="inline-flex items-center justify-center min-h-[44px] px-4 mt-1 text-[13px] font-semibold text-accent-amber/80 hover:text-accent-amber transition-colors"
           >
             Read the full giveaway rules
           </Link>
@@ -220,7 +220,7 @@ function GiveawayCard({
             <p className="text-3xl font-extrabold tracking-tight text-transparent bg-clip-text bg-gradient-to-b from-accent-yellow to-accent-orange">
               ${prizeValue}
             </p>
-            <p className="text-accent-amber/70 text-[11px] font-semibold uppercase tracking-[0.18em] mt-0.5">
+            <p className="text-accent-amber/70 text-[13px] font-semibold uppercase tracking-[0.18em] mt-0.5">
               prize value
             </p>
           </div>
@@ -246,14 +246,14 @@ function GiveawayCard({
         <div className="flex items-center gap-5 py-3 border-t border-white/[0.08]">
           <div>
             <p className="text-lg font-extrabold text-accent-magenta">{giveaway._count.entries}</p>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-tertiary">entries</p>
+            <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-tertiary">entries</p>
           </div>
           <div>
             <p className="text-lg font-extrabold text-accent-orange">{daysLeft}</p>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-tertiary">days left</p>
+            <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-tertiary">days left</p>
           </div>
           <div className="ml-auto text-right">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-tertiary">Ends</p>
+            <p className="text-[13px] font-semibold uppercase tracking-[0.16em] text-tertiary">Ends</p>
             <p className="text-sm font-medium text-primary">
               {endDate.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
             </p>
@@ -262,11 +262,11 @@ function GiveawayCard({
 
         {/* Free Entry */}
         <div className="rounded-2xl p-4 bg-accent-green/[0.08] border border-accent-green/25">
-          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-accent-green mb-1.5 flex items-center gap-1.5">
+          <p className="text-[13px] font-bold uppercase tracking-[0.18em] text-accent-green mb-1.5 flex items-center gap-1.5">
             <Ticket className="w-3 h-3" aria-hidden />
             Free entry method (AMOE)
           </p>
-          <p className="text-xs text-secondary leading-relaxed">{giveaway.amoeMethod}</p>
+          <p className="text-[13px] text-secondary leading-relaxed">{giveaway.amoeMethod}</p>
         </div>
 
         {/* Enter Button */}

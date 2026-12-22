@@ -7,11 +7,6 @@ import { Row } from '@/components/ui/Row';
 import { firstName, isHouseAccount } from '@/lib/shows';
 import { haptic } from '@/utils/native';
 
-/** Our own channels and test accounts. They stay visible, below real people. */
-export function isHouse(username: string | null | undefined): boolean {
-  return username === 'bewithme' || isHouseAccount(username);
-}
-
 /** Newest first, and never two in a row from one person while there is someone else to show. */
 export function mixByDate<T extends { creatorId: string; username: string; at: number }>(items: T[]): T[] {
   const spread = (list: T[]) => {
@@ -23,7 +18,7 @@ export function mixByDate<T extends { creatorId: string; username: string; at: n
     }
     return out;
   };
-  return [...spread(items.filter((i) => !isHouse(i.username))), ...spread(items.filter((i) => isHouse(i.username)))];
+  return [...spread(items.filter((i) => !isHouseAccount(i.username))), ...spread(items.filter((i) => isHouseAccount(i.username)))];
 }
 
 /** A still from a Mux video, uncropped, so a sideways recording is shown whole. */

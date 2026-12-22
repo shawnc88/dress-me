@@ -66,20 +66,20 @@ export default function MarenHost() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/hosts/maren.jpg" alt="Maren Solis, an AI-generated character, cooking in a kitchen" className="w-full aspect-[4/5] object-cover object-top" />
             <div className="absolute inset-x-0 bottom-0 h-40 bg-gradient-to-t from-ink-950 to-transparent" aria-hidden />
-            <span className="absolute left-[68px] top-[14px] rounded-full bg-black/70 px-3 py-1.5 text-[12px] font-bold tracking-wide text-white">
+            <span className="absolute left-[68px] top-[14px] rounded-full bg-black/70 px-3 py-1.5 text-[13px] font-bold tracking-wide text-white">
               AI-generated character
             </span>
           </div>
 
           <div className="px-5 -mt-10 relative">
-            <p className="text-[12px] font-bold uppercase tracking-[0.22em] text-gold-400">AI host · made by Be With Me</p>
+            <p className="text-[13px] font-bold uppercase tracking-[0.22em] text-gold-400">AI host · made by Be With Me</p>
             <h1 className="mt-1 text-4xl font-extrabold tracking-tight">Maren Solis</h1>
             <p className="mt-3 text-[15px] leading-relaxed text-secondary">
               I&apos;m Maren, an AI host made by Be With Me. I&apos;m not a real person and I don&apos;t go live.
               I&apos;m here to show you around and point you to the real creators who do.
             </p>
 
-            <h2 className="mt-9 text-[12px] font-bold uppercase tracking-[0.22em] text-tertiary">How Be With Me works</h2>
+            <h2 className="mt-9 text-[13px] font-bold uppercase tracking-[0.22em] text-tertiary">How Be With Me works</h2>
             <ol className="mt-3 space-y-3">
               {STEPS.map(([title, sub], i) => (
                 <li key={title} className="flex gap-3.5">
@@ -94,7 +94,7 @@ export default function MarenHost() {
               ))}
             </ol>
 
-            <h2 className="mt-9 text-[12px] font-bold uppercase tracking-[0.22em] text-tertiary">Real creators, live and coming up</h2>
+            <h2 className="mt-9 text-[13px] font-bold uppercase tracking-[0.22em] text-tertiary">Real creators, live and coming up</h2>
             {rooms.length > 0 ? (
               <ul className="mt-3 space-y-2">
                 {rooms.map((r) => {
@@ -120,7 +120,7 @@ export default function MarenHost() {
                           <span className="block truncate text-[15px] font-semibold">{u?.displayName || 'A creator'}</span>
                           <span className="block truncate text-[13px] text-tertiary">{r.title}</span>
                         </span>
-                        <span className={`flex-shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ${live ? 'bg-live text-white' : 'border border-gold-400/40 text-gold-300'}`}>
+                        <span className={`flex-shrink-0 rounded-full px-2.5 py-1 text-[13px] font-bold ${live ? 'bg-live text-white' : 'border border-gold-400/40 text-gold-300'}`}>
                           {live
                             ? 'LIVE'
                             : r.scheduledFor
@@ -147,7 +147,7 @@ export default function MarenHost() {
             )}
 
             <section className="mt-9 rounded-3xl border border-gold-400/30 bg-gold-400/[0.06] p-5">
-              <p className="text-[12px] font-bold uppercase tracking-[0.22em] text-gold-400">Are you a creator?</p>
+              <p className="text-[13px] font-bold uppercase tracking-[0.22em] text-gold-400">Are you a creator?</p>
               <p className="mt-2 text-2xl font-extrabold leading-tight tracking-tight">
                 No algorithm decides if you get paid. Nobody can demonetize you here.
               </p>
@@ -162,7 +162,7 @@ export default function MarenHost() {
               </Link>
             </section>
 
-            <p className="mt-8 text-center text-[12px] leading-relaxed text-tertiary">
+            <p className="mt-8 text-center text-[13px] leading-relaxed text-tertiary">
               Maren is a fictional AI character. Her image is AI-generated. She has no account, takes no payments and
               cannot be messaged.
             </p>

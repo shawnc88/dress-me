@@ -35,7 +35,7 @@ export default function AndroidPage() {
         {/* ─── Celebration header ─── */}
         <header className="relative overflow-hidden celebration-canvas rounded-4xl border border-white/10 px-6 py-7 sm:px-8 mb-6 animate-rise">
           <div className="pointer-events-none absolute inset-x-0 top-0 h-px gradient-celebration opacity-70" />
-          <p className="text-[11px] font-semibold uppercase tracking-[0.22em] text-tertiary mb-2">
+          <p className="text-[13px] font-semibold uppercase tracking-[0.22em] text-tertiary mb-2">
             Android
           </p>
           <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">

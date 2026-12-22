@@ -18,6 +18,7 @@ interface ConvItem {
   id: string;
   otherUser: Person;
   lastMessage: string | null;
+  lastSenderId?: string | null;
   lastAt: string;
   unreadCount: number;
 }
@@ -126,7 +127,7 @@ export function MessagesInboxPanel({ embedded = false, onBack }: { embedded?: bo
                         </span>
                         <span className="mt-0.5 flex items-center gap-3">
                           <span className={`min-w-0 flex-1 truncate text-chat ${c.unreadCount > 0 ? 'text-primary' : 'text-secondary'}`}>
-                            {preview(c.lastMessage)}
+                            {c.lastMessage && c.lastSenderId && c.lastSenderId !== c.otherUser.id ? 'You: ' : ''}{preview(c.lastMessage)}
                           </span>
                           {c.unreadCount > 0 && (
                             <span className="h-2 w-2 flex-none rounded-full bg-gold-400"><span className="sr-only">{c.unreadCount} unread</span></span>

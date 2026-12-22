@@ -13,7 +13,7 @@ import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { ReportSheet } from '@/components/ui/ReportSheet';
 import { Row } from '@/components/ui/Row';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
-import { getGift } from '@/lib/liveEffects/catalog';
+import { giftWords } from '@/lib/liveEffects/catalog';
 import { connectSocket } from '@/utils/socket';
 import { startCall, type CallKind } from '@/lib/calls';
 import { firstName } from '@/lib/shows';
@@ -423,7 +423,7 @@ export default function ChatPage() {
             conversationId={String(conversationId || '')}
             isLive={otherCreator.live}
             liveStreamId={otherCreator.liveStreamId}
-            onSent={({ giftType }) => say(`You sent a ${getGift(giftType).label}`, 3000)}
+            onSent={({ giftType }) => say(`You sent ${giftWords(giftType, 1)}`, 3000)}
           />
         )}
       </div>

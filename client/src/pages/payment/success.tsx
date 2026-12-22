@@ -68,7 +68,7 @@ export default function PaymentSuccess() {
                 <PlusBadge size="xl" />
                 <div className="min-w-0">
                   <p className="text-[15px] font-bold text-white">500 Threads landed</p>
-                  <p className="text-xs text-tertiary mt-0.5">Gold badge on · Halo unlocked</p>
+                  <p className="text-[13px] text-tertiary mt-0.5">Gold badge on · Halo unlocked</p>
                 </div>
               </div>
             </div>
@@ -141,7 +141,7 @@ export default function PaymentSuccess() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ delay: 0.35 }}
-            className="text-[11px] font-semibold uppercase tracking-[0.34em] text-accent-green/80 mb-3"
+            className="text-[13px] font-semibold uppercase tracking-[0.34em] text-accent-green/80 mb-3"
           >
             Payment complete
           </motion.p>
@@ -175,7 +175,7 @@ export default function PaymentSuccess() {
                 <p className="text-sm font-semibold text-white">
                   {isSubscription ? 'Subscription active' : 'Threads credited'}
                 </p>
-                <p className="text-xs text-tertiary mt-0.5">
+                <p className="text-[13px] text-tertiary mt-0.5">
                   {isSubscription ? 'You now have access' : 'Your balance has been updated'}
                 </p>
               </div>
@@ -199,7 +199,7 @@ export default function PaymentSuccess() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ delay: 1.0 }}
-            className="text-decorative text-xs mt-5"
+            className="text-decorative text-[13px] mt-5"
           >
             Redirecting you back automatically…
           </motion.p>

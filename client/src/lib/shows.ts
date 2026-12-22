@@ -79,7 +79,7 @@ export async function fetchWasLive(limit = 20): Promise<WasLive[]> {
 
 /** House and review accounts: shown below real people, never hidden. */
 export function isHouseAccount(username: string | null | undefined): boolean {
-  return !!username && (username.startsWith('bwm.') || username === 'ava_live' || username === 'appreviewer');
+  return !!username && (username.startsWith('bwm.') || ['bewithme', 'ava_live', 'appreviewer'].includes(username));
 }
 
 const MIN = 60_000;
@@ -121,6 +121,9 @@ export interface ShowTime {
   time: string;
   /** "Monday, Dec 28" */
   day: string;
+  /** "Mon" and "Dec 28", where there is room for little else */
+  weekday: string;
+  short: string;
   /** "today", "tomorrow", "in 6 days" ("yesterday" and older read "Dec 18") */
   distance: string;
   /** "Monday December 28", for spoken labels */
@@ -143,6 +146,8 @@ export function formatShow(iso: string, now = new Date(), locale?: string): Show
     period,
     time: `${hour}:${minute}${period ? ` ${period}` : ''}`,
     day: `${f({ weekday: 'long' })}, ${f({ month: 'short', day: 'numeric' })}`,
+    weekday: f({ weekday: 'short' }),
+    short: f({ month: 'short', day: 'numeric' }),
     distance: days === 0 ? 'today' : days === 1 ? 'tomorrow' : days > 1 ? `in ${days} days` : f({ month: 'short', day: 'numeric' }),
     spokenDay: `${f({ weekday: 'long' })} ${f({ month: 'long', day: 'numeric' })}`,
   };

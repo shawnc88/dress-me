@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import MuxPlayer from '@mux/mux-player-react';
+import { roomVideo } from './roomVideo';
 
 /** What the viewer sees right now. `blocked`: the phone will not start video without a tap. */
 export type VideoState = 'loading' | 'playing' | 'stalled' | 'blocked' | 'failed';
@@ -15,12 +16,6 @@ interface VideoSurfaceProps {
   onState?: (s: VideoState) => void;
   /** Landscape footage is shown whole, on the ground colour. Told once per source. */
   onLandscape?: (landscape: boolean) => void;
-}
-
-/** The real <video> inside the player, or the player itself, which answers to the same calls. */
-export function roomVideo(): HTMLVideoElement | null {
-  const player = document.querySelector('mux-player') as any;
-  return player?.media?.nativeEl ?? player?.shadowRoot?.querySelector('video') ?? player ?? document.querySelector('video');
 }
 
 /**

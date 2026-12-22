@@ -25,7 +25,7 @@ import { ReportSheet } from '@/components/ui/ReportSheet';
 import { Row } from '@/components/ui/Row';
 import { firstName, wasLiveLabel } from '@/lib/shows';
 import { openPlusPaywall, usePlus } from '@/lib/plus';
-import { getGift } from '@/lib/liveEffects/catalog';
+import { giftWords } from '@/lib/liveEffects/catalog';
 import { trackPlusPromptShown } from '@/lib/analytics';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -267,7 +267,7 @@ export default function ReplayPage() {
           surface="replay"
           onSent={({ giftType }) => {
             setWallKey((k) => k + 1);
-            setToast(`You sent a ${getGift(giftType).label}`);
+            setToast(`You sent ${giftWords(giftType, 1)}`);
           }}
         />
       )}

@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { useRouter } from 'next/router';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { Check } from 'lucide-react';
 import { Layout } from '@/components/layout/Layout';
@@ -20,6 +21,7 @@ const DAY: Record<string, string> = { MONDAY: 'Monday', WEDNESDAY: 'Wednesday', 
 const words = (t: Task) => (/^Push: /.test(t.title) ? { title: 'Tell your followers', detail: 'One message before you start.' } : { title: t.title, detail: t.description });
 
 export default function PlaybookPage() {
+  const router = useRouter();
   const id = useId();
   const [days, setDays] = useState<Day[] | null>(null);
   const [failed, setFailed] = useState<'' | 'creator' | 'failed'>('');
@@ -50,7 +52,10 @@ export default function PlaybookPage() {
       setBestTime(formatShow(at.toISOString()).time);
     }).catch(() => {});
   }, []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
+    load();
+  }, [router, load]);
 
   const patch = (taskId: string, change: Partial<Task>) =>
     setDays((ds) => ds?.map((d) => ({ ...d, tasks: d.tasks.map((t) => (t.id === taskId ? { ...t, ...change } : t)) })) ?? null);

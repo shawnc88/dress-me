@@ -3,7 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import { thumbUrl } from '@/components/live-effects/glb/manifest';
-import { GIFTS, getGift } from '@/lib/liveEffects/catalog';
+import { GIFTS, giftWords } from '@/lib/liveEffects/catalog';
 import { firstName } from '@/lib/shows';
 import { haptic } from '@/utils/native';
 import { connectSocket, getSocket } from '@/utils/socket';
@@ -29,12 +29,6 @@ interface Moment {
   count: number;
 }
 
-/** "a Crown", "Fireworks", "Crown ×3" */
-export function giftWords(giftType: string, count: number): string {
-  const label = getGift(giftType).label;
-  if (count > 1) return `${label} ×${count}`;
-  return /s$/.test(label) ? label : `a ${label}`;
-}
 
 let nextKey = 0;
 

@@ -332,7 +332,7 @@ export default function Profile() {
           </div>
 
           {/* Action buttons */}
-          <div className={`mb-6 flex gap-3 ${isCreator ? '' : 'min-h-[64px] items-center'}`}>
+          <div className="mb-6 flex gap-3">
             <button
               onClick={() => setEditing(!editing)}
               className="flex-1 min-h-[48px] px-4 py-3 rounded-full bg-ink-800 text-primary text-sm font-semibold transition-opacity duration-[90ms] active:opacity-60 flex items-center justify-center gap-2"
@@ -351,7 +351,7 @@ export default function Profile() {
             ) : (
               <Link
                 href="/become-creator"
-                className={`q-btn flex-1 !min-h-[48px] !px-2 !text-[14px] ${goldAction}`}
+                className={`q-btn flex-1 !min-h-[48px] !whitespace-normal !px-4 !py-3 text-center !text-[14px] ${goldAction}`}
               >
                 Become a creator
               </Link>

@@ -90,6 +90,13 @@ export function getGift(id: string): GiftDef {
   );
 }
 
+/** "a Crown", "Fireworks", "Crown ×3" */
+export function giftWords(giftType: string, count: number): string {
+  const label = getGift(giftType).label;
+  if (count > 1) return `${label} ×${count}`;
+  return /s$/.test(label) ? label : `a ${label}`;
+}
+
 /* ─── Subscriber tiers (drive entrance effects + tier-aware gifts) ─── */
 
 export type SubscriberTier = 'SUPPORTER' | 'VIP' | 'INNER_CIRCLE';

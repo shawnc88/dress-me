@@ -24,6 +24,12 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 type Step = 'form' | 'preview' | 'live' | 'ended' | 'scheduled';
 type Facing = 'user' | 'environment';
 
+/** Time to start this booked show: half an hour early to 90 minutes late. */
+function isDue(show: Show): boolean {
+  const left = Date.parse(show.scheduledFor ?? '') - Date.now();
+  return left < 30 * 60_000 && left > -90 * 60_000;
+}
+
 export default function GoLive() {
   const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
@@ -90,8 +96,12 @@ export default function GoLive() {
       .then((d) => setFollowers(typeof d.user?.followerCount === 'number' ? d.user.followerCount : null))
       .catch(() => {});
     apiFetch<{ streams: any[] }>('/api/streams?status=SCHEDULED&limit=50')
-      .then((d) => setBooked((d.streams ?? []).map(toShow).find((s) => s.creator.userId === user.id && s.scheduledFor
-        && Math.abs(Date.parse(s.scheduledFor) - Date.now()) < 90 * 60_000) ?? null))
+      .then((d) => {
+        const show = (d.streams ?? []).map(toShow).find((s) => s.creator.userId === user.id && s.scheduledFor
+          && Math.abs(Date.parse(s.scheduledFor) - Date.now()) < 90 * 60_000) ?? null;
+        setBooked(show);
+        if (show && isDue(show)) setTitle((t) => t || show.title);
+      })
       .catch(() => {});
   }, [isCreator, user]);
 
@@ -116,35 +126,44 @@ export default function GoLive() {
     haptic('medium');
 
     try {
-      // 1. Create Mux stream
-      const res = await fetch(`${API_URL}/api/streams`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          title: title.trim(),
-          description: options.description.trim() || undefined,
-          category: options.category || undefined,
-          ingestMode: 'rtmp',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error((res.status < 500 && data.error?.message) || "Your show didn't start. Try again.");
+      // 1. The booked show, when it is time for it: its page and everyone who
+      //    asked to be reminded are waiting there. Otherwise a new Mux stream.
+      const due = booked && isDue(booked) ? booked : null;
+      let made: Show;
+      if (due) {
+        made = { ...due, title: title.trim() };
+      } else {
+        const res = await fetch(`${API_URL}/api/streams`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            title: title.trim(),
+            description: options.description.trim() || undefined,
+            category: options.category || undefined,
+            ingestMode: 'rtmp',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error((res.status < 500 && data.error?.message) || "Your show didn't start. Try again.");
+        made = toShow(data.stream);
+      }
 
       // 2. Get LiveKit publisher token
       const tokenRes = await fetch(`${API_URL}/api/livekit/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ streamId: data.stream.id }),
+        body: JSON.stringify({ streamId: made.id }),
       });
       const tokenData = await tokenRes.json();
       if (!tokenRes.ok) throw new Error((tokenRes.status < 500 && tokenData.error?.message) || "The camera couldn't connect. Try again.");
 
       endedRef.current = false;
-      setStreamId(data.stream.id);
-      setStreamCreatorId(data.stream.creatorId);
+      startedRef.current = false;
+      setStreamId(made.id);
+      setStreamCreatorId(made.creator.creatorId);
       setShow({
-        ...toShow(data.stream),
-        creator: { creatorId: data.stream.creatorId, userId: user.id, username: user.username, displayName: user.displayName || user.username, avatarUrl: user.avatarUrl ?? null },
+        ...made,
+        creator: { creatorId: made.creator.creatorId, userId: user.id, username: user.username, displayName: user.displayName || user.username, avatarUrl: user.avatarUrl ?? null },
       });
       setLivekitToken(tokenData.token);
       setLivekitWsUrl(tokenData.wsUrl);
@@ -165,21 +184,34 @@ export default function GoLive() {
     try {
       const res = await fetch(`${API_URL}/api/streams/${streamId}/live`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ title: show?.title || undefined }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error?.message || "Your show didn't start."); setStartFailed(true); }
+      else startedRef.current = true;
     } catch {
       setError("Your show didn't start. Check your connection.");
       setStartFailed(true);
     }
-  }, [token, streamId]);
+  }, [token, streamId, show?.title]);
 
   // Ending also closes the connection, which reports back here: end once.
   const endedRef = useRef(false);
+  const startedRef = useRef(false); // the server has the picture on its way out
   async function endStream() {
     if (!token || !streamId || ending || endedRef.current) return;
     endedRef.current = true;
+    // A booked show that never got going is still booked: people are waiting for it.
+    if (!startedRef.current && streamStatus !== 'LIVE' && booked?.id === streamId) {
+      setStreamId('');
+      setShow(null);
+      setLivekitToken('');
+      setStartFailed(false);
+      setError("Your show didn't start. It's still booked, so you can try again.");
+      setStep('preview');
+      return;
+    }
     setEnding(true);
     try {
       await fetch(`${API_URL}/api/streams/${streamId}/end`, {
@@ -195,6 +227,7 @@ export default function GoLive() {
   function startOver(to: Step) {
     setStreamId('');
     setShow(null);
+    setBooked((b) => (b?.id === streamId ? null : b)); // it has happened
     setLivekitToken('');
     setTitle('');
     setOptions({ category: '', description: '' });

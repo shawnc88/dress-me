@@ -3,8 +3,7 @@ import PlusBadge from '@/components/plus/PlusBadge';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
 import { currencyAmount } from '@/lib/currency';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+import { apiFetch } from '@/utils/api';
 
 interface LeaderEntry {
   rank: number;
@@ -22,8 +21,7 @@ export function GiftLeaderboard({ streamId }: { streamId: string }) {
 
   useEffect(() => {
     let alive = true;
-    fetch(`${API_URL}/api/viral/leaderboard/${streamId}`)
-      .then((r) => (r.ok ? r.json() : { leaderboard: [] }))
+    apiFetch(`/api/viral/leaderboard/${streamId}`)
       .then((data) => { if (alive) setLeaders(data.leaderboard || []); })
       .catch(() => {});
     return () => { alive = false; };

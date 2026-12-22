@@ -3,9 +3,8 @@ import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
 import { VipBadge } from '@/components/ui/VipBadge';
 import { currencyAmount } from '@/lib/currency';
+import { apiFetch } from '@/utils/api';
 import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface LeaderEntry {
   rank: number;
@@ -29,8 +28,7 @@ export function SupporterLeaderboard({ creatorId, compact }: Props) {
 
   useEffect(() => {
     let alive = true;
-    fetch(`${API_URL}/api/monetization/leaderboard/${creatorId}`)
-      .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+    apiFetch(`/api/monetization/leaderboard/${creatorId}`)
       .then((data) => {
         if (!alive) return;
         setLeaders(data.leaderboard || []);

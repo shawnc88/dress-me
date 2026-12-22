@@ -57,7 +57,8 @@ export function isRootScreen(pathname: string): boolean {
 export function parentOf(pathname: string): string {
   if (pathname.startsWith('/dashboard/')) return '/dashboard';
   if (pathname.startsWith('/admin/')) return '/admin';
-  if (pathname.startsWith('/settings/')) return '/profile';
+  if (pathname.startsWith('/settings/')) return '/settings';
+  if (pathname === '/settings') return '/profile';
   if (pathname === '/dashboard' || pathname === '/replays' || pathname === '/gift/plus') return '/profile';
   if (pathname === '/messages/[id]') return '/messages';
   if (pathname === '/class/[id]') return '/classes';

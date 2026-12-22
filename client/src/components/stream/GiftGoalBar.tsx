@@ -34,9 +34,7 @@ export function GiftGoalBar({ streamId, doubleImpact }: { streamId: string; doub
     fetch(`${API_URL}/api/viral/leaderboard/${streamId}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!alive || !Array.isArray(d?.leaderboard)) return;
-        const sum = d.leaderboard.reduce((n: number, l: any) => n + (Number(l.score ?? l.totalThreads) || 0), 0);
-        setTotal(Math.max(sum, since));
+        if (alive && d) setTotal(Math.max(Number(d.total) || 0, since));
       })
       .catch(() => {});
 
