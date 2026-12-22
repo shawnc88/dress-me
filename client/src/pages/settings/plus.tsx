@@ -16,12 +16,12 @@
  * handles that answer rather than assuming the provider field is right.
  */
 import { useCallback, useState, type ReactNode } from 'react';
-import { goBack } from '@/lib/back';
 import Head from 'next/head';
-import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { motion, AnimatePresence } from 'framer-motion';
-import { ChevronLeft, Loader2, AlertTriangle, RotateCcw, ExternalLink } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
+import { Layout } from '@/components/layout/Layout';
+import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { CURRENCY, currencyAmount } from '@/lib/currency';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { PlusCard } from '@/components/plus/PlusCard';
 import { HaloGlyph, PinGlyph, ReplayGlyph, ComboGlyph } from '@/components/plus/PlusGlyphs';
@@ -111,7 +111,7 @@ export default function PlusSettings() {
         haptic('success');
         invalidatePlus();
         await refresh();
-        setNotice('Plus is back on. Your next drop lands as scheduled.');
+        setNotice('Plus is back on. Nothing changes for next month.');
       } else if (result.payload?.error?.code === 'MANAGE_IN_APP_STORE' || result.status === 409) {
         setError('Apple handles this subscription. Resubscribe in App Store settings.');
       } else {
@@ -164,7 +164,7 @@ export default function PlusSettings() {
       const found = await iap.restorePlus();
       invalidatePlus();
       await refresh();
-      setNotice(found ? "Restored — you're Plus." : 'No Plus purchase found on this Apple ID.');
+      setNotice(found ? "Restored. You have Plus." : 'No Plus purchase found on this Apple ID.');
     } catch (err: any) {
       setError(err?.message || "Couldn't reach the App Store. Try again in a moment.");
     }
@@ -172,55 +172,24 @@ export default function PlusSettings() {
   }, [restoring, refresh]);
 
   return (
-    <>
-      <Head><title>Your Plus · Be With Me</title></Head>
+    <Layout title="Your Plus">
+      <Head><title>Your Plus - Be With Me</title></Head>
 
-      <div className="min-h-screen bg-base surface-cinema pb-28">
-        {/* Hero wash — the same light that's on the hub card */}
-        <div
-          className="relative h-[120px] grain"
-          style={{
-            background:
-              'radial-gradient(90% 70% at 12% 0%, rgba(245,192,68,0.2) 0%, transparent 55%),' +
-              'radial-gradient(90% 70% at 88% 6%, rgba(255,106,61,0.14) 0%, transparent 55%),' +
-              'linear-gradient(180deg, #14102a 0%, #0D0B18 100%)',
-          }}
-        >
-          <div
-            className="absolute top-0 left-0 right-0 h-px opacity-60"
-            style={{ background: 'linear-gradient(100deg,#FFD98E,#F5A83C 24%,#FF6A3D 50%,#E14FA0 76%,#7C5CFF)' }}
-            aria-hidden
-          />
-          <div className="absolute left-0 right-0 bottom-0 h-20 bg-gradient-to-t from-base to-transparent" aria-hidden />
-
-          <div
-            className="relative px-4"
-            style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
-          >
-            <Link href="/profile" onClick={(e) => { e.preventDefault(); goBack('/profile'); }} className="tap inline-flex items-center gap-1 text-[13px] text-tertiary">
-              <ChevronLeft className="w-4 h-4" />
-              Profile
-            </Link>
-          </div>
-        </div>
-
-        <div className="px-4 -mt-8 relative max-w-[630px] mx-auto">
-          <h1 className="font-plus text-plus-gold text-[50px] -ml-0.5">Your Plus</h1>
-
+      <div className="mx-auto max-w-[630px] px-4">
           {loading ? (
-            <div className="mt-4 h-[96px] rounded-[20px] bg-white/[0.03] border border-white/[0.07] animate-pulse" aria-hidden />
+            <div className="mt-4 h-[96px] rounded-[20px] bg-ink-900" aria-hidden />
           ) : !plus ? (
             /* ─── Not a member (or it already ended) ─── */
             <div className="mt-4">
-              <p className="text-sm text-secondary leading-relaxed">
+              <p className="text-chat text-secondary">
                 {data.status === 'CANCELED'
-                  ? 'Your Plus has ended. Any Threads it dropped are still in your balance.'
+                  ? `Your Plus has ended. The ${CURRENCY.many} it gave you are still in your balance.`
                   : "You're not a Plus member."}
               </p>
               <PlusCard className="mt-4" />
               <button
                 onClick={() => openPlusPaywall('manual')}
-                className="w-full min-h-[44px] mt-3 text-[13px] font-semibold text-gold-300"
+                className="w-full min-h-[44px] mt-3 text-body font-semibold text-secondary"
               >
                 See what Plus includes
               </button>
@@ -228,21 +197,10 @@ export default function PlusSettings() {
           ) : (
             <>
               {/* ─── Status ─── */}
-              <div className="mt-3.5 rounded-[20px] px-4 py-3.5 bg-gradient-to-b from-white/[0.06] to-white/[0.02] border border-white/10">
+              <div className="mt-2 rounded-[20px] bg-ink-900 px-4 py-3.5">
                 <div className="flex items-center gap-2 text-[15px]">
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={
-                      data.status === 'PAST_DUE'
-                        ? { background: 'var(--accent-premium)', boxShadow: '0 0 10px var(--accent-premium)' }
-                        : data.cancelAtPeriodEnd
-                          ? { background: 'var(--accent-premium)', boxShadow: '0 0 10px var(--accent-premium)' }
-                          : { background: 'var(--accent-money)', boxShadow: '0 0 10px var(--accent-money)' }
-                    }
-                    aria-hidden
-                  />
                   <b className="font-bold text-white">
-                    {data.status === 'PAST_DUE' ? 'Payment didn’t go through' : data.cancelAtPeriodEnd ? 'Ending' : 'Active'}
+                    {data.status === 'PAST_DUE' ? 'Payment didn\'t go through' : data.cancelAtPeriodEnd ? 'Ending' : 'Active'}
                   </b>
                   <span className="ml-auto text-[13px] text-tertiary">
                     {data.cancelAtPeriodEnd
@@ -251,7 +209,7 @@ export default function PlusSettings() {
                   </span>
                 </div>
                 <div className="flex justify-between mt-2.5 pt-2.5 border-t border-white/[0.07] text-[13px] text-secondary">
-                  <span>${((data.priceCents || 799) / 100).toFixed(2)} / month</span>
+                  <span>${((data.priceCents || 799) / 100).toFixed(2)} a month</span>
                   <span className="text-tertiary">
                     {data.provider === 'APPLE_IAP'
                       ? 'Billed through the App Store'
@@ -263,86 +221,68 @@ export default function PlusSettings() {
               </div>
 
               {notice && (
-                <p className="mt-2.5 text-[12px] text-secondary leading-relaxed">{notice}</p>
+                <p role="status" className="mt-3 text-body text-secondary">{notice}</p>
               )}
               {error && (
-                <div className="mt-2.5 flex items-start gap-2 rounded-2xl bg-live/10 border border-live/20 px-3 py-2.5">
-                  <AlertTriangle className="w-4 h-4 text-live mt-px shrink-0" />
-                  <p className="text-[12px] text-live flex-1">{error}</p>
-                  <button onClick={() => setError(null)} className="text-[11px] text-live/60 underline min-h-[20px]">
-                    Dismiss
-                  </button>
-                </div>
+                <p role="alert" className="mt-3 text-body text-live">{error}</p>
               )}
 
               {data.cancelAtPeriodEnd && (
-                <motion.button
-                  whileTap={{ scale: 0.97 }}
+                <button
+                  type="button"
                   onClick={resume}
                   disabled={working}
-                  className="glimmer overflow-hidden btn-couture w-full min-h-[48px] mt-3 text-[15px] flex items-center justify-center gap-2 no-select disabled:opacity-60"
+                  aria-busy={working || undefined}
+                  className="q-btn q-btn-gold q-btn-lg mt-4 w-full"
                 >
-                  {working ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  Rejoin Plus
-                </motion.button>
+                  {working ? 'Rejoining' : 'Rejoin Plus'}
+                </button>
               )}
 
               {/* ─── This month ─── */}
-              <section className="mt-5">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.18em] text-tertiary">
-                  This month
-                </span>
-                <ul className="mt-2.5 rounded-[20px] overflow-hidden bg-white/[0.03] border border-white/[0.07] list-none">
-                  <Row icon={<PlusBadge size="lg" />} title="Gold badge" detail="On in every room you enter" />
+              <section className="mt-8">
+                <h2 className="t-h2">This month</h2>
+                <ul className="mt-1 list-none">
+                  <Row icon={<PlusBadge size="lg" />} title="Gold badge" detail="Beside your name in every room" />
                   <Row
                     icon={<HaloGlyph size={24} />}
                     title="Halo"
                     detail={
                       data.haloSentThisMonth > 0
-                        ? `Sent ${data.haloSentThisMonth === 1 ? 'once' : `${data.haloSentThisMonth} times`} · ${(data.haloSentThisMonth * 750).toLocaleString()} Threads (${approxFanUsd(data.haloSentThisMonth * 750)})`
-                        : 'Ready to send · 750 Threads'
+                        ? `Sent ${data.haloSentThisMonth === 1 ? 'once' : `${data.haloSentThisMonth} times`}, ${currencyAmount(data.haloSentThisMonth * 750)} (${approxFanUsd(data.haloSentThisMonth * 750)})`
+                        : `Ready to send, ${currencyAmount(750)}`
                     }
                   />
                   <Row
                     icon={<PinGlyph size={22} />}
                     title="Pinned message"
-                    detail={data.pinsLeftToday > 0 ? 'One pin available today · resets at midnight' : 'Used today · resets at midnight'}
+                    detail={data.pinsLeftToday > 0 ? 'One left today' : 'Used today. You get another tomorrow'}
                   />
                   <Row
                     icon={<ComboGlyph size={22} />}
                     title="Double Impact"
-                    detail="Your gifts count ×2 during a creator's hour"
+                    detail="Your gifts count twice in a creator's hour"
                   />
                   <Row
                     icon={<ReplayGlyph size={22} />}
                     title="Replays"
-                    detail={`${data.replaysWatchedThisMonth} watched · last 14 days from creators you follow`}
+                    detail={`${data.replaysWatchedThisMonth} watched. The last 14 days, from people you follow`}
                   />
                 </ul>
               </section>
 
-              {/* ─── Drops ─── only facts /api/plus/me actually knows */}
-              <section className="mt-5">
-                <span className="block text-[11px] font-semibold uppercase tracking-[0.18em] text-tertiary">
-                  Drops
-                </span>
-                <ul className="mt-2.5 rounded-[20px] overflow-hidden bg-white/[0.03] border border-white/[0.07] list-none">
-                  <li className="flex items-center gap-2.5 px-3.5 h-[46px] text-[13px] text-secondary">
-                    <span>This month</span>
-                    <em className="not-italic text-[11px] uppercase tracking-[0.08em] text-tertiary">
-                      {dropLeft.toLocaleString()} left
-                    </em>
-                    <b className="ml-auto text-gold-300 font-extrabold tabular-nums text-[15px]">
-                      +{(data.dropThreads || 500).toLocaleString()}
-                    </b>
+              {/* ─── Given each month: only facts /api/plus/me actually knows */}
+              <section className="mt-8">
+                <h2 className="t-h2">{CURRENCY.many.charAt(0).toUpperCase() + CURRENCY.many.slice(1)} from Plus</h2>
+                <ul className="mt-1 list-none">
+                  <li className="flex min-h-[56px] items-center gap-3 text-chat">
+                    <span className="flex-1">This month <span className="text-secondary">{dropLeft.toLocaleString()} left</span></span>
+                    <b className="font-semibold tabular-nums">+{(data.dropThreads || 500).toLocaleString()}</b>
                   </li>
                   {data.since && (
-                    <li className="flex items-center gap-2.5 px-3.5 h-[46px] border-t border-white/[0.06] text-[13px] text-secondary">
-                      <span>{monthYear(data.since)}</span>
-                      <em className="not-italic text-[11px] uppercase tracking-[0.08em] text-tertiary">Joined</em>
-                      <b className="ml-auto text-gold-300 font-extrabold tabular-nums text-[15px]">
-                        +{(data.dropThreads || 500).toLocaleString()}
-                      </b>
+                    <li className="flex min-h-[56px] items-center gap-3 border-t border-hairline text-chat">
+                      <span className="flex-1">{monthYear(data.since)} <span className="text-secondary">Joined</span></span>
+                      <b className="font-semibold tabular-nums">+{(data.dropThreads || 500).toLocaleString()}</b>
                     </li>
                   )}
                 </ul>
@@ -354,7 +294,7 @@ export default function PlusSettings() {
                   <>
                     <a
                       href={APP_STORE_SUBSCRIPTIONS}
-                      className="btn-couture-ghost w-full min-h-[48px] flex items-center justify-center gap-2 text-[15px] no-select"
+                      className="q-btn q-btn-quiet w-full !min-h-[48px]"
                     >
                       Manage in App Store settings
                       <ExternalLink className="w-4 h-4" />
@@ -362,10 +302,9 @@ export default function PlusSettings() {
                     <button
                       onClick={restore}
                       disabled={restoring}
-                      className="w-full min-h-[44px] flex items-center justify-center gap-1.5 text-[13px] text-tertiary disabled:opacity-50"
+                      className="flex min-h-[44px] w-full items-center justify-center text-body font-semibold text-secondary"
                     >
-                      {restoring ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                      Restore purchases
+                      {restoring ? 'Restoring' : 'Restore purchases'}
                     </button>
                   </>
                 ) : (
@@ -376,16 +315,15 @@ export default function PlusSettings() {
                       <button
                         onClick={changeCard}
                         disabled={working}
-                        className="btn-couture-ghost w-full min-h-[48px] flex items-center justify-center gap-2 text-[15px] no-select disabled:opacity-60"
+                        className="q-btn q-btn-quiet w-full !min-h-[48px]"
                       >
-                        {working ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                        Change payment method
+                        {working ? 'Opening' : 'Change payment method'}
                       </button>
                     )}
                     {!data.cancelAtPeriodEnd && (
                       <button
                         onClick={() => setConfirming(true)}
-                        className="w-full min-h-[44px] text-[14px] font-medium text-tertiary"
+                        className="min-h-[44px] w-full text-body font-semibold text-secondary"
                       >
                         Cancel Plus
                       </button>
@@ -396,80 +334,33 @@ export default function PlusSettings() {
             </>
           )}
         </div>
-      </div>
 
-      {/* ─── Cancel confirm ─── */}
-      <AnimatePresence>
-        {confirming && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setConfirming(false)}
-              className="fixed inset-0 z-[88] bg-black/70 backdrop-blur-md"
-              aria-hidden
-            />
-            <motion.div
-              role="dialog"
-              aria-modal="true"
-              aria-label="Cancel Plus"
-              initial={{ y: '100%' }}
-              animate={{ y: 0 }}
-              exit={{ y: '100%' }}
-              transition={{ type: 'spring', damping: 30, stiffness: 300 }}
-              className="fixed bottom-0 left-0 right-0 z-[89] rounded-t-[28px] celebration-canvas grain border-t border-white/10 shadow-couture surface-cinema"
-            >
-              <div className="flex justify-center pt-3 pb-1">
-                <div className="w-10 h-1 rounded-full bg-white/20" />
-              </div>
-              <div
-                className="px-5 md:max-w-xl md:mx-auto"
-                style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 30px)' }}
-              >
-                <h2 className="text-[22px] font-extrabold tracking-[-0.015em] text-white mt-4">Cancel Plus?</h2>
-                <p className="text-[15px] leading-relaxed text-secondary mt-2">
-                  You keep everything until <b className="text-white font-semibold">{endsOn || 'the end of this period'}</b>.
-                  After that: no monthly drop, no gold badge, no Halo. The{' '}
-                  <b className="text-white font-semibold">{dropLeft.toLocaleString()} Threads</b> left from this
-                  month&apos;s drop stay in your balance either way.
-                </p>
-                {/* Equal weight. Neither button is the "right" one. */}
-                <div className="flex gap-2.5 mt-4">
-                  <button
-                    onClick={() => setConfirming(false)}
-                    className="btn-couture-ghost flex-1 min-h-[48px] text-sm no-select"
-                  >
-                    Keep Plus
-                  </button>
-                  <button
-                    onClick={cancel}
-                    disabled={working}
-                    className="btn-couture-ghost flex-1 min-h-[48px] text-sm no-select flex items-center justify-center gap-1.5 disabled:opacity-60"
-                  >
-                    {working ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                    {endsOn ? `Cancel at ${endsOn}` : 'Cancel Plus'}
-                  </button>
-                </div>
-                <p className="text-[11px] text-tertiary text-center mt-3">
-                  No charge after {endsOn || 'this period'}. You can rejoin any time.
-                </p>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
-    </>
+      {/* ─── Cancel confirm: equal weight, neither button is the "right" one ─── */}
+      <GlassBottomSheet open={confirming} onClose={() => setConfirming(false)} title="Cancel Plus?" maxHeight="88dvh">
+        <p className="text-chat text-secondary">
+          You keep everything until {endsOn || 'the end of this period'}. After that there are no monthly {CURRENCY.many}, no gold badge and no Halo.
+          The {currencyAmount(dropLeft)} left from this month stay in your balance.
+        </p>
+        <p className="mt-2 text-chat text-secondary">No charge after {endsOn || 'this period'}. You can rejoin any time.</p>
+        {error && <p role="alert" className="mt-3 text-body text-live">{error}</p>}
+        <div className="mt-5 flex gap-2.5">
+          <button type="button" onClick={() => setConfirming(false)} className="q-btn q-btn-quiet flex-1 !min-h-[48px]">Keep Plus</button>
+          <button type="button" onClick={cancel} disabled={working} aria-busy={working || undefined} className="q-btn q-btn-quiet flex-1 !min-h-[48px]">
+            {working ? 'Canceling' : 'Cancel Plus'}
+          </button>
+        </div>
+      </GlassBottomSheet>
+    </Layout>
   );
 }
 
 function Row({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
   return (
-    <li className="flex items-center gap-3 px-3.5 py-2.5 min-h-[48px] border-t border-white/[0.06] first:border-t-0">
-      <span className="w-7 flex justify-center shrink-0">{icon}</span>
+    <li className="flex min-h-[64px] items-center gap-3 border-t border-hairline py-2.5 first:border-t-0">
+      <span className="flex w-8 shrink-0 justify-center">{icon}</span>
       <div className="min-w-0">
-        <b className="block text-sm font-bold leading-[1.15] text-white">{title}</b>
-        <span className="block text-[12px] text-tertiary mt-px">{detail}</span>
+        <b className="t-name block">{title}</b>
+        <span className="block text-body text-secondary">{detail}</span>
       </div>
     </li>
   );

@@ -20,16 +20,14 @@ export default function PlusBadge({
   size = 'sm',
   className = '',
   title = 'Plus member',
-  glow,
 }: {
   size?: 'sm' | 'md' | 'lg' | 'xl';
   className?: string;
   title?: string;
-  /** Defaults to off at chat size — a glow per message is noise at 14px. */
+  /** No longer used: the badge is flat. Kept so existing callers still type-check. */
   glow?: boolean;
 }) {
   const px = PX[size] ?? PX.sm;
-  const showGlow = glow ?? size !== 'sm';
 
   return (
     <svg
@@ -39,18 +37,9 @@ export default function PlusBadge({
       role="img"
       aria-label={title}
       className={`inline-block shrink-0 align-[-0.15em] ${className}`}
-      style={showGlow ? { filter: 'drop-shadow(0 0 5px rgba(245,192,68,0.45))' } : undefined}
     >
       <title>{title}</title>
-      <defs>
-        {/* Unique per size so two badges on one screen can't share a stale def */}
-        <linearGradient id={`plus-tile-${size}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#FFD98E" />
-          <stop offset="0.55" stopColor="#F5C044" />
-          <stop offset="1" stopColor="#EE9E28" />
-        </linearGradient>
-      </defs>
-      <rect width="24" height="24" rx="7" fill={`url(#plus-tile-${size})`} />
+      <rect width="24" height="24" rx="7" fill="#F5C044" />
       <path d="M12 6.4v11.2M6.4 12h11.2" stroke="#2A1804" strokeWidth="3.4" strokeLinecap="round" />
     </svg>
   );

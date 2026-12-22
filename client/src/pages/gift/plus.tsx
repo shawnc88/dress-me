@@ -16,22 +16,22 @@
  * the duration row collapses to a single month and the StoreKit sheet is the
  * payment. There is never a web link, never a greyed-out 3/12 card pointing at
  * a browser, and never a price we can't actually charge — if the product or the
- * receipt verification isn't live yet the CTA says "Coming soon" and does
- * nothing (lib/giftIap.ts explains why that's a flag and not a probe).
+ * receipt verification isn't live yet the page says it isn't for sale and shows no
+ * button (lib/giftIap.ts explains why that's a flag and not a probe).
  *
  * Fail closed: `GET /api/plus/gift/recipients` is the capability probe. A 404
  * means this server doesn't sell gifted memberships yet, and the page says so
  * in one quiet line instead of shelving an error over a dead form.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronLeft, Copy, Gift as GiftIcon, Loader2, Search, Share2, X } from 'lucide-react';
-import { Portrait } from '@/components/gift/primitives';
-import { HaloGlyph } from '@/components/plus/PlusGlyphs';
+import { Layout } from '@/components/layout/Layout';
+import { EmptyLine } from '@/components/ui/EmptyLine';
+import { Face } from '@/components/ui/Face';
+import { SwitchRow } from '@/components/settings/SwitchRow';
+import { Check, Copy, Search, X } from 'lucide-react';
 import { track } from '@/lib/analytics';
 import {
   giftIapState,
@@ -95,6 +95,7 @@ function firstName(name?: string | null): string {
 
 /** SUPPORTER → Supporter · INNER_CIRCLE → Inner Circle */
 function tierLabel(name: string): string {
+  if (name === 'VIP') return name;
   return name
     .toLowerCase()
     .split('_')
@@ -133,7 +134,6 @@ function normalizeRecipients(body: unknown): Recipient[] {
 
 export default function GiftMembershipPage() {
   const router = useRouter();
-  const reduce = useReducedMotion();
   const me = useAuthStore((s) => s.user);
 
   const [tab, setTab] = useState<Tab>('plus');
@@ -378,10 +378,10 @@ export default function GiftMembershipPage() {
           track('membership_gift_sent', { kind: 'plus', months: 1, provider: 'APPLE_IAP' });
           setGrant(result.grant);
         } else if (result.status === 'pending') {
-          setDone('Apple is still processing that — your code appears as soon as they approve it.');
+          setDone('Apple is still checking the purchase. Your code shows up here when they approve it.');
         }
       } catch (err) {
-        setError((err as Error)?.message || 'That didn’t go through — nothing was charged.');
+        setError((err as Error)?.message || "That didn't go through. You weren't charged.");
       }
       setWorking(false);
       return;
@@ -435,11 +435,11 @@ export default function GiftMembershipPage() {
       );
       if (code === 'SELF_GIFT') setError("You can't gift a membership to yourself.");
       else if (code === 'CREATOR_NOT_READY') setError("This creator isn't set up for memberships yet.");
-      else if (code === 'PLUS_SALES_DISABLED') setError('Gifting is paused right now — nothing was charged.');
-      else if (res.status === 503) setError('Checkout is unavailable right now — nothing was charged.');
-      else setError(msg || 'That didn’t go through — nothing was charged.');
+      else if (code === 'PLUS_SALES_DISABLED') setError("Gifting is paused right now. You weren't charged.");
+      else if (res.status === 503) setError("Checkout isn't working right now. You weren't charged.");
+      else setError(msg || "That didn't go through. You weren't charged.");
     } catch {
-      setError('No connection — nothing was sent.');
+      setError("Can't connect. Nothing was sent.");
     }
     setWorking(false);
   }, [canSend, onIos, tab, recipient, creatorId, seatTier, months, message, hideName]);
@@ -455,7 +455,7 @@ export default function GiftMembershipPage() {
   const shareCode = useCallback(async () => {
     if (!grant) return;
     const url = claimUrl(grant.claimCode);
-    const text = `A month of Be With Me Plus is yours — open it with ${grant.claimCode}`;
+    const text = `A month of Be With Me Plus is yours. Open it with ${grant.claimCode}`;
     try {
       const nav = navigator as Navigator & { share?: (data: ShareData) => Promise<void> };
       if (nav.share) {
@@ -472,7 +472,7 @@ export default function GiftMembershipPage() {
       setTimeout(() => setCopied(false), 2200);
       track('membership_gift_shared', { method: 'clipboard' });
     } catch {
-      setError('Copying didn’t work — the code is on screen, write it down.');
+      setError("Copying didn't work. Write the code down.");
     }
   }, [grant, claimUrl]);
 
@@ -484,7 +484,7 @@ export default function GiftMembershipPage() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
     } catch {
-      setError('Copying didn’t work — the code is on screen, write it down.');
+      setError("Copying didn't work. Write the code down.");
     }
   }, [grant]);
 
@@ -493,450 +493,238 @@ export default function GiftMembershipPage() {
   const shownRecipients = results ?? suggested;
   // iOS never reaches this row — it gets the single fixed month instead.
   const durations: Months[] = MONTHS;
+  const iosOff = onIos && iap.kind !== 'ready';
+  // A creator membership has nothing to show or send until one is picked.
+  const picked = tab === 'plus' || !!(seatTier && quote);
 
   return (
-    <>
-      <Head><title>Gift a membership · Be With Me</title></Head>
+    <Layout title="Gift a membership">
+      <Head><title>Gift a membership - Be With Me</title></Head>
 
-      <div className="min-h-screen bg-base surface-cinema pb-24">
-        {/* Header — the page is a form, so the chrome stays out of the way */}
-        <div
-          className="relative px-4"
-          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 10px)' }}
-        >
-          <div className="mx-auto flex max-w-[630px] items-center gap-2">
-            <button
-              onClick={() => goBack('/profile')}
-              aria-label="Back"
-              className="flex h-11 w-11 min-h-[44px] items-center justify-center rounded-full bg-white/[0.06] text-white"
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <h1 className="text-[17px] font-extrabold tracking-[-0.01em] text-white">Gift a membership</h1>
+      <div className="mx-auto max-w-[630px] px-4 pt-1">
+        {capability === 'checking' ? (
+          <div role="status" aria-label="Loading" className="space-y-4 pt-2">
+            <div className="h-11 rounded-full bg-ink-900" />
+            <div className="h-12 rounded-[14px] bg-ink-900" />
+            <div className="h-24 rounded-[14px] bg-ink-900" />
           </div>
-        </div>
-
-        <div className="mx-auto max-w-[630px] px-4">
-          {capability === 'checking' ? (
-            <div className="mt-6 h-[420px] animate-pulse rounded-[24px] bg-white/[0.03]" aria-hidden />
-          ) : capability === 'off' ? (
-            /* Fail closed: one quiet line, no dead form underneath it. */
-            <div className="mt-8 rounded-[24px] border border-hairline bg-white/[0.03] px-5 py-7 text-center">
-              <span className="mx-auto block w-fit text-gold-300"><HaloGlyph size={30} /></span>
-              <p className="mt-3 text-[15px] font-bold text-white">Gifting a membership isn&apos;t open yet.</p>
-              <p className="mx-auto mt-1.5 max-w-[34ch] text-[13px] leading-relaxed text-tertiary">
-                You can still join Plus yourself, and send Threads to anyone on their profile.
-              </p>
-              <Link
-                href="/settings/plus"
-                className="mt-4 inline-flex min-h-[44px] items-center text-[13px] font-bold text-gold-300"
-              >
-                Your Plus
-              </Link>
-            </div>
-          ) : (
-            <>
-              {/* ─── Segments ─── Sponsoring a seat needs a creator and a
-                  recipient, which an Apple consumable can't carry, so on iOS
-                  the tab doesn't exist rather than failing at the till. */}
-              {!onIos && (
-                <div
-                  role="tablist"
-                  aria-label="What to gift"
-                  className="mt-3 flex h-10 gap-0.5 rounded-full bg-white/[0.05] p-[3px] shadow-[inset_0_0_0_1px_var(--border-hairline)]"
-                >
-                  {(['plus', 'seat'] as Tab[]).map((t) => (
-                    <button
-                      key={t}
-                      role="tab"
-                      aria-selected={tab === t}
-                      onClick={() => { setTab(t); haptic('light'); }}
-                      className={`flex flex-1 items-center justify-center gap-1.5 rounded-full text-[13px] font-bold transition-colors ${
-                        tab === t ? 'text-[#2A1804]' : 'text-tertiary'
-                      }`}
-                      style={
-                        tab === t
-                          ? { background: 'linear-gradient(120deg,#FFD98E,#F5C044 48%,#EE9E28)' }
-                          : undefined
-                      }
-                    >
-                      {t === 'plus' && <HaloGlyph size={14} glow={false} />}
-                      {t === 'plus' ? 'Be With Me Plus' : 'Sponsor a seat'}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              {/* ─── TO ─── On iOS the grant comes back unaddressed (Apple
-                  tells the server nothing about a recipient), so there is no
-                  recipient to pick — the code does the addressing. */}
-              {!onIos && (
-                <>
-                <Label>To</Label>
-                <div className="flex min-h-[46px] items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] px-3">
-                  <Search className="h-4 w-4 shrink-0 text-tertiary" aria-hidden />
-                  <label htmlFor="gift-to" className="sr-only">Search by name or username</label>
-                  <input
-                    id="gift-to"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Name or @username"
-                    autoComplete="off"
-                    className="min-w-0 flex-1 bg-transparent py-3 text-[14px] text-white placeholder-white/30 focus:outline-none"
-                  />
-                  {searching && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-tertiary" aria-hidden />}
-                  {recipient && (
-                    <button
-                      onClick={() => { setRecipient(null); haptic('light'); }}
-                      className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-gold-400/50 bg-gold-400/[0.12] pl-1 pr-2.5 text-[13px] font-bold text-gold-200"
-                      aria-label={`Remove ${recipient.displayName || recipient.username || 'recipient'}`}
-                    >
-                      <Portrait src={recipient.avatarUrl} size={24} accent="#F5C044" />
-                      {firstName(recipient.displayName || recipient.username) || 'Them'}
-                      <X className="h-3 w-3" aria-hidden />
-                    </button>
-                  )}
-                </div>
-
-                {shownRecipients.length > 0 && (
-                  <div className="mt-2 flex gap-2.5 overflow-x-auto pb-1 scrollbar-hide">
-                    {shownRecipients.map((r) => {
-                      const on = recipient?.userId === r.userId;
-                      return (
-                        <button
-                          key={r.userId}
-                          onClick={() => { setRecipient(r); setQuery(''); setResults(null); haptic('light'); }}
-                          aria-pressed={on}
-                          className="flex w-[58px] shrink-0 flex-col items-center gap-1 text-[11px] font-semibold"
-                        >
-                          <Portrait
-                            src={r.avatarUrl}
-                            size={44}
-                            accent="#F5C044"
-                            alt=""
-                            className={on ? 'shadow-[0_0_0_2px_#07060E,0_0_0_4px_#F5C044]' : ''}
-                          />
-                          <span className={`w-full truncate text-center ${on ? 'text-white' : 'text-tertiary'}`}>
-                            {firstName(r.displayName || r.username) || 'Friend'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {query.trim() && results !== null && results.length === 0 && !searching && (
-                  <p className="mt-2 text-[12px] text-tertiary">
-                    Nobody by that name. Try their @username.
-                  </p>
-                )}
-
-                {tab === 'plus' && !recipient && (
-                  <p className="mt-2 text-[12px] leading-relaxed text-tertiary">
-                    No one picked? Send it as a claim link and hand it over yourself.
-                  </p>
-                )}
-                </>
-              )}
-
-              {/* ─── Which seat ─── */}
-              {tab === 'seat' && (
-                !creatorId ? (
-                  <div className="mt-3 rounded-2xl border border-hairline bg-white/[0.03] px-4 py-4">
-                    <p className="text-[13px] font-bold text-white">Pick a creator first</p>
-                    <p className="mt-1 text-[12px] leading-relaxed text-tertiary">
-                      Open their profile and tap <b className="font-semibold text-secondary">Sponsor a seat</b> — the
-                      seat is priced from their own tiers.
-                    </p>
-                    <Link href="/search" className="mt-2 inline-flex min-h-[44px] items-center text-[13px] font-bold text-gold-300">
-                      Find a creator
-                    </Link>
-                  </div>
-                ) : tiers.length > 0 ? (
-                  <>
-                    <Label>Which seat{creatorName ? ` · ${creatorName}` : ''}</Label>
-                    <div className="flex gap-2">
-                      {tiers.map((t) => {
-                          const on = tierName === t.name;
-                          return (
-                            <button
-                              key={t.id}
-                              onClick={() => { setTierName(t.name); haptic('light'); }}
-                              aria-pressed={on}
-                              className={`flex min-h-[44px] flex-1 flex-col items-center justify-center rounded-2xl border px-2 py-2 transition-colors ${
-                                on ? 'border-gold-400/70 bg-gold-400/[0.12]' : 'border-hairline bg-white/[0.04]'
-                              }`}
-                            >
-                              <b className={`text-[13px] font-bold ${on ? 'text-white' : 'text-secondary'}`}>
-                                {tierLabel(t.name)}
-                              </b>
-                              <span className="text-[12px] font-semibold tabular-nums text-gold-300">
-                                {usd(t.priceCents)}/mo
-                              </span>
-                            </button>
-                          );
-                        })}
-                    </div>
-                  </>
-                ) : null
-              )}
-
-              {/* ─── HOW LONG ─── */}
-              {onIos ? (
-                <>
-                  <Label>How long</Label>
-                  <div
-                    className="flex min-h-[60px] items-center justify-between rounded-2xl bg-gold-400/[0.14] px-4"
-                    style={{ boxShadow: 'inset 0 0 0 1.5px rgba(245,192,68,0.75)' }}
+        ) : capability === 'off' ? (
+          /* Fail closed: one quiet line, no dead form underneath it. */
+          <EmptyLine title="Memberships can't be gifted right now." detail="You can still send a gift from anyone's profile." action={{ label: 'Your Plus', href: '/settings/plus' }} />
+        ) : (
+          <>
+            {/* Sponsoring a seat needs a creator and a recipient, which an Apple
+                consumable can't carry, so on iOS the tab doesn't exist rather
+                than failing at the till. */}
+            {!onIos && (
+              <div role="tablist" aria-label="What to gift" className="flex gap-1 rounded-full bg-ink-900 p-1">
+                {(['plus', 'seat'] as Tab[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === t}
+                    onClick={() => { setTab(t); haptic('light'); }}
+                    className={`min-h-[44px] flex-1 rounded-full text-body font-semibold ${tab === t ? 'bg-ink-700 text-primary' : 'text-secondary'}`}
                   >
-                    <b className="text-[15px] font-extrabold text-white">1 month of Plus</b>
-                    <span className="text-[15px] font-bold tabular-nums text-gold-300">
-                      {iap.kind === 'ready' ? iap.displayPrice : usd(PLUS_CENTS[1])}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[11px] leading-relaxed text-tertiary">
-                    One month at a time in the app. The gift is free to unwrap, and refunds go to you.
-                  </p>
-                </>
-              ) : (tab === 'plus' || (seatTier && quote)) && (
-                <>
-                  <Label>How long</Label>
-                  <div className="flex gap-2">
-                    {durations.map((m) => {
-                      const on = months === m;
-                      const cents = priceFor(m);
-                      const saved = savingFor(m);
-                      return (
-                        <button
-                          key={m}
-                          onClick={() => { setMonths(m); haptic('light'); }}
-                          aria-pressed={on}
-                          aria-label={`${m} month${m === 1 ? '' : 's'}, ${usd(cents)}`}
-                          className={`relative min-h-[72px] flex-1 rounded-2xl px-2 pb-2 pt-3.5 text-center transition-colors ${
-                            on ? 'bg-gold-400/[0.14]' : 'bg-white/[0.045]'
-                          }`}
-                          style={
-                            on
-                              ? {
-                                  boxShadow:
-                                    'inset 0 0 0 1.5px rgba(245,192,68,0.75), 0 0 26px rgba(245,192,68,0.22)',
-                                }
-                              : { boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }
-                          }
-                        >
-                          {m === 3 && (
-                            <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-brand-500 px-2 text-[11px] font-extrabold leading-[18px] text-white">
-                              Most gifted
-                            </span>
-                          )}
-                          {m === 12 && (
-                            <span className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-ink-900 px-2 text-[11px] font-extrabold leading-[18px] text-accent-green shadow-[inset_0_0_0_1px_rgba(61,224,122,0.45)]">
-                              Save {saved || 17}%
-                            </span>
-                          )}
-                          <b className="block text-[15px] font-extrabold leading-none text-white">
-                            {m} month{m === 1 ? '' : 's'}
-                          </b>
-                          <span className="mt-1.5 block text-[14px] font-bold tabular-nums text-gold-300">
-                            {usd(cents)}
-                          </span>
-                          <small className="mt-0.5 block text-[11px] text-tertiary">
-                            {m === 1
-                              ? ' '
-                              : `${saved ? `Save ${saved}% · ` : ''}${usd(Math.round(cents / m))} / mo`}
-                          </small>
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {onIos && (
-                    <p className="mt-2 text-[11px] leading-relaxed text-tertiary">
-                      One month at a time on iPhone. The gift is free to unwrap, and refunds go to you.
-                    </p>
-                  )}
-                </>
-              )}
+                    {t === 'plus' ? 'Plus' : 'A creator membership'}
+                  </button>
+                ))}
+              </div>
+            )}
 
-              {/* ─── THE CARD ─── the signature: this is what actually lands.
-                  Hidden on iOS, where the grant has no recipient to land on.
-                  The 140-character note rides a Plus grant only — a sponsored
-                  seat has no message field on the server, so rather than
-                  swallow what someone typed, the seat card is preview-only. */}
-              {!onIos && (
-                <>
-              <Label preview>The card</Label>
-              <div
-                className="relative overflow-hidden rounded-[20px] border border-transparent px-4 pb-3 pt-3.5"
-                style={{
-                  background:
-                    'linear-gradient(#0D0B18,#0D0B18) padding-box,' +
-                    'linear-gradient(120deg,rgba(245,192,68,0.75),rgba(255,255,255,0.08) 40%,rgba(124,92,255,0.55)) border-box',
-                }}
-              >
-                <div
-                  className="pointer-events-none absolute inset-0"
-                  style={{ background: 'radial-gradient(80% 60% at 100% 0%,rgba(245,192,68,0.14),transparent 60%)' }}
-                  aria-hidden
-                />
-                <div className="relative">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-400">
-                    For {toName}
-                  </span>
-                  <h2 className="mt-1.5 font-display text-[24px] italic leading-none tracking-[-0.01em] text-white">
-                    {MONTH_WORD[months]} of {productLabel}
-                  </h2>
+            {/* ─── To ─── On iOS the grant comes back unaddressed (Apple tells the
+                server nothing about a recipient), so there is no one to pick. */}
+            {!onIos && (
+              <section className="mt-6">
+                <label htmlFor="gift-to" className="t-h2 mb-2 block">Who is it for?</label>
+                {recipient ? (
+                  <div className="flex min-h-[64px] items-center gap-3">
+                    <Face name={recipient.displayName || recipient.username || '?'} src={recipient.avatarUrl} size={44} />
+                    <span className="min-w-0 flex-1">
+                      <span className="t-name block truncate">{recipient.displayName || recipient.username}</span>
+                      {recipient.username && <span className="block truncate text-body text-secondary">@{recipient.username}</span>}
+                    </span>
+                    <button type="button" onClick={() => { setRecipient(null); haptic('light'); }} className="top-action" aria-label={`Remove ${recipient.displayName || recipient.username || 'them'}`}>
+                      <X className="h-5 w-5" strokeWidth={1.9} />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="relative">
+                      <Search aria-hidden className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-tertiary" strokeWidth={1.9} />
+                      <input
+                        id="gift-to"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        placeholder="Name or username"
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        aria-busy={searching || undefined}
+                        className="input-field !pl-[46px]"
+                      />
+                    </div>
+                    {shownRecipients.length > 0 && (
+                      <div className="scrollbar-hide -mx-4 mt-3 flex gap-2 overflow-x-auto px-4">
+                        {shownRecipients.map((r) => (
+                          <button
+                            key={r.userId}
+                            type="button"
+                            onClick={() => { setRecipient(r); setQuery(''); setResults(null); haptic('light'); }}
+                            className="flex w-[68px] shrink-0 flex-col items-center gap-1.5 transition-opacity duration-[90ms] active:opacity-60"
+                          >
+                            <Face name={r.displayName || r.username || '?'} src={r.avatarUrl} size={52} />
+                            <span className="w-full truncate text-center text-label text-primary">{firstName(r.displayName || r.username) || 'Friend'}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {query.trim() && results !== null && results.length === 0 && !searching && (
+                      <p role="status" className="mt-3 text-body text-secondary">Nobody by that name. Try their username.</p>
+                    )}
+                    {tab === 'plus' && <p className="mt-3 text-body text-secondary">Or leave it empty and get a link to give them yourself.</p>}
+                  </>
+                )}
+              </section>
+            )}
+
+            {/* ─── Which membership ─── */}
+            {tab === 'seat' && (
+              !creatorId ? (
+                <EmptyLine className="mt-2" title="Pick a creator first" detail='Open their profile and tap "Sponsor a seat for someone else".' action={{ label: 'Find a creator', href: '/search' }} />
+              ) : tiers.length > 0 ? (
+                <section className="mt-7">
+                  <h2 className="t-h2 mb-1">Which membership?</h2>
+                  {creatorName && <p className="mb-1 text-body text-secondary">{creatorName}</p>}
+                  <div role="radiogroup" aria-label="Which membership">
+                    {tiers.map((t) => (
+                      <Choice key={t.id} on={tierName === t.name} title={tierLabel(t.name)} value={`${usd(t.priceCents)} a month`} onPick={() => { setTierName(t.name); haptic('light'); }} />
+                    ))}
+                  </div>
+                </section>
+              ) : null
+            )}
+
+            {/* ─── How long ─── */}
+            {onIos ? (
+              <section className="mt-3">
+                <h2 className="t-h2">One month of Plus</h2>
+                {iap.kind === 'ready' && <p className="mt-1 text-chat tabular-nums text-primary">{iap.displayPrice}</p>}
+                <p className="mt-1 text-body text-secondary">
+                  {iosOff ? "It can't be bought in the app right now." : 'You get a code to give them. It costs them nothing to open.'}
+                </p>
+              </section>
+            ) : picked && (
+              <section className="mt-7">
+                <h2 className="t-h2 mb-1">How long?</h2>
+                <div role="radiogroup" aria-label="How long">
+                  {durations.map((m) => {
+                    const cents = priceFor(m);
+                    const saved = savingFor(m);
+                    return (
+                      <Choice
+                        key={m}
+                        on={months === m}
+                        title={`${m} month${m === 1 ? '' : 's'}`}
+                        detail={m === 1 ? undefined : `${usd(Math.round(cents / m))} a month${saved ? `, ${saved}% less` : ''}`}
+                        value={usd(cents)}
+                        onPick={() => { setMonths(m); haptic('light'); }}
+                      />
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* ─── The card ─── what actually lands. Hidden on iOS, where the
+                grant has no one to land on. The note rides a Plus gift only: a
+                sponsored seat has no message field on the server. */}
+            {!onIos && picked && (
+              <section className="mt-7">
+                <h2 className="t-h2 mb-3">The card they get</h2>
+                <div className="rounded-[20px] bg-ink-900 p-4">
+                  <p className="text-body text-secondary">For {toName}</p>
+                  <p className="t-h1 mt-1">{MONTH_WORD[months]} of {productLabel}</p>
                   {tab === 'plus' ? (
                     <>
-                      <label htmlFor="gift-message" className="sr-only">A message on the card</label>
+                      <label htmlFor="gift-message" className="mb-2 mt-4 block text-label text-secondary">Add a note</label>
                       <textarea
                         id="gift-message"
                         value={message}
                         onChange={(e) => setMessage(e.target.value.slice(0, MESSAGE_LIMIT))}
-                        rows={3}
-                        placeholder="Write something they'll read twice…"
-                        className="mt-2 w-full resize-none bg-transparent pr-12 text-[14px] leading-[1.45] text-secondary placeholder-white/25 focus:outline-none"
+                        rows={2}
+                        className="input-field resize-none !bg-ink-950"
                       />
+                      <p className="mt-1 text-right text-[13px] tabular-nums text-secondary">{message.length}/{MESSAGE_LIMIT}</p>
                     </>
                   ) : (
-                    <p className="mt-2 text-[14px] leading-[1.45] text-secondary">
-                      A seat in {creatorName || 'their'} members-only rooms, on you.
-                    </p>
+                    <p className="mt-2 text-chat text-secondary">Entry to {creatorName ? `${creatorName}'s` : 'their'} members-only rooms.</p>
                   )}
-                  <div className="mt-1 flex items-center gap-2 text-[12px] font-semibold text-tertiary">
-                    <Portrait src={hideName ? null : me?.avatarUrl ?? null} size={24} accent="#F5C044" />
-                    from <b className="font-bold text-white">{fromName}</b>
-                  </div>
-                  {tab === 'plus' && (
-                    <span className="absolute bottom-0 right-0 text-[11px] font-semibold tabular-nums text-tertiary">
-                      {message.length}/{MESSAGE_LIMIT}
-                    </span>
-                  )}
+                  <p className="mt-2 flex items-center gap-2 text-body text-secondary">
+                    <Face name={fromName} src={hideName ? null : me?.avatarUrl ?? null} size={28} /> From {fromName}
+                  </p>
                 </div>
-              </div>
+                <div className="mt-2"><SwitchRow title="Hide my name" on={hideName} onChange={(v) => { setHideName(v); haptic('light'); }} /></div>
+              </section>
+            )}
 
-              <div className="flex min-h-[44px] items-center justify-between">
-                <span className="text-[13px] font-semibold text-secondary">Hide my name on the card</span>
-                <button
-                  role="switch"
-                  aria-checked={hideName}
-                  aria-label="Hide my name on the card"
-                  onClick={() => { setHideName((v) => !v); haptic('light'); }}
-                  className="relative h-[26px] w-[42px] shrink-0 rounded-full transition-colors"
-                  style={{ background: hideName ? '#F5C044' : 'rgba(255,255,255,0.12)' }}
-                >
-                  <span
-                    className="absolute top-[3px] h-5 w-5 rounded-full transition-all"
-                    style={{ left: hideName ? 19 : 3, background: hideName ? '#2A1804' : '#fff' }}
-                  />
-                </button>
+            {done && (
+              <div role="status" className="mt-4">
+                <p className="text-chat text-primary">{done}</p>
+                <Link href="/messages" className="inline-flex min-h-[44px] items-center text-body font-semibold text-secondary">Open messages</Link>
               </div>
-                </>
-              )}
+            )}
 
-              {error && (
-                <p role="status" className="mt-1 rounded-xl bg-white/[0.06] px-3 py-2 text-center text-[12px] font-semibold text-primary">
-                  {error}
+            {/* ─── iOS: the code to give ─── */}
+            {grant && (
+              <section className="mt-6 rounded-[20px] bg-ink-900 p-4" aria-label="Your code">
+                <h2 className="t-h2">Give them this code</h2>
+                <b className="mt-3 block select-all break-all font-mono text-[26px] font-bold leading-8 text-primary">{grant.claimCode}</b>
+                <p className="mt-2 text-body text-secondary">
+                  Whoever opens it first gets the month{grant.expiresAt ? `. It works until ${longDate(grant.expiresAt)}` : ''}.
                 </p>
-              )}
-              {done && (
-                <div className="mt-1 rounded-2xl border border-accent-green/30 bg-accent-green/[0.08] px-3.5 py-3 text-center">
-                  <p className="text-[13px] font-bold text-white">{done}</p>
-                  <Link href="/messages" className="mt-1 inline-flex min-h-[44px] items-center text-[12px] font-bold text-gold-300">
-                    Open messages
-                  </Link>
+                <div className="mt-4 flex gap-2">
+                  <button type="button" onClick={shareCode} className="q-btn q-btn-gold flex-1 !min-h-[48px]">Share the code</button>
+                  <button type="button" onClick={copyCode} aria-label={copied ? 'Copied' : 'Copy the code'} className="q-btn q-btn-quiet !min-h-[48px] w-[52px] !p-0">
+                    {copied ? <Check className="h-5 w-5" /> : <Copy className="h-5 w-5" strokeWidth={1.9} />}
+                  </button>
                 </div>
-              )}
+              </section>
+            )}
 
-              {/* ─── iOS: the code to hand over ─── */}
-              {grant && (
-                <div
-                  className="mt-3 overflow-hidden rounded-[20px] border border-transparent px-4 py-4 text-center"
-                  style={{
-                    background:
-                      'linear-gradient(#0D0B18,#0D0B18) padding-box,' +
-                      'linear-gradient(120deg,rgba(245,192,68,0.75),rgba(255,255,255,0.08) 40%,rgba(124,92,255,0.55)) border-box',
-                  }}
-                >
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-gold-400">
-                    One month of Plus
-                  </span>
-                  <p className="mt-1.5 font-display text-[22px] italic leading-none text-white">
-                    Hand this over
-                  </p>
-                  <b className="mt-3 block select-all font-mono text-[26px] font-extrabold tracking-[0.18em] text-gold-300">
-                    {grant.claimCode}
-                  </b>
-                  <p className="mx-auto mt-2 max-w-[34ch] text-[12px] leading-relaxed text-tertiary">
-                    Whoever opens it first gets the month
-                    {grant.expiresAt ? `, and it keeps until ${longDate(grant.expiresAt)}` : ''}.
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      onClick={shareCode}
-                      className="glimmer btn-couture no-select flex flex-1 min-h-[48px] items-center justify-center gap-2 overflow-hidden text-[14px]"
-                    >
-                      <Share2 className="h-4 w-4" aria-hidden />
-                      Share the code
-                    </button>
-                    <button
-                      onClick={copyCode}
-                      aria-label="Copy the claim code"
-                      className="btn-couture-ghost no-select flex min-h-[48px] w-[52px] items-center justify-center"
-                    >
-                      {copied ? <Check className="h-4 w-4 text-accent-green" /> : <Copy className="h-4 w-4" />}
-                    </button>
-                  </div>
-                </div>
-              )}
+            {error && <p role="alert" className="mt-4 text-body text-live">{error}</p>}
 
-              {/* ─── CTA ─── hidden once an iOS purchase produced a code */}
-              {!grant && (
-              <motion.button
-                whileTap={reduce || !canSend ? undefined : { scale: 0.97 }}
-                onClick={send}
-                disabled={!canSend}
-                className="glimmer btn-couture no-select mt-3 flex w-full min-h-[52px] items-center justify-center gap-2 overflow-hidden text-[15px] disabled:opacity-50"
-              >
-                {working ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : onIos && iap.kind !== 'ready' ? (
-                  'Coming soon'
-                ) : (
-                  <>
-                    <GiftIcon className="h-[18px] w-[18px]" aria-hidden />
-                    Send {months} month{months === 1 ? '' : 's'} of {productLabel}
-                    <span className="font-bold opacity-75">
-                      · {onIos && iap.kind === 'ready' ? iap.displayPrice : usd(priceCents)}
-                    </span>
-                  </>
-                )}
-              </motion.button>
-              )}
-
-              {!grant && (
-              <p className="mt-2 text-center text-[11px] leading-[1.45] text-tertiary">
-                {onIos && iap.kind !== 'ready'
-                  ? 'Gifting a month of Plus is coming to iPhone soon.'
-                  : onIos
-                    ? 'You get a code to hand over. Unclaimed after 90 days → refunded to you.'
-                    : recipient
-                      ? `Lands in ${toName}'s DMs with a push. Unclaimed after 90 days → refunded to you.`
-                      : 'You get a claim link to hand over. Unclaimed after 90 days → refunded to you.'}
-              </p>
-              )}
-            </>
-          )}
-        </div>
+            {/* ─── Send ─── gone once an iPhone purchase produced a code */}
+            {!grant && !iosOff && picked && (
+              <>
+                <button type="button" onClick={send} disabled={!canSend} aria-busy={working || undefined} className="q-btn q-btn-gold q-btn-lg mt-5 w-full">
+                  {working ? 'Opening' : `Send, ${onIos && iap.kind === 'ready' ? iap.displayPrice : usd(priceCents)}`}
+                </button>
+                <p className="mt-3 text-[13px] leading-[18px] text-secondary">
+                  {onIos ? 'You get a code to give them.' : recipient ? `${firstName(recipient.displayName || recipient.username) || 'They'} gets it in messages.` : tab === 'plus' ? 'You get a link to give them.' : 'Pick who it is for first.'}{' '}
+                  If nobody opens it in 90 days, you get your money back.
+                </p>
+              </>
+            )}
+          </>
+        )}
       </div>
-    </>
+    </Layout>
   );
 }
 
-function Label({ children, preview }: { children: React.ReactNode; preview?: boolean }) {
+function Choice({ on, title, detail, value, onPick }: { on: boolean; title: string; detail?: string; value: string; onPick: () => void }) {
   return (
-    <div className="mb-[7px] mt-3 flex items-baseline justify-between">
-      <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-tertiary">{children}</span>
-      {preview && <span className="text-[11px] font-bold text-gold-400">Preview</span>}
-    </div>
+    <button type="button" role="radio" aria-checked={on} onClick={onPick} className="flex min-h-[64px] w-full items-center gap-3 border-t border-hairline py-2.5 text-left first:border-t-0">
+      <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${on ? 'bg-gold-400 text-on-gold' : 'shadow-[inset_0_0_0_1.5px_var(--text-tertiary)]'}`}>
+        {on && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="t-name block">{title}</span>
+        {detail && <span className="block text-body text-secondary">{detail}</span>}
+      </span>
+      <span className="flex-none text-chat tabular-nums text-primary">{value}</span>
+    </button>
   );
 }

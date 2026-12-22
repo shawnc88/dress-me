@@ -351,9 +351,8 @@ export default function Profile() {
             ) : (
               <Link
                 href="/become-creator"
-                className={`q-btn flex-1 !min-h-[48px] !whitespace-normal !px-4 !text-[14px] ${goldAction}`}
+                className={`q-btn flex-1 !min-h-[48px] !px-2 !text-[14px] ${goldAction}`}
               >
-                <Video className="w-4 h-4" />
                 Become a creator
               </Link>
             )}
