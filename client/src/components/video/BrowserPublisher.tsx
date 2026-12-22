@@ -1,4 +1,4 @@
-import { useCallback, useState, useEffect, useRef } from 'react';
+import { ReactNode, useCallback, useState, useEffect, useRef } from 'react';
 import {
   LiveKitRoom,
   useLocalParticipant,
@@ -9,7 +9,6 @@ import {
   ConnectionState as LKConnectionState,
   createLocalTracks,
   createLocalVideoTrack,
-  ConnectionQuality,
 } from 'livekit-client';
 import '@livekit/components-styles';
 
@@ -18,16 +17,50 @@ import '@livekit/components-styles';
 interface BrowserPublisherProps {
   token: string;
   wsUrl: string;
-  streamTitle: string;
   onDisconnect: () => void;
   onTracksReady: () => void;
   onError?: (message: string) => void;
+  /** Which camera to start with: the one picked while setting up. */
+  facing?: 'user' | 'environment';
+  /** Draws the screen. This component only runs the camera and the connection. */
+  children: (publisher: Publisher) => ReactNode;
 }
+
+/** Everything the host's screen needs from the broadcast. */
+export interface Publisher {
+  /** The camera picture, or words when there is none. Hand it to <Stage media>. */
+  picture: ReactNode;
+  /** The words only, when the camera is off or not up yet. */
+  pictureNote: string | null;
+  connection: 'connected' | 'connecting' | 'reconnecting' | 'disconnected';
+  /** Seconds since the connection dropped; 0 while connected. */
+  lostSeconds: number;
+  /** Something is wrong with the camera, mic or connection, in plain words. */
+  warning: string;
+  dismissWarning: () => void;
+  micReady: boolean;
+  micOff: boolean;
+  toggleMic: () => void;
+  cameraReady: boolean;
+  cameraOff: boolean;
+  toggleCamera: () => void;
+  flipCamera: () => void;
+  flipping: boolean;
+  end: () => void;
+  ending: boolean;
+}
+
+/** Louder than this counts as someone talking. */
+const HEARD = 0.02;
 
 // ─── useAudioMeter hook ──────────────────────────────────────────
 
 function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublished: boolean) {
-  const [level, setLevel] = useState(0);
+  // The level is read ten times a second: it lives in a ref, and only the
+  // crossing from silent to heard redraws the screen.
+  const levelRef = useRef(0);
+  const [heard, setHeard] = useState(false);
+  const setLevel = (v: number) => { levelRef.current = v; setHeard(v > HEARD); };
   const ctxRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -113,62 +146,23 @@ function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublish
     };
   }, [isConnected, audioPublished, localParticipant]);
 
-  return level;
+  return { levelRef, heard };
 }
 
-// ─── AudioMeter component ────────────────────────────────────────
-
-function AudioMeter({ level, muted }: { level: number; muted: boolean }) {
-  const bars = muted ? 0 : Math.min(10, Math.max(0, Math.round(level * 40)));
-  return (
-    <div className="flex items-end gap-0.5 h-6" title={muted ? 'Mic muted' : `Level: ${Math.round(level * 100)}%`}>
-      {Array.from({ length: 10 }).map((_, i) => (
-        <div
-          key={i}
-          className={`w-1 rounded-full transition-all duration-75 ${
-            i < bars
-              ? i < 7 ? 'bg-emerald-400' : i < 9 ? 'bg-amber-400' : 'bg-red-400'
-              : 'bg-white/15'
-          }`}
-          style={{ height: `${i < bars ? 8 + i * 2 : 8}px` }}
-        />
-      ))}
-    </div>
-  );
-}
-
-// ─── Connection quality ──────────────────────────────────────────
-
-function useConnectionQuality(localParticipant: any) {
-  const [quality, setQuality] = useState<string>('Unknown');
-
-  useEffect(() => {
-    const handler = (q: ConnectionQuality) => {
-      const labels: Record<string, string> = {
-        [ConnectionQuality.Excellent]: 'Excellent',
-        [ConnectionQuality.Good]: 'Good',
-        [ConnectionQuality.Poor]: 'Poor',
-        [ConnectionQuality.Lost]: 'Lost',
-      };
-      setQuality(labels[q] || 'Unknown');
-    };
-    localParticipant.on('connectionQualityChanged', handler);
-    return () => { localParticipant.off('connectionQualityChanged', handler); };
-  }, [localParticipant]);
-
-  return quality;
-}
-
-// ─── PublisherControls (Creator HUD) ─────────────────────────────
+// ─── PublisherControls: camera, mic and connection for the host's screen ──
 
 function PublisherControls({
-  streamTitle,
   onEnd,
   onTracksPublished,
+  facing,
+  connectionError,
+  children,
 }: {
-  streamTitle: string;
   onEnd: () => void;
   onTracksPublished: () => void;
+  facing: 'user' | 'environment';
+  connectionError: string;
+  children: (publisher: Publisher) => ReactNode;
 }) {
   const { localParticipant } = useLocalParticipant();
   const connectionState = useConnectionState();
@@ -181,27 +175,22 @@ function PublisherControls({
   const [audioPublished, setAudioPublished] = useState(false);
   const [videoPublished, setVideoPublished] = useState(false);
   const [ending, setEnding] = useState(false);
-  const [cameraMode, setCameraMode] = useState<'user' | 'environment'>('user');
+  const [cameraMode, setCameraMode] = useState<'user' | 'environment'>(facing);
   const [switching, setSwitching] = useState(false);
-  const [streamStartTime] = useState(Date.now());
-  const [elapsed, setElapsed] = useState('0:00');
 
   const publishedRef = useRef(false);
   const tracksNotifiedRef = useRef(false);
-  const audioLevelRef = useRef(0);
 
-  const audioLevel = useAudioMeter(localParticipant, isConnected, audioPublished);
-  audioLevelRef.current = audioLevel; // keep ref in sync for interval reads
-  const connQuality = useConnectionQuality(localParticipant);
+  const { levelRef: audioLevelRef, heard } = useAudioMeter(localParticipant, isConnected, audioPublished);
 
   // The warning clears itself the moment the meter hears anything — it must
   // never sit on screen while the creator is audibly talking.
   useEffect(() => {
-    if (micWarning && audioLevel > 0.02) setMicWarning('');
-  }, [audioLevel, micWarning]);
+    if (micWarning && heard) setMicWarning('');
+  }, [heard, micWarning]);
 
   // How long the room has been away from Connected. After 8s the
-  // "Reconnecting..." overlay grows an End Live escape — a creator must
+  // host's screen offers to end the show — a creator must
   // NEVER be trapped watching a spinner with no way out.
   const [connLostSecs, setConnLostSecs] = useState(0);
   useEffect(() => {
@@ -223,17 +212,6 @@ function PublisherControls({
     onEnd();
   }, [localParticipant, onEnd]);
 
-  // Elapsed time
-  useEffect(() => {
-    const interval = setInterval(() => {
-      const secs = Math.floor((Date.now() - streamStartTime) / 1000);
-      const m = Math.floor(secs / 60);
-      const s = secs % 60;
-      setElapsed(`${m}:${s.toString().padStart(2, '0')}`);
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [streamStartTime]);
-
   // EXPLICIT track publishing — this is the ONLY place tracks get created
   // LiveKitRoom has audio={false} video={false} so nothing auto-publishes
   useEffect(() => {
@@ -252,7 +230,7 @@ function PublisherControls({
             autoGainControl: true,
           },
           video: {
-            facingMode: 'user',
+            facingMode: facing,
             resolution: { width: 720, height: 1280, frameRate: 24 },
           },
         });
@@ -280,12 +258,12 @@ function PublisherControls({
 
       } catch (err: any) {
         console.error('[BeWithMe] Track publish failed:', err);
-        setMicWarning('Camera or mic failed to start — viewers can’t see or hear you. Check permissions in Settings and re-open the app.');
+        setMicWarning('Your camera or mic didn’t start, so nobody can see or hear you. Allow both in Settings, then open the app again.');
       }
     }
 
     publishAllTracks();
-  }, [isConnected, localParticipant]);
+  }, [isConnected, localParticipant]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Notify parent when BOTH tracks published AND real audio input detected
   useEffect(() => {
@@ -306,7 +284,7 @@ function PublisherControls({
         // Went live without ever hearing the mic — warn the creator LOUDLY
         // instead of letting them stream silence for an hour.
         if (timedOut && !meetsThreshold) {
-          setMicWarning('We’re not picking up your mic — viewers may not hear you. Say something to test; if this stays up, check mic permission or unplug headphones.');
+          setMicWarning('We can’t hear your mic. Say something to test it. If this stays here, check that the mic is allowed, or unplug your headphones.');
         }
         console.log(`[BeWithMe] Audio gate passed: level=${currentLevel.toFixed(3)}, timedOut=${timedOut}, elapsed=${elapsedMs}ms`);
         // 1s propagation delay
@@ -318,7 +296,7 @@ function PublisherControls({
     }, 300);
 
     return () => clearInterval(gateCheck);
-  }, [audioPublished, videoPublished, onTracksPublished]); // audioLevel NOT in deps
+  }, [audioPublished, videoPublished, onTracksPublished, audioLevelRef]); // the level itself is NOT a dep
 
   // Attach camera track to video element
   useEffect(() => {
@@ -375,176 +353,50 @@ function PublisherControls({
     setAudioMuted(!audioMuted);
   }
 
+  const pictureNote = connectionState !== LKConnectionState.Connected && !videoPublished
+    ? null
+    : videoMuted ? 'Your camera is off' : !videoPublished ? 'Starting your camera' : null;
+
   return (
-    <div className="space-y-3">
-      {micWarning && (
-        <div className="bg-live/15 border border-live/40 text-white px-4 py-3 rounded-2xl text-sm font-semibold flex items-start gap-2">
-          <span aria-hidden>🎙️⚠️</span>
-          <span className="flex-1">{micWarning}</span>
-          <button
-            onClick={() => setMicWarning('')}
-            aria-label="Dismiss"
-            className="shrink-0 w-8 h-8 -mr-1 -mt-1 rounded-full flex items-center justify-center text-secondary hover:text-white active:scale-95 transition-all"
-          >
-            ✕
-          </button>
-        </div>
-      )}
-      {/* Camera Preview with HUD overlay */}
-      <div className="relative rounded-2xl overflow-hidden bg-black aspect-video">
-        {!videoMuted && videoPublished ? (
+    <>
+      {children({
+        picture: !videoMuted && videoPublished ? (
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
-            className="w-full h-full object-cover"
+            aria-label="Your camera"
             style={{ transform: cameraMode === 'user' ? 'scaleX(-1)' : 'none' }}
           />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center min-h-[300px]">
-            <p className="text-secondary">{videoPublished ? 'Camera is off' : 'Starting camera...'}</p>
-          </div>
-        )}
-
-        {/* Top HUD bar */}
-        <div className="absolute top-0 left-0 right-0 px-3 py-2 bg-gradient-to-b from-black/70 to-transparent">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5">
-              {isConnected && (
-                <div className="flex items-center gap-1 bg-red-600 text-white text-[11px] font-bold px-2 py-0.5 rounded-full">
-                  <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                  LIVE
-                </div>
-              )}
-              <div className="text-primary text-[11px] font-mono bg-black/40 px-1.5 py-0.5 rounded-full">
-                {elapsed}
-              </div>
-              <div className={`text-[11px] font-bold px-1.5 py-0.5 rounded-full ${
-                connQuality === 'Excellent' || connQuality === 'Good' ? 'bg-emerald-500/60 text-white' :
-                connQuality === 'Poor' ? 'bg-amber-500/80 text-white' : 'bg-white/20 text-white'
-              }`}>
-                {connQuality}
-              </div>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <div className="text-tertiary text-[11px] bg-black/40 px-1.5 py-0.5 rounded-full truncate max-w-[100px]">
-                {streamTitle}
-              </div>
-              {/* Camera flip button in HUD */}
-              {isConnected && videoPublished && !videoMuted && (
-                <button
-                  onClick={switchCamera}
-                  disabled={switching}
-                  className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center text-white hover:bg-black/70 transition disabled:opacity-40"
-                  title={`Switch to ${cameraMode === 'user' ? 'rear' : 'front'} camera`}
-                >
-                  {switching ? (
-                    <span className="w-3 h-3 border-2 border-white/40 border-t-white rounded-full animate-spin" />
-                  ) : (
-                    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                    </svg>
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom HUD bar — audio meter + mic status */}
-        <div className="absolute bottom-0 left-0 right-0 px-3 py-2 bg-gradient-to-t from-black/70 to-transparent">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
-                audioPublished && !audioMuted
-                  ? audioLevel > 0.02
-                    ? 'bg-emerald-600/80 text-white'
-                    : 'bg-amber-500/80 text-white'
-                  : 'bg-red-500/80 text-white'
-              }`}>
-                {!audioPublished ? 'NO MIC' : audioMuted ? 'MUTED' : audioLevel > 0.02 ? 'MIC LIVE' : 'MIC SILENT'}
-              </div>
-              <AudioMeter level={audioLevel} muted={audioMuted || !audioPublished} />
-            </div>
-            <div className="text-tertiary text-[11px]">
-              {cameraMode === 'user' ? 'Front' : 'Rear'}
-            </div>
-          </div>
-        </div>
-
-        {/* Connection overlay — with an escape hatch. A dead socket (e.g. the
-            app sat in the background mid-live) can leave LiveKit re-trying for
-            a long time; after 8s the creator gets an End Live button instead
-            of an inescapable spinner. */}
-        {!isConnected && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/60 px-6 text-center">
-            <p className="text-white text-sm">
-              {connectionState === LKConnectionState.Connecting ? 'Connecting...' : connectionState === LKConnectionState.Reconnecting ? 'Reconnecting...' : 'Disconnected'}
-            </p>
-            {connLostSecs >= 8 && (
-              <>
-                <p className="text-tertiary text-xs max-w-[260px]">
-                  Connection is struggling. You can keep waiting, or end the live and start a fresh one.
-                </p>
-                <button
-                  onClick={endLive}
-                  disabled={ending}
-                  className="px-6 py-2.5 rounded-xl text-sm font-bold bg-red-600 hover:bg-red-700 text-white transition disabled:opacity-50"
-                >
-                  {ending ? 'Ending...' : 'End Live'}
-                </button>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Control buttons */}
-      <div className="flex items-center justify-center gap-2 flex-wrap">
-        <button onClick={toggleVideo} disabled={!videoPublished} className={`px-3.5 py-2 rounded-xl text-xs font-medium transition ${videoMuted ? 'bg-red-500/20 text-red-400' : 'bg-white/5 text-white hover:bg-white/10'} disabled:opacity-30`}>
-          {videoMuted ? 'Camera Off' : 'Camera On'}
-        </button>
-        <button onClick={toggleAudio} disabled={!audioPublished} className={`px-3.5 py-2 rounded-xl text-xs font-medium transition ${audioMuted ? 'bg-red-500/20 text-red-400' : 'bg-white/5 text-white hover:bg-white/10'} disabled:opacity-30`}>
-          {audioMuted ? 'Mic Off' : 'Mic On'}
-        </button>
-        <button
-          onClick={switchCamera}
-          disabled={switching || videoMuted || !videoPublished}
-          className="px-3.5 py-2 rounded-xl text-xs font-medium bg-white/5 text-white hover:bg-white/10 transition disabled:opacity-30"
-        >
-          {switching ? 'Flipping...' : 'Flip Cam'}
-        </button>
-        <button
-          onClick={endLive}
-          disabled={ending}
-          className="px-5 py-2 rounded-xl text-xs font-medium bg-red-600 hover:bg-red-700 text-white transition disabled:opacity-50"
-        >
-          {ending ? 'Ending...' : 'End Live'}
-        </button>
-      </div>
-
-      {/* Track status bar — honest state */}
-      <div className="flex items-center justify-center gap-3 text-[11px] text-tertiary">
-        <span>Mic: {audioPublished ? 'Published' : 'Pending...'}</span>
-        <span>Audio Input: {audioLevel > 0.02 ? 'Detected' : 'No Input'}</span>
-        <span>Cam: {videoPublished ? 'Published' : 'Pending...'}</span>
-      </div>
-    </div>
+        ) : null,
+        pictureNote,
+        connection: isConnected ? 'connected'
+          : connectionState === LKConnectionState.Connecting ? 'connecting'
+            : connectionState === LKConnectionState.Reconnecting ? 'reconnecting' : 'disconnected',
+        lostSeconds: connLostSecs,
+        warning: micWarning || (isConnected ? '' : connectionError),
+        dismissWarning: () => setMicWarning(''),
+        micReady: audioPublished,
+        micOff: audioMuted,
+        toggleMic: toggleAudio,
+        cameraReady: videoPublished,
+        cameraOff: videoMuted,
+        toggleCamera: toggleVideo,
+        flipCamera: switchCamera,
+        flipping: switching,
+        end: endLive,
+        ending,
+      })}
+    </>
   );
 }
 
 // ─── Main BrowserPublisher ───────────────────────────────────────
 
-export function BrowserPublisher({ token, wsUrl, streamTitle, onDisconnect, onTracksReady, onError }: BrowserPublisherProps) {
-  const [connected, setConnected] = useState(false);
+export function BrowserPublisher({ token, wsUrl, onDisconnect, onTracksReady, onError, facing = 'user', children }: BrowserPublisherProps) {
   const [tracksReady, setTracksReady] = useState(false);
   const [connectionError, setConnectionError] = useState('');
-
-  const handleConnected = useCallback(() => {
-    setConnected(true);
-    // debug removed
-  }, []);
 
   const handleTracksPublished = useCallback(() => {
     if (!tracksReady) {
@@ -556,7 +408,7 @@ export function BrowserPublisher({ token, wsUrl, streamTitle, onDisconnect, onTr
 
   const handleError = useCallback((error: Error) => {
     console.error('[BeWithMe] LiveKit error:', error);
-    setConnectionError(`Streaming error: ${error.message}`);
+    setConnectionError('Can’t reach the live server. Check your connection.');
     onError?.(`Streaming error: ${error.message}`);
   }, [onError]);
 
@@ -567,24 +419,17 @@ export function BrowserPublisher({ token, wsUrl, streamTitle, onDisconnect, onTr
       connect={true}
       video={false}
       audio={false}
-      onConnected={handleConnected}
       onDisconnected={onDisconnect}
       onError={handleError}
     >
       <PublisherControls
-        streamTitle={streamTitle}
         onEnd={onDisconnect}
         onTracksPublished={handleTracksPublished}
-      />
-      {!tracksReady && connected && (
-        <div className="mt-2 p-3 bg-amber-900/20 rounded-xl text-sm text-amber-400 flex items-center gap-2">
-          <span className="w-2 h-2 bg-amber-400 rounded-full animate-pulse" />
-          Publishing camera &amp; microphone...
-        </div>
-      )}
-      {connectionError && (
-        <div className="mt-2 p-3 bg-red-900/20 rounded-xl text-sm text-red-400">{connectionError}</div>
-      )}
+        facing={facing}
+        connectionError={connectionError}
+      >
+        {children}
+      </PublisherControls>
     </LiveKitRoom>
   );
 }

@@ -1,26 +1,21 @@
 /**
- * ThankYouCard — gratitude as a post. The growth loop: a creator shares a
- * portrait card with her fans' names and her next show time on it, fans
- * reshare it because they're on it, and the card carries a UTM back.
- *
- * Rendered client-side on a 1080x1920 canvas (Gold Hour), so there is no
- * server render path and no cost per card. The canvas IS the preview — what
- * you see is the file you share.
- *
- * Toggles: top-3 names (on), dollar amount (OFF by default — fans' names are
- * the hook; money reads as a flex), next show time (on).
+ * A creator shares a portrait card with her people's names and her next show on
+ * it; they share it on because they are on it, and the link leads back here.
+ * Drawn on a 1080x1920 canvas in the browser: what you see is the file you share.
+ * The amount is off until she turns it on.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Download, Loader2, Share2 } from 'lucide-react';
+import { SwitchRow } from '@/components/creator/ScheduleEditor';
+import { CURRENCY } from '@/lib/currency';
 import { creatorUsd } from '@/lib/money';
 import { track } from '@/lib/analytics';
+import { apiFetch } from '@/utils/api';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const W = 1080;
 const H = 1920;
 
 interface WallGifter { userId: string; username: string; displayName: string; avatarUrl: string | null; threads: number }
-interface Wall {
+export interface Wall {
   week: { threads: number; fans: number };
   topGifters: WallGifter[];
   nextShow?: { id?: string; title?: string; scheduledFor?: string } | null;
@@ -39,28 +34,30 @@ function loadImage(url: string): Promise<HTMLImageElement | null> {
   });
 }
 
-/** Canvas letter-spacing, drawn by hand so it works on every WKWebView. */
-function tracked(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, spacing: number) {
-  const chars = [...text];
-  const width = chars.reduce((w, c) => w + ctx.measureText(c).width + spacing, -spacing);
-  let x = cx - width / 2;
-  for (const c of chars) {
-    ctx.fillText(c, x + ctx.measureText(c).width / 2, y);
-    x += ctx.measureText(c).width + spacing;
-  }
-}
-
 function showLabel(iso?: string): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const day = d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase();
+  const day = d.toLocaleDateString(undefined, { weekday: 'long' });
   const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(':00', '');
   return `${day} ${time}`;
 }
 
-export default function ThankYouCard({ username, displayName }: { username: string; displayName: string }) {
+/** This week's gifts. Null when nobody sent any, or before we know: then there is nothing to thank for. */
+export function useGiftWeek(username: string | undefined): Wall | null {
   const [wall, setWall] = useState<Wall | null>(null);
+  useEffect(() => {
+    if (!username) return;
+    let live = true;
+    apiFetch<Wall>(`/api/creators/${encodeURIComponent(username)}/gift-wall`)
+      .then((d) => { if (live && d?.week?.threads) setWall(d); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [username]);
+  return wall;
+}
+
+export default function ThankYouCard({ username, displayName, wall }: { username: string; displayName: string; wall: Wall }) {
   const [names, setNames] = useState(true);
   const [dollars, setDollars] = useState(false);
   const [nextShow, setNextShow] = useState(true);
@@ -68,16 +65,6 @@ export default function ThankYouCard({ username, displayName }: { username: stri
   const [note, setNote] = useState('');
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const faceRef = useRef<HTMLSpanElement>(null);
-
-  useEffect(() => {
-    if (!username) return;
-    let cancelled = false;
-    fetch(`${API_URL}/api/creators/${encodeURIComponent(username)}/gift-wall`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (!cancelled && d?.week) setWall(d); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [username]);
 
   const draw = useCallback(async () => {
     const canvas = canvasRef.current;
@@ -95,30 +82,16 @@ export default function ThankYouCard({ username, displayName }: { username: stri
     const body = 'Inter, system-ui, sans-serif';
 
     // ── ground
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#0D0B18');
-    g.addColorStop(1, '#070614');
-    ctx.fillStyle = g;
+    ctx.fillStyle = '#07060E';
     ctx.fillRect(0, 0, W, H);
-
-    const glow = ctx.createRadialGradient(W / 2, 320, 0, W / 2, 320, 760);
-    glow.addColorStop(0, 'rgba(245,192,68,0.20)');
-    glow.addColorStop(1, 'rgba(245,192,68,0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, W, 1200);
-
-    // ── gold hairline frame
-    ctx.strokeStyle = 'rgba(245,192,68,0.45)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(44, 44, W - 88, H - 88);
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
 
     // ── wordmark
     ctx.fillStyle = 'rgba(245,192,68,0.85)';
-    ctx.font = `700 26px ${body}`;
-    tracked(ctx, 'BE WITH ME LIVE', W / 2, 150, 7);
+    ctx.font = `650 36px ${body}`;
+    ctx.fillText('Be With Me', W / 2, 150);
 
     // ── the line
     ctx.fillStyle = '#FFFFFF';
@@ -134,7 +107,7 @@ export default function ThankYouCard({ username, displayName }: { username: stri
     ctx.fillText(wall.week.threads.toLocaleString(), W / 2, 820);
     ctx.fillStyle = 'rgba(255,255,255,0.70)';
     ctx.font = `600 40px ${body}`;
-    ctx.fillText(`Threads from ${wall.week.fans} ${wall.week.fans === 1 ? 'fan' : 'fans'}`, W / 2, 886);
+    ctx.fillText(`${CURRENCY.many} from ${wall.week.fans} ${wall.week.fans === 1 ? 'person' : 'people'} this week`, W / 2, 886);
 
     if (dollars) {
       ctx.fillStyle = '#3DE07A';
@@ -191,18 +164,14 @@ export default function ThankYouCard({ username, displayName }: { username: stri
     // ── the appointment
     let baseY = H - 240;
     if (nextShow && wall.nextShow?.scheduledFor) {
-      ctx.fillStyle = '#FF3040';
-      ctx.beginPath();
-      ctx.arc(W / 2 - 128, baseY - 12, 10, 0, Math.PI * 2);
-      ctx.fill();
       ctx.fillStyle = 'rgba(255,255,255,0.92)';
-      ctx.font = `800 34px ${body}`;
-      tracked(ctx, `LIVE ${showLabel(wall.nextShow.scheduledFor)}`, W / 2 + 14, baseY, 4);
+      ctx.font = `800 64px ${display}`;
+      ctx.fillText(`Next show ${showLabel(wall.nextShow.scheduledFor)}`, W / 2, baseY);
       baseY += 66;
     }
     ctx.fillStyle = '#FFFFFF';
     ctx.font = `700 40px ${body}`;
-    const title = nextShow && wall.nextShow?.title ? `${wall.nextShow.title} · @${username}` : `@${username}`;
+    const title = nextShow && wall.nextShow?.title ? `${wall.nextShow.title}, bewithme.live/c/${username}` : `bewithme.live/c/${username}`;
     ctx.fillText(title, W / 2, baseY);
   }, [wall, names, dollars, nextShow, username]);
 
@@ -236,7 +205,7 @@ export default function ThankYouCard({ username, displayName }: { username: stri
       if (typeof navigator.share === 'function') {
         await navigator.share({ text, title: 'Thank you' });
         track('thankyou_card_shared', { mode: 'text', names, dollars, nextShow });
-        setNote('Shared the link — use Save for the card itself.');
+        setNote('The link was shared. Use Save for the card itself.');
         setBusy('');
         return;
       }
@@ -250,7 +219,7 @@ export default function ThankYouCard({ username, displayName }: { username: stri
   async function save() {
     setBusy('save');
     const blob = await toBlob();
-    if (!blob) { setNote("Couldn't build the card — reload and try again."); setBusy(''); return; }
+    if (!blob) { setNote("Couldn't make the card. Try again."); setBusy(''); return; }
     try {
       const href = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -268,74 +237,30 @@ export default function ThankYouCard({ username, displayName }: { username: stri
     setBusy('');
   }
 
-  // Nothing to thank anyone for yet — and no empty shelf.
-  if (!wall || !wall.week?.threads) return null;
-
   return (
-    <section aria-label="Thank-you card" className="relative overflow-hidden rounded-4xl border border-white/[0.08] bg-white/[0.03] p-4">
-      <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-gold-400/50 to-transparent" aria-hidden />
+    <div>
       {/* The resolved display stack is read off this node for the canvas. */}
-      <span ref={faceRef} className="font-display sr-only" aria-hidden>Aa</span>
-
-      <div className="flex gap-4">
-        <canvas
-          ref={canvasRef}
-          width={W}
-          height={H}
-          aria-label={`Thank-you card for ${displayName}`}
-          className="w-[132px] shrink-0 rounded-2xl border border-gold-400/25"
-          style={{ height: 'auto', aspectRatio: '9 / 16' }}
-        />
-        <div className="min-w-0 flex-1">
-          <h3 className="font-display text-[17px] font-extrabold leading-tight text-white">Say thanks — it&rsquo;s a post</h3>
-          <p className="mt-0.5 text-[11px] leading-snug text-tertiary">
-            A portrait card for Stories. Fans share it — their names are on it.
-          </p>
-
-          <div className="mt-2.5 space-y-1">
-            <Toggle label="Top 3 names" on={names} onChange={setNames} />
-            <Toggle label="Dollar amount" on={dollars} onChange={setDollars} />
-            <Toggle label="Next show time" on={nextShow} onChange={setNextShow} />
-          </div>
-
-          <button
-            onClick={share}
-            disabled={!!busy}
-            className="btn-couture mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 !py-2.5 text-[13px] disabled:opacity-50"
-          >
-            {busy === 'share' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />} Share card
-          </button>
-          <button
-            onClick={save}
-            disabled={!!busy}
-            className="btn-couture-ghost mt-1.5 flex min-h-[44px] w-full items-center justify-center gap-2 !py-2.5 text-[13px] disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" /> Save
-          </button>
-          {note && <p className="mt-1.5 text-[11px] text-tertiary">{note}</p>}
-        </div>
+      <span ref={faceRef} className="t-h1 sr-only" aria-hidden>Aa</span>
+      <p className="text-body text-secondary">A card for your story, made from this week&apos;s gifts.</p>
+      <canvas
+        ref={canvasRef}
+        width={W}
+        height={H}
+        role="img"
+        aria-label={`Thank-you card from ${displayName}`}
+        className="mx-auto mt-4 w-[min(52vw,200px)] rounded-2xl"
+        style={{ height: 'auto', aspectRatio: '9 / 16', boxShadow: '0 0 0 1px var(--border-hairline)' }}
+      />
+      <div className="mt-3 divide-y divide-[var(--border-hairline)]">
+        <SwitchRow title="Names of the top 3" on={names} onToggle={() => setNames(!names)} />
+        <SwitchRow title="What you earned" on={dollars} onToggle={() => setDollars(!dollars)} />
+        {wall.nextShow?.scheduledFor && <SwitchRow title="Your next show" on={nextShow} onToggle={() => setNextShow(!nextShow)} />}
       </div>
-    </section>
-  );
-}
-
-function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <button
-      onClick={() => onChange(!on)}
-      role="switch"
-      aria-checked={on}
-      className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-1 text-left"
-    >
-      <span className="text-[13px] font-medium text-primary">{label}</span>
-      <span
-        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? 'bg-gold-400' : 'bg-white/15'}`}
-        aria-hidden
-      >
-        <span
-          className={`absolute top-0.5 h-4 w-4 rounded-full transition-all ${on ? 'left-[18px] bg-[#2A1804]' : 'left-0.5 bg-white/70'}`}
-        />
-      </span>
-    </button>
+      <p role="status" className="min-h-[20px] py-2 text-body text-secondary">{note}</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" onClick={save} aria-busy={!!busy || undefined} className="q-btn q-btn-quiet q-btn-lg flex-1">{busy === 'save' ? 'Saving' : 'Save'}</button>
+        <button type="button" onClick={share} aria-busy={!!busy || undefined} className="q-btn q-btn-gold q-btn-lg flex-1">{busy === 'share' ? 'Opening' : 'Share'}</button>
+      </div>
+    </div>
   );
 }

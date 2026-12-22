@@ -1,128 +1,66 @@
+import { useId, useState } from 'react';
+import { apiFetch } from '@/utils/api';
+
+const day = (d: number, weekday: 'long' | 'short') => new Intl.DateTimeFormat(undefined, { weekday }).format(new Date(2023, 0, 1 + d)); // Jan 1 2023 was a Sunday
+const hourWord = (h: number) => new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).format(new Date(2023, 0, 1, h % 24));
+
+export interface PrimeHour { day: number | null; hour: number | null; tz: string }
+
+/** From GET /api/creators/me. The columns may be missing on an older server. */
+export function primeHourOf(creator: any): PrimeHour {
+  let tz = 'UTC';
+  try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch {}
+  const d = creator?.primeHourDow ?? creator?.doubleImpactDay ?? null;
+  const h = creator?.primeHourStart ?? creator?.doubleImpactHour ?? null;
+  return { day: typeof d === 'number' ? d : null, hour: typeof h === 'number' ? h : null, tz: creator?.primeHourTz || tz };
+}
+export const primeHourLabel = (p: PrimeHour) => (p.day != null && p.hour != null ? `${day(p.day, 'short')} ${hourWord(p.hour)}` : 'Off');
+
 /**
- * DoubleImpactSetting — the creator picks ONE hour a week when a Plus
- * member's gift counts double on her goal bar. Score only: no Threads are
- * minted, no extra dollars are paid, so the setting can never move money.
- *
- * PUT /api/creators/me/double-impact { day: 0-6|null, hour: 0-23|null, tz }
+ * One hour a week when a Plus member's gift counts double on the goal bar.
+ * Score only: it never moves money.
  */
-import { useEffect, useState } from 'react';
-import { Check, Loader2, Zap } from 'lucide-react';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function hourLabel(h: number): string {
-  const suffix = h < 12 ? 'am' : 'pm';
-  const base = h % 12 === 0 ? 12 : h % 12;
-  return `${base}${suffix}`;
-}
-
-function deviceTz(): string {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
-}
-
-export default function DoubleImpactSetting() {
-  const [day, setDay] = useState<number | null>(null);
-  const [hour, setHour] = useState<number | null>(null);
-  const [tz, setTz] = useState<string>(deviceTz());
+export default function DoubleImpactSetting({ value, onChange }: { value: PrimeHour; onChange: (v: PrimeHour) => void }) {
+  const id = useId();
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
-  useEffect(() => {
-    const token = localStorage.getItem('token');
-    if (!token) return;
-    let cancelled = false;
-    fetch(`${API_URL}/api/creators/me`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        const c = d?.creator;
-        if (cancelled || !c) return;
-        // Columns land with the Plus migration — read them defensively.
-        const dow = c.primeHourDow ?? c.doubleImpactDay ?? null;
-        const hr = c.primeHourStart ?? c.doubleImpactHour ?? null;
-        if (typeof dow === 'number') setDay(dow);
-        if (typeof hr === 'number') setHour(hr);
-        if (typeof c.primeHourTz === 'string' && c.primeHourTz) setTz(c.primeHourTz);
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, []);
-
-  async function save(nextDay: number | null, nextHour: number | null) {
-    setDay(nextDay);
-    setHour(nextHour);
-    const token = localStorage.getItem('token');
-    if (!token) return;
+  async function save(d: number | null, h: number | null) {
+    const before = value;
+    onChange({ ...value, day: d, hour: h });
     setState('saving');
     try {
-      const res = await fetch(`${API_URL}/api/creators/me/double-impact`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ day: nextDay, hour: nextHour, tz }),
-      });
-      setState(res.ok ? 'saved' : 'error');
+      await apiFetch('/api/creators/me/double-impact', { method: 'PUT', body: JSON.stringify({ day: d, hour: h, tz: value.tz }) });
+      setState('saved');
     } catch {
+      onChange(before); // never show an hour that isn't set
       setState('error');
     }
   }
 
-  const set = day != null && hour != null;
-
   return (
-    <section aria-label="Double Impact Hour" className="relative overflow-hidden rounded-4xl border border-white/[0.08] bg-white/[0.03] p-4">
-      <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-accent-amber/50 to-transparent" aria-hidden />
-      <div className="flex items-center gap-2">
-        <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-accent-amber/25 bg-accent-amber/10">
-          <Zap className="h-4 w-4 text-accent-amber" />
-        </span>
-        <div className="min-w-0">
-          <h3 className="font-display text-[17px] font-extrabold leading-tight text-white">Double Impact Hour</h3>
-          <p className="text-[11px] text-tertiary">Plus members&rsquo; gifts count &times;2 on your goal bar during this hour.</p>
-        </div>
+    <div>
+      <p className="text-body text-secondary">One hour a week when gifts from Plus members count twice on your goal bar. What you earn stays the same.</p>
+      <div role="group" aria-label="Day" className="mt-4 grid grid-cols-7 gap-1">
+        {Array.from({ length: 7 }, (_, i) => {
+          const on = value.day === i;
+          return (
+            <button key={i} type="button" aria-pressed={on} aria-label={day(i, 'long')} disabled={state === 'saving'}
+              onClick={() => save(on ? null : i, on ? null : value.hour ?? 21)}
+              className={`min-h-[48px] rounded-[14px] text-body font-medium active:opacity-60 ${on ? 'bg-[rgb(var(--fg))] text-ground' : 'bg-ink-800'}`}>
+              {day(i, 'short')}
+            </button>
+          );
+        })}
       </div>
-
-      <div className="mt-3 flex flex-wrap gap-1.5">
-        {DAYS.map((d, i) => (
-          <button
-            key={d}
-            onClick={() => save(day === i ? null : i, day === i ? null : (hour ?? 21))}
-            aria-pressed={day === i}
-            className={`min-h-[44px] rounded-full border px-3 text-[13px] font-bold transition-colors ${
-              day === i
-                ? 'border-accent-amber/45 bg-accent-amber/15 text-accent-amber'
-                : 'border-white/10 bg-white/[0.05] text-secondary hover:text-white'
-            }`}
-          >
-            {d}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-2.5">
-        <label htmlFor="di-hour" className="text-[11px] font-semibold uppercase tracking-[0.22em] text-tertiary">
-          Hour
-        </label>
-        <select
-          id="di-hour"
-          value={hour ?? ''}
-          onChange={(e) => save(day ?? new Date().getDay(), e.target.value === '' ? null : Number(e.target.value))}
-          className="mt-1.5 w-full min-h-[48px] rounded-2xl border border-white/10 bg-white/[0.05] px-4 text-sm text-white focus:border-accent-amber/40 focus:outline-none"
-        >
-          <option value="">No hour set</option>
-          {Array.from({ length: 24 }, (_, h) => (
-            <option key={h} value={h}>{`${hourLabel(h)} – ${hourLabel((h + 1) % 24)}`}</option>
-          ))}
-        </select>
-      </div>
-
-      <p className="mt-2 flex items-center gap-1.5 text-[11px] text-tertiary">
-        {state === 'saving' && <Loader2 className="h-3 w-3 animate-spin" />}
-        {state === 'saved' && <Check className="h-3 w-3 text-accent-green" />}
-        {state === 'error'
-          ? "Couldn't save that hour — try again."
-          : set
-            ? `${DAYS[day!]} ${hourLabel(hour!)}–${hourLabel((hour! + 1) % 24)} · ${tz}`
-            : `No hour set · ${tz}`}
+      <label htmlFor={id} className="t-name block pb-2 pt-5">Hour</label>
+      <select id={id} value={value.hour ?? ''} disabled={state === 'saving'} className="input-field !bg-ink-800"
+        onChange={(e) => (e.target.value === '' ? save(null, null) : save(value.day ?? new Date().getDay(), Number(e.target.value)))}>
+        <option value="">Off</option>
+        {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{`${hourWord(h)} to ${hourWord(h + 1)}`}</option>)}
+      </select>
+      <p role="status" className={`min-h-[36px] pt-3 text-body ${state === 'error' ? 'text-live' : 'text-secondary'}`}>
+        {state === 'error' ? "That didn't save. Try again." : state === 'saving' ? 'Saving' : state === 'saved' ? 'Saved' : value.hour != null ? `Times are in ${value.tz.replace(/_/g, ' ')}.` : ''}
       </p>
-    </section>
+    </div>
   );
 }

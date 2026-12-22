@@ -1,13 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Crown, Star, Sparkles, Check, Loader2, Users, Shuffle, UserCheck, Send, UserPlus, Search } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
+import { Face } from '@/components/ui/Face';
 import { apiFetch } from '@/utils/api';
 
-const TIER_STYLE: Record<string, { icon: any; color: string; bg: string }> = {
-  SUPPORTER: { icon: Star, color: 'text-brand-400', bg: 'bg-brand-500/20' },
-  VIP: { icon: Crown, color: 'text-violet-400', bg: 'bg-violet-500/20' },
-  INNER_CIRCLE: { icon: Sparkles, color: 'text-amber-400', bg: 'bg-amber-500/20' },
-};
+const TIER: Record<string, string> = { SUPPORTER: 'Supporter', VIP: 'VIP', INNER_CIRCLE: 'Inner Circle' };
+const MODES = [['manual', 'I pick'], ['weighted', 'Most active'], ['randomized', 'Random']] as const;
 
 interface SuiteCandidateListProps {
   streamId: string;
@@ -15,30 +12,25 @@ interface SuiteCandidateListProps {
   onInvitesSent: (userIds: string[]) => void;
 }
 
+/** Choose who comes on camera: members from the list, or anyone by name. */
 export function SuiteCandidateList({ streamId, maxGuests, onInvitesSent }: SuiteCandidateListProps) {
   const [candidates, setCandidates] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [sending, setSending] = useState(false);
-  const [selectionMode, setSelectionMode] = useState<'manual' | 'weighted' | 'randomized'>('manual');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [mode, setMode] = useState<(typeof MODES)[number][0]>('manual');
 
   useEffect(() => {
-    loadCandidates();
+    let live = true;
+    apiFetch(`/api/streams/${streamId}/suite/candidates`)
+      .then((d) => { if (live) { setCandidates(d.candidates || []); setState('ready'); } })
+      .catch(() => { if (live) setState('failed'); });
+    return () => { live = false; };
   }, [streamId]);
 
-  async function loadCandidates() {
-    setLoading(true);
-    try {
-      const data = await apiFetch(`/api/streams/${streamId}/suite/candidates`);
-      setCandidates(data.candidates || []);
-    } catch {
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  function toggleCandidate(userId: string) {
-    setSelected(prev => {
+  function toggle(userId: string) {
+    setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(userId)) next.delete(userId);
       else if (next.size < maxGuests) next.add(userId);
@@ -46,325 +38,142 @@ export function SuiteCandidateList({ streamId, maxGuests, onInvitesSent }: Suite
     });
   }
 
-  async function handleAutoSelect() {
-    setSending(true);
+  async function choose() {
+    setBusy(true); setError('');
     try {
-      const data = await apiFetch(`/api/streams/${streamId}/suite/select`, {
-        method: 'POST',
-        body: JSON.stringify({ mode: selectionMode, count: maxGuests }),
-      });
-      const ids = (data.selected || []).map((u: any) => u.id);
-      setSelected(new Set(ids));
+      const d = await apiFetch(`/api/streams/${streamId}/suite/select`, { method: 'POST', body: JSON.stringify({ mode, count: maxGuests }) });
+      setSelected(new Set((d.selected || []).map((u: any) => u.id)));
     } catch (err: any) {
-      alert(err.message || 'Selection failed');
-    } finally {
-      setSending(false);
-    }
+      setError(err.message || "Couldn't choose. Try again.");
+    } finally { setBusy(false); }
   }
 
-  async function handleSendInvites() {
-    if (selected.size === 0) return;
-    setSending(true);
+  async function send() {
+    if (!selected.size) return;
+    setBusy(true); setError('');
     try {
-      await apiFetch(`/api/streams/${streamId}/suite/invite`, {
-        method: 'POST',
-        body: JSON.stringify({ userIds: Array.from(selected) }),
-      });
-      onInvitesSent(Array.from(selected));
+      const userIds = Array.from(selected);
+      await apiFetch(`/api/streams/${streamId}/suite/invite`, { method: 'POST', body: JSON.stringify({ userIds }) });
+      onInvitesSent(userIds);
     } catch (err: any) {
-      alert(err.message || 'Failed to send invites');
-    } finally {
-      setSending(false);
-    }
-  }
-
-  if (loading) {
-    return (
-      <div className="py-8 flex justify-center">
-        <Loader2 className="w-5 h-5 text-violet-400 animate-spin" />
-      </div>
-    );
+      setError(err.message || "Invites didn't send. Try again.");
+    } finally { setBusy(false); }
   }
 
   return (
-    <div className="space-y-3">
-      {/* Header */}
-      <div className="flex items-center justify-between">
+    <div className="space-y-4">
+      {/* An invite by name goes out at once. DO NOT auto-join the host here: that
+          hides this list and caps the show at one guest. */}
+      <InviteByName streamId={streamId} />
+
+      {state === 'failed' && <p className="text-body text-secondary">Can&apos;t load your members right now. You can still invite by name.</p>}
+      {state === 'ready' && candidates.length === 0 && <p className="text-body text-secondary">No members yet. Invite someone by name.</p>}
+      {candidates.length > 0 && (
         <div>
-          <h3 className="text-white text-sm font-bold">Select Suite Guests</h3>
-          <p className="text-tertiary text-[11px]">
-            {candidates.length} eligible fans — select up to {maxGuests}
-          </p>
-        </div>
-        <div className="flex items-center gap-1 text-[11px]">
-          <span className="text-decorative mr-1">Mode:</span>
-          {(['manual', 'weighted', 'randomized'] as const).map(mode => (
-            <button
-              key={mode}
-              onClick={() => setSelectionMode(mode)}
-              className={`px-2 py-0.5 rounded text-[11px] font-medium transition-colors ${
-                selectionMode === mode
-                  ? 'bg-violet-500/30 text-violet-300 border border-violet-500/30'
-                  : 'bg-white/5 text-decorative border border-white/5'
-              }`}
-            >
-              {mode === 'manual' ? 'Pick' : mode === 'weighted' ? 'Weighted' : 'Random'}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Auto-select button for non-manual modes */}
-      {selectionMode !== 'manual' && (
-        <motion.button
-          whileTap={{ scale: 0.97 }}
-          onClick={handleAutoSelect}
-          disabled={sending}
-          className="w-full py-2 rounded-lg bg-violet-500/20 border border-violet-500/30 text-violet-300 text-xs font-bold flex items-center justify-center gap-2 disabled:opacity-50"
-        >
-          <Shuffle className="w-3.5 h-3.5" />
-          {selectionMode === 'weighted' ? 'Run Weighted Selection' : 'Run Featured Fan Selection'}
-        </motion.button>
-      )}
-
-      {/* Direct invite by username — invite sent immediately. DO NOT auto-join
-          the host here; doing so hides the candidate list and caps the streamer
-          at one guest. Streamer invites all desired guests (multi-select or
-          multiple direct invites) and then clicks "Join Suite as Host" manually
-          from the Suite Active panel. */}
-      <DirectInviteInput streamId={streamId} onInvited={() => {
-        // Invite already committed server-side by DirectInviteInput. No state
-        // change needed here — the input itself shows "Invited" on that row.
-      }} />
-
-      {/* Candidate list */}
-      {candidates.length === 0 ? (
-        <div className="py-6 text-center">
-          <Users className="w-8 h-8 text-white/10 mx-auto mb-2" />
-          <p className="text-decorative text-xs">No eligible subscribers yet</p>
-          <p className="text-white/20 text-[11px] mt-1">Use direct invite above, or subscribers will appear here</p>
-        </div>
-      ) : (
-        <div className="space-y-1.5 max-h-[300px] overflow-y-auto">
-          {candidates.map((c: any) => {
-            const tier = TIER_STYLE[c.tierName] || TIER_STYLE.SUPPORTER;
-            const TierIcon = tier.icon;
-            const isSelected = selected.has(c.userId);
-
-            return (
-              <motion.button
-                key={c.userId}
-                whileTap={{ scale: 0.98 }}
-                onClick={() => selectionMode === 'manual' && toggleCandidate(c.userId)}
-                className={`w-full flex items-center gap-3 p-3 rounded-xl transition-all ${
-                  isSelected
-                    ? 'bg-violet-500/15 border border-violet-500/30'
-                    : 'bg-white/[0.03] border border-white/[0.04] hover:bg-white/[0.06]'
-                }`}
-              >
-                {/* Avatar */}
-                <div className="relative">
-                  <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10">
-                    {c.user?.avatarUrl ? (
-                      <img src={c.user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-sm font-bold text-tertiary">
-                        {(c.user?.displayName || '?').charAt(0)}
-                      </div>
-                    )}
-                  </div>
-                  {isSelected && (
-                    <div className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-violet-500 flex items-center justify-center">
-                      <Check className="w-2.5 h-2.5 text-white" />
-                    </div>
-                  )}
-                </div>
-
-                {/* Info */}
-                <div className="flex-1 text-left min-w-0">
-                  <p className="text-white text-xs font-semibold truncate">{c.user?.displayName}</p>
-                  <p className="text-decorative text-[11px]">@{c.user?.username}</p>
-                </div>
-
-                {/* Tier badge */}
-                <div className={`flex items-center gap-1 px-2 py-0.5 rounded-full ${tier.bg}`}>
-                  <TierIcon className={`w-3 h-3 ${tier.color}`} />
-                  <span className={`text-[11px] font-bold ${tier.color}`}>{c.tierName.replace('_', ' ')}</span>
-                </div>
-
-                {/* Weight score */}
-                <div className="text-right">
-                  <p className="text-white/20 text-[11px]">Score</p>
-                  <p className="text-tertiary text-xs font-bold">{Math.round(c.weightScore)}</p>
-                </div>
-              </motion.button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Send invites button */}
-      {selected.size > 0 && (
-        <motion.button
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          whileTap={{ scale: 0.97 }}
-          onClick={handleSendInvites}
-          disabled={sending}
-          className="w-full py-3 rounded-xl bg-gradient-to-r from-violet-500 to-brand-500 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-lg shadow-violet-500/30 disabled:opacity-50"
-        >
-          {sending ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
-          ) : (
-            <>
-              <Send className="w-4 h-4" />
-              Send Invites ({selected.size}/{maxGuests})
-            </>
+          <h3 className="t-name">Your members</h3>
+          <p className="text-body text-secondary">Choose up to {maxGuests}.</p>
+          <div role="group" aria-label="How to choose" className="mt-3 flex flex-wrap gap-2">
+            {MODES.map(([m, label]) => (
+              <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+                className={`min-h-[44px] rounded-full px-4 text-body font-medium active:opacity-60 ${mode === m ? 'bg-[rgb(var(--fg))] text-ground' : 'bg-ink-800'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {mode !== 'manual' && (
+            <button type="button" onClick={choose} aria-busy={busy || undefined} className="q-btn q-btn-quiet mt-3 w-full">Choose for me</button>
           )}
-        </motion.button>
+          <div className="mt-2">
+            {candidates.map((c) => {
+              const on = selected.has(c.userId);
+              return (
+                <button key={c.userId} type="button" aria-pressed={on} disabled={mode !== 'manual'} onClick={() => toggle(c.userId)}
+                  className="flex min-h-[64px] w-full items-center gap-3 border-t border-hairline py-2 text-left first:border-t-0 active:opacity-60">
+                  <Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} />
+                  <span className="min-w-0 flex-1">
+                    <span className="t-name block truncate">{c.user?.displayName}</span>
+                    <span className="block truncate text-body text-secondary">{TIER[c.tierName] ?? 'Member'}</span>
+                  </span>
+                  <span aria-hidden className={`flex h-7 w-7 flex-none items-center justify-center rounded-full ${on ? 'bg-[rgb(var(--fg))] text-ground' : 'bg-ink-800'}`}>
+                    {on && <Check className="h-4 w-4" strokeWidth={2.6} />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {error && <p role="alert" className="text-body text-live">{error}</p>}
+      {selected.size > 0 && (
+        <button type="button" onClick={send} aria-busy={busy || undefined} className="q-btn q-btn-gold q-btn-lg w-full">
+          {busy ? 'Sending' : selected.size === 1 ? 'Send 1 invite' : `Send ${selected.size} invites`}
+        </button>
       )}
     </div>
   );
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+interface Person { id: string; username: string; displayName: string; avatarUrl?: string | null }
 
-interface SearchUser {
-  id: string;
-  username: string;
-  displayName: string;
-  avatarUrl?: string | null;
-}
-
-/** Search-as-you-type invite — searches users and invites directly */
-function DirectInviteInput({ streamId, onInvited }: { streamId: string; onInvited: (userId: string) => void }) {
+/** Search as you type; Invite sends straight away. */
+function InviteByName({ streamId }: { streamId: string }) {
+  const id = useId();
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<SearchUser[]>([]);
-  const [searching, setSearching] = useState(false);
+  const [results, setResults] = useState<Person[] | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [invited, setInvited] = useState<Set<string>>(new Set());
-  const [showResults, setShowResults] = useState(false);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [error, setError] = useState('');
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const asked = useRef('');
+  useEffect(() => () => clearTimeout(timer.current), []);
 
-  function handleSearch(value: string) {
+  function search(value: string) {
     setQuery(value);
-    setShowResults(true);
-
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-
-    const cleaned = value.trim().replace('@', '');
-    if (cleaned.length < 2) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
-
-    setSearching(true);
-    debounceRef.current = setTimeout(async () => {
+    setError('');
+    clearTimeout(timer.current);
+    const q = value.trim().replace('@', '');
+    asked.current = q;
+    if (q.length < 2) { setResults(null); return; }
+    timer.current = setTimeout(async () => {
       try {
-        const res = await fetch(`${API_URL}/api/search?q=${encodeURIComponent(cleaned)}`);
-        const data = await res.json();
-        setResults((data.users || []).slice(0, 8));
+        const d = await apiFetch<{ users: Person[] }>(`/api/search?q=${encodeURIComponent(q)}`);
+        if (asked.current === q) setResults((d.users || []).slice(0, 8));
       } catch {
-        setResults([]);
-      } finally {
-        setSearching(false);
+        if (asked.current === q) { setResults(null); setError("Search isn't working right now."); }
       }
     }, 300);
   }
 
-  async function handleInvite(user: SearchUser) {
-    if (sending || invited.has(user.id)) return;
-    setSending(user.id);
+  async function invite(p: Person) {
+    if (sending || invited.has(p.id)) return;
+    setSending(p.id); setError('');
     try {
-      await apiFetch(`/api/streams/${streamId}/suite/invite-by-username`, {
-        method: 'POST',
-        body: JSON.stringify({ username: user.username }),
-      });
-      setInvited(prev => new Set([...prev, user.id]));
-      onInvited(user.id);
+      await apiFetch(`/api/streams/${streamId}/suite/invite-by-username`, { method: 'POST', body: JSON.stringify({ username: p.username }) });
+      setInvited((s) => new Set([...s, p.id]));
     } catch (err: any) {
-      alert(err.message || 'Failed to invite');
-    } finally {
-      setSending(null);
-    }
+      setError(err.message || "The invite didn't send. Try again.");
+    } finally { setSending(null); }
   }
 
-  // Need useRef for debounce
-  const inputRef = useRef<HTMLInputElement>(null);
-
   return (
-    <div className="bg-white/[0.03] rounded-xl p-3 border border-white/5 relative">
-      <div className="flex items-center gap-2 mb-2">
-        <UserPlus className="w-3.5 h-3.5 text-violet-400" />
-        <span className="text-tertiary text-[11px] font-bold uppercase tracking-wider">Invite by Name</span>
-      </div>
-      <div className="relative">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/20 pointer-events-none" />
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onChange={(e) => handleSearch(e.target.value)}
-          onFocus={() => query.trim().length >= 2 && setShowResults(true)}
-          onBlur={() => setTimeout(() => setShowResults(false), 200)}
-          placeholder="Search by name or @username..."
-          className="w-full pl-8 pr-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-xs placeholder-white/20 focus:outline-none focus:ring-1 focus:ring-violet-500/50"
-        />
-        {searching && (
-          <Loader2 className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-violet-400 animate-spin" />
-        )}
-      </div>
-
-      {/* Search results dropdown */}
-      {showResults && query.trim().length >= 2 && (
-        <div className="mt-1.5 rounded-lg bg-surface-dark border border-white/10 overflow-hidden max-h-[240px] overflow-y-auto shadow-xl">
-          {results.length === 0 && !searching && (
-            <div className="px-3 py-4 text-center">
-              <p className="text-decorative text-[11px]">No users found for "{query.trim()}"</p>
-            </div>
-          )}
-          {results.map(user => {
-            const isInvited = invited.has(user.id);
-            const isSending = sending === user.id;
-            return (
-              <div
-                key={user.id}
-                className="flex items-center gap-3 px-3 py-2.5 hover:bg-white/5 transition-colors cursor-pointer border-b border-white/[0.04] last:border-b-0"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => !isInvited && handleInvite(user)}
-              >
-                <div className="w-8 h-8 rounded-full overflow-hidden bg-white/10 flex-shrink-0">
-                  {user.avatarUrl ? (
-                    <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <div className="w-full h-full flex items-center justify-center text-[11px] font-bold text-tertiary">
-                      {user.displayName.charAt(0)}
-                    </div>
-                  )}
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-white text-xs font-semibold truncate">{user.displayName}</p>
-                  <p className="text-decorative text-[11px]">@{user.username}</p>
-                </div>
-                {isInvited ? (
-                  <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 text-[11px] font-bold">
-                    <Check className="w-3 h-3" /> Invited
-                  </span>
-                ) : (
-                  <motion.button
-                    whileTap={{ scale: 0.9 }}
-                    disabled={isSending}
-                    className="px-2.5 py-1 rounded-full bg-violet-500/20 border border-violet-500/30 text-violet-300 text-[11px] font-bold disabled:opacity-40 flex items-center gap-1"
-                  >
-                    {isSending ? <Loader2 className="w-3 h-3 animate-spin" /> : <><Send className="w-3 h-3" /> Invite</>}
-                  </motion.button>
-                )}
-              </div>
-            );
-          })}
+    <div>
+      <label htmlFor={id} className="t-name block pb-2">Invite by name</label>
+      <input id={id} value={query} onChange={(e) => search(e.target.value)} placeholder="Name or username" autoComplete="off" autoCapitalize="none"
+        aria-describedby={error ? `${id}-e` : undefined} className="input-field !bg-ink-800" />
+      {error && <p id={`${id}-e`} role="alert" className="pt-2 text-body text-live">{error}</p>}
+      {results && results.length === 0 && <p className="pt-3 text-body text-secondary">Nobody by that name.</p>}
+      {results?.map((p) => (
+        <div key={p.id} className="flex min-h-[64px] items-center gap-3 border-b border-hairline py-2">
+          <Face name={p.displayName} src={p.avatarUrl} />
+          <span className="min-w-0 flex-1">
+            <span className="t-name block truncate">{p.displayName}</span>
+            <span className="block truncate text-body text-secondary">{p.username}</span>
+          </span>
+          <button type="button" onClick={() => invite(p)} disabled={invited.has(p.id)} aria-busy={sending === p.id || undefined} className="q-btn q-btn-sm q-btn-quiet">
+            {invited.has(p.id) ? 'Invited' : 'Invite'}
+          </button>
         </div>
-      )}
+      ))}
     </div>
   );
 }
