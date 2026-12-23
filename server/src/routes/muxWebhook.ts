@@ -9,7 +9,7 @@ import { applyCreatorBoost } from './growth';
 import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
-import { liveAlertData } from '../services/liveAlerts';
+import { liveAlertData, SAME_LIVE_MS } from '../services/liveAlerts';
 
 export const muxWebhookRouter = Router();
 
@@ -92,6 +92,13 @@ async function processEvent(event: any) {
       // Broadcast has started — update stream status to LIVE
       const muxStreamId = data?.id;
       if (muxStreamId) {
+        // Back within the half hour is the same live going on: it has not
+        // ended. Left in place, that old end would make a later message about
+        // this live look like a new one.
+        await prisma.stream.updateMany({
+          where: { muxStreamId, endedAt: { gt: new Date(Date.now() - SAME_LIVE_MS) } },
+          data: { endedAt: null },
+        });
         await prisma.stream.updateMany({
           where: { muxStreamId },
           data: {

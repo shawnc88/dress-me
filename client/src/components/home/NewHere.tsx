@@ -34,9 +34,9 @@ interface NewHereProps {
 export function NewHere({ people, followed, onToggle }: NewHereProps) {
   if (!people.length) return null;
   return (
-    <section aria-labelledby="new-here" className="pb-4 pt-2">
+    <section aria-labelledby="new-here" className="pb-2 pt-2">
       <h2 id="new-here" className="t-name text-primary">New here</h2>
-      <ul data-pager-exempt-x className="scrollbar-hide -mx-4 mt-3 flex gap-3 overflow-x-auto overflow-y-hidden px-4" style={{ touchAction: 'pan-x pan-y' }}>
+      <ul data-pager-exempt-x className="scrollbar-hide-touch -mx-4 mt-3 flex gap-3 overflow-x-auto overflow-y-hidden px-4 pb-2" style={{ touchAction: 'pan-x pan-y' }}>
         {people.map((p) => {
           const on = !!followed[p.creatorId];
           return (

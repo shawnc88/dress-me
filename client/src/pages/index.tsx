@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion';
 import { ClipApron, ClipMoreSheet, Note, SoundButton, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
 import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
+import { FOLLOWED_EVENT } from '@/lib/bannerQueue';
 import { NewHere, useNewcomers } from '@/components/home/NewHere';
 import { NextShowStrip } from '@/components/home/NextShowStrip';
 import { Stage } from '@/components/stage/Stage';
@@ -202,6 +203,15 @@ export default function Home() {
         setFollowedHere(d.following);
       })
       .catch(() => {});
+  }, []);
+  // Followed on the drop-down card, over this screen.
+  useEffect(() => {
+    const onFollowed = (e: Event) => {
+      const id = (e as CustomEvent<{ creatorId: string }>).detail.creatorId;
+      setFollowed((prev) => ({ ...prev, [id]: true }));
+    };
+    window.addEventListener(FOLLOWED_EVENT, onFollowed);
+    return () => window.removeEventListener(FOLLOWED_EVENT, onFollowed);
   }, []);
   const toggleFollow = useCallback((creatorId: string) => {
     if (!localStorage.getItem('token')) { goSignIn(); return; }

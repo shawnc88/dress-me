@@ -10,6 +10,13 @@ const h = vi.hoisted(() => ({ emits: [] as { room: string; row: any }[], push: v
 vi.mock('../../server/src/index', () => ({
   io: { to: (room: string) => ({ emit: (_: string, row: any) => h.emits.push({ room, row }) }) },
 }));
+// Not through index.ts for these: asked for twice at once, vitest hands out the
+// real one, which starts a server.
+vi.mock('../../server/src/services/notifications', async (original) => ({
+  ...(await original<any>()),
+  emitNotifications: (rows: any[]) => { for (const row of rows) h.emits.push({ room: `user:${row.userId}`, row }); },
+  deliverNotification: (row: any) => { void h.push(row.userId, row); h.emits.push({ room: `user:${row.userId}`, row }); },
+}));
 // Other test files share this database: only the people made here have phones.
 vi.mock('../../server/src/services/pushNotifications', async (original) => {
   const real = await original<any>();

@@ -10,6 +10,12 @@ const h = vi.hoisted(() => ({
 vi.mock('../../server/src/index', () => ({
   io: { to: (room: string) => ({ emit: (event: string, row: any) => h.emits.push({ room, event, row }) }) },
 }));
+// Not through index.ts for these: asked for twice at once, vitest hands out the
+// real one, which starts a server.
+vi.mock('../../server/src/services/notifications', async (original) => ({
+  ...(await original<any>()),
+  emitNotifications: (rows: any[]) => { for (const row of rows) h.emits.push({ room: `user:${row.userId}`, event: 'notification:new', row }); },
+}));
 vi.mock('../../server/src/services/pushNotifications', () => ({
   sendPushToUser: h.push,
   ringUser: h.push,
@@ -41,7 +47,7 @@ vi.mock('../../server/src/utils/prisma', () => {
     create: async ({ data }: any) => told(data),
     createManyAndReturn: async ({ data }: any) => data.map(told),
     updateMany: async ({ where, data }: any) =>
-      h.db.deliveries.filter((d: any) => where.id.in.includes(d.id)).forEach((d: any) => { d.type = d.notificationType = data.notificationType; }),
+      h.db.deliveries.filter((d: any) => where.id === d.id).forEach((d: any) => { d.type = d.notificationType = data.notificationType; }),
   };
   const add = (data: any) => {
     const row = { id: `n${h.db.rows.length}`, at: Date.now(), ...data };
@@ -72,7 +78,10 @@ vi.mock('../../server/src/utils/prisma', () => {
       findMany: async ({ where }: any) =>
         h.db.rows.filter((r: any) => r.type === where.type && inList(where)(r) && aboutRoom(where)(r) && after(where)(r)),
     },
-    stream: { findMany: async () => h.db.upcoming, findUnique: async () => ({ endedAt: h.db.endedAt }), findFirst: async () => h.db.earlier },
+    stream: {
+      findMany: async ({ where }: any) => (where.status === 'SCHEDULED' ? h.db.upcoming : h.db.earlier),
+      findUnique: async () => ({ endedAt: h.db.endedAt, streamType: 'PUBLIC' }),
+    },
     fanSubscription: { findUnique: async () => h.db.sub },
   };
   return { prisma };
@@ -89,8 +98,8 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 beforeEach(() => {
   h.db = {
-    creator: { userId: 'maya', user: { hiddenFromPublic: false, username: 'maya', displayName: 'Maya', avatarUrl: 'https://x.test/a.jpg' } },
-    follows: ['fan'], rsvps: [], devices: ['fan', 'guest', 'owner', 'maya'], people: [], earlier: { id: 'before' }, blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
+    creator: { userId: 'maya', user: { hiddenFromPublic: false, deletedAt: null, username: 'maya', displayName: 'Maya', avatarUrl: 'https://x.test/a.jpg' } },
+    follows: ['fan'], rsvps: [], devices: ['fan', 'guest', 'owner', 'maya'], people: [], earlier: [{ status: 'ENDED', startedAt: new Date(0), endedAt: new Date(1) }], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
   };
   h.emits.length = 0;
   h.night = false;

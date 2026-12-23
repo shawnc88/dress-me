@@ -44,6 +44,9 @@ export function liveCardOf(n: Notif): LiveCard | null {
   return { streamId: d.streamId, name, title: d.streamTitle || '', avatarUrl, channel, first: d.firstLive === true, followId };
 }
 
+/** Said on the window when the card's Follow has saved, so the screen behind it shows it too. */
+export const FOLLOWED_EVENT = 'bwm:followed';
+
 /** What a screen reader says for a live card. */
 export function spokenLive(card: LiveCard): string {
   return card.first

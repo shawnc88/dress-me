@@ -17,6 +17,12 @@ const h = vi.hoisted(() => ({
 vi.mock('../../server/src/index', () => ({
   io: { to: (room: string) => ({ emit: (_: string, row: any) => h.emits.push({ room, row }) }) },
 }));
+// Not through index.ts for these: asked for twice at once, vitest hands out the
+// real one, which starts a server.
+vi.mock('../../server/src/services/notifications', async (original) => ({
+  ...(await original<any>()),
+  emitNotifications: (rows: any[]) => { for (const row of rows) h.emits.push({ room: `user:${row.userId}`, row }); },
+}));
 // Nothing leaves this machine: which phones exist is real, ringing them is not.
 vi.mock('../../server/src/services/pushNotifications', async (original) => {
   const real = await original<any>();
@@ -26,6 +32,7 @@ vi.mock('../../server/src/services/pushNotifications', async (original) => {
     peopleWithPush: async (ids?: string[]) => new Set([...(await real.peopleWithPush(ids))].filter((id: any) => id.startsWith('ev_'))),
   };
 });
+vi.mock('../../server/src/services/ownerAlerts', () => ({ alertOwners: async () => {} })); // has its own test
 vi.mock('../../server/src/services/email', () => ({ sendOwnerEmail: vi.fn(async () => {}), sendModerationAlert: vi.fn(async () => {}) }));
 vi.mock('../../server/src/services/liveAlerts', async (original) => ({ ...(await original<any>()), lateAtNight: () => h.night }));
 // Other test files share the database: the public is only the people made here.
@@ -77,6 +84,8 @@ describe.skipIf(!isLocal)('a live is news for everyone (database)', async () => 
   };
   const show = (creatorId: string, over: Record<string, any> = {}) =>
     prisma.stream.create({ data: { creatorId, title: 'Evening set', status: 'LIVE', startedAt: new Date(), ...over } });
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+  const over = (streamId: string, minutesAgo = 0) => prisma.stream.update({ where: { id: streamId }, data: { status: 'ENDED', endedAt: ago(minutesAgo) } });
   /** On air with an earlier show behind them, so this is not a first. */
   const seasoned = async () => {
     const c = await creator();
@@ -143,8 +152,8 @@ describe.skipIf(!isLocal)('a live is news for everyone (database)', async () => 
         await notifyCreatorLive(c.id, 'Maya', 'Evening set', s);
         return rings(someone)[0].title;
       };
-      expect(await back(45)).toBe('Maya just went live');
-      expect(await back(3)).toBe('Maya just went live');
+      expect(await back(45)).toBe('Maya is live now');
+      expect(await back(3)).toBe('Maya is live now');
     });
 
     it('is not taken by a show that never went on air, and is not given to the second show', async () => {
@@ -152,11 +161,46 @@ describe.skipIf(!isLocal)('a live is news for everyone (database)', async () => 
       await show(c.id, { status: 'SCHEDULED', startedAt: null, scheduledFor: new Date(Date.now() + HOUR) });
       await show(c.id, { status: 'ENDED', startedAt: null, endedAt: new Date() });
       const guest = await person();
-      await goLive(c.id);
+      const s = await goLive(c.id);
       expect(rings(guest)[0]).toMatchObject(FIRST);
       await age(guest, 7 * HOUR);
+      await prisma.stream.update({ where: { id: s }, data: { status: 'ENDED', startedAt: ago(7 * 60), endedAt: ago(6 * 60) } });
       await goLive(c.id);
-      expect(rings(guest)[1].title).toBe('Maya just went live');
+      expect(rings(guest)[1].title).toBe('Maya is live now');
+    });
+
+    it('goes on in a new show started right after a crash, for whoever has not heard it', async () => {
+      const c = await creator();
+      const told = await person();
+      const first = await goLive(c.id);
+      await prisma.stream.update({ where: { id: first }, data: { startedAt: ago(20) } });
+      await over(first, 5);
+      const second = await person();
+      const again = await goLive(c.id);
+      expect(rings(second)).toEqual([{ ...FIRST, url: `/stream/${again}` }]);
+      // The phone died: "ended" for that one has not come in, and they are back a third time.
+      const third = await person();
+      const last = await goLive(c.id);
+      expect(rings(third)).toEqual([{ ...FIRST, url: `/stream/${last}` }]);
+      // Nobody hears "the first time" twice: no ring, no row, and the card says it plainly.
+      expect(rings(told)).toHaveLength(1);
+      expect(await list(told)).toHaveLength(1);
+      await vi.waitFor(() => expect(h.emits.filter((e) => e.room === `user:${told}`)).toHaveLength(3));
+      expect(h.emits.filter((e) => e.room === `user:${told}`).map((e) => e.row.data.firstLive)).toEqual([true, false, false]);
+    });
+
+    it('is over half an hour after the last picture, and does not come back with a later restart', async () => {
+      const c = await creator();
+      const s = await goLive(c.id);
+      await prisma.stream.update({ where: { id: s }, data: { startedAt: ago(60) } });
+      await over(s, 31);
+      const one = await person();
+      const second = await goLive(c.id);
+      expect(rings(one)[0].title).toBe('Maya is live now');
+      await over(second);
+      const two = await person();
+      await goLive(c.id);
+      expect(rings(two)[0].title).toBe('Maya is live now');
     });
   });
 
@@ -295,6 +339,93 @@ describe.skipIf(!isLocal)('a live is news for everyone (database)', async () => 
     });
   });
 
+  describe('who may hear about this show', () => {
+    it.each(['PREMIUM', 'ELITE', 'PRIVATE'])('a %s show is told to fans and members, never to anyone else', async (streamType) => {
+      const c = await creator();
+      const [fan, going, member, gifted, lapsed, guest] = await Promise.all(Array.from({ length: 6 }, () => person()));
+      const none = await person({}, null);
+      const s = await show(c.id, { streamType, title: 'secret title' });
+      await prisma.userFollow.create({ data: { followerId: fan, creatorId: c.id } });
+      await prisma.streamRsvp.create({ data: { streamId: s.id, userId: going } });
+      const tier = await prisma.creatorTier.create({ data: { creatorId: c.id, name: 'SUPPORTER', priceCents: 499 } });
+      for (const [userId, status] of [[member, 'ACTIVE'], [lapsed, 'CANCELED']] as const) {
+        await prisma.fanSubscription.create({ data: { userId, creatorId: c.id, tierId: tier.id, status, provider: 'STRIPE' } });
+      }
+      await prisma.fanSubGrant.create({ data: { granterId: fan, recipientUserId: gifted, creatorId: c.id, tierName: 'SUPPORTER', months: 1, monthsRemaining: 1, currentPeriodEnd: new Date(Date.now() + HOUR) } });
+      await notifyCreatorLive(c.id, 'Maya', s.title, s.id);
+      expect([fan, going, member, gifted].map((id) => rings(id).length)).toEqual([1, 1, 1, 1]);
+      for (const id of [lapsed, guest, none]) {
+        expect(rings(id)).toEqual([]);
+        expect(await list(id)).toEqual([]);
+        expect(await records(id)).toEqual([]);
+      }
+      await prisma.fanSubGrant.deleteMany({ where: { creatorId: c.id } });
+    });
+
+    it('our own accounts with a phone hear only about people they follow', async () => {
+      const c = await creator();
+      const ours = [await person({ email: `x${run}@bewithme.live` }), await person({ username: `bwm.q${run}` })];
+      await goLive(c.id);
+      for (const id of ours) { expect(rings(id)).toEqual([]); expect(await list(id)).toEqual([]); }
+      await prisma.userFollow.create({ data: { followerId: ours[0], creatorId: c.id } });
+      await goLive(c.id);
+      expect(ours.map((id) => rings(id).length)).toEqual([1, 0]);
+    });
+
+    it('a deleted creator reaches nobody', async () => {
+      const c = await creator();
+      const [fan, guest] = [await person(), await person()];
+      await prisma.userFollow.create({ data: { followerId: fan, creatorId: c.id } });
+      await prisma.user.update({ where: { id: c.userId }, data: { deletedAt: new Date() } });
+      await goLive(c.id);
+      expect(h.ring).not.toHaveBeenCalled();
+      expect([...(await list(fan)), ...(await list(guest))]).toEqual([]);
+    });
+
+    it('with over 500 phones about, people in the list are not rung through the back door', async () => {
+      const c = await creator();
+      const [fan, guest] = [await person(), await person()];
+      await prisma.userFollow.create({ data: { followerId: fan, creatorId: c.id } });
+      await prisma.pushDevice.createMany({ data: Array.from({ length: 500 }, (_, i) => ({ userId: `ev_hidden_${i}`, platform: 'ios', pushToken: `tok_hidden_${run}_${i}` })) });
+      await goLive(c.id);
+      expect([fan, guest].map((id) => rings(id).length)).toEqual([1, 0]);
+      expect(await list(guest)).toHaveLength(1);
+      expect(await records(guest)).toEqual(['creator_live_in_app']);
+    });
+  });
+
+  describe('phones that do not answer', () => {
+    it('one slow phone holds up nobody, and is written down only once it answers', async () => {
+      const c = await seasoned();
+      const people = [];
+      for (let i = 0; i < 45; i++) people.push(await person());
+      let answer!: (took: boolean) => void;
+      const slow = people[0];
+      h.ring.mockImplementation((id) => (id === slow ? new Promise((r) => { answer = r; }) : Promise.resolve(true)));
+      const all = goLive(c.id);
+      await vi.waitFor(() => expect(h.ring).toHaveBeenCalledTimes(45));
+      await vi.waitFor(async () => expect(await records(people[44])).toEqual(['creator_live']));
+      expect(await records(slow)).toEqual(['creator_live_ringing']);
+      answer(false);
+      await all;
+      expect(await records(slow)).toEqual(['creator_live_in_app']);
+    });
+
+    it('a ring under way counts toward the three; one a restart cut off does not', async () => {
+      const guest = await person();
+      const ringing = (minutesAgo: number) => prisma.notificationDelivery.createMany({
+        data: ['x', 'y', 'z'].map((creatorId) => ({ userId: guest, notificationType: 'creator_live_ringing', title: 't', body: 'b', sentAt: ago(minutesAgo), data: { creatorId, streamId: creatorId, stranger: true } })),
+      });
+      await ringing(1);
+      await goLive((await seasoned()).id);
+      expect(rings(guest)).toHaveLength(0);
+      await prisma.notificationDelivery.deleteMany({ where: { userId: guest } });
+      await ringing(11);
+      await goLive((await seasoned()).id);
+      expect(rings(guest)).toHaveLength(1);
+    });
+  });
+
   it('Mux saying the same start several times is one alert, with a new event id or the same one', async () => {
     const c = await creator();
     const guest = await person();
@@ -314,6 +445,23 @@ describe.skipIf(!isLocal)('a live is news for everyone (database)', async () => 
     await new Promise((r) => setTimeout(r, 300));
     expect(rings(guest)).toEqual([{ title: FIRST.title, body: expect.stringMatching(/ is live for the first time\. Come say hi\.$/), url: `/stream/${s.id}` }]);
     expect(await list(guest)).toHaveLength(1);
+    // Said once more, 45 minutes after that drop, with no end in between: the
+    // same live, still the first. Nobody is told twice.
+    expect((await prisma.stream.findUnique({ where: { id: s.id } }))!.endedAt).toBeNull();
+    await age(guest, 0.75 * HOUR);
+    const late = await person();
+    h.emits.length = 0;
+    await say('f');
+    await vi.waitFor(() => expect(rings(late)).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(rings(late)[0].title).toBe(FIRST.title);
+    expect(h.emits.filter((e) => e.room === `user:${guest}`)).toEqual([]);
+    // After a real break it is a new live, and the old end is kept to tell.
+    await over(s.id, 45);
+    const after = await person();
+    await say('g');
+    await vi.waitFor(() => expect(rings(after)).toHaveLength(1));
+    expect(rings(after)[0].title).toMatch(/ is live now$/);
     await prisma.muxWebhookEvent.deleteMany({ where: { eventId: { startsWith: muxStreamId } } });
   });
 
@@ -349,6 +497,19 @@ describe.skipIf(!isLocal)('a live is news for everyone (database)', async () => 
       expect(people.map((p) => p.creatorId)).toEqual([newer.id, older.id, plain.id]);
       expect(Object.keys(people[0]).sort()).toEqual(['avatarUrl', 'creatorId', 'displayName', 'username']);
       expect((await newcomers(null)).map((p) => p.creatorId)).toContain(followed.id);
+    });
+
+    it('a picture is not missed behind any number of newer people without one', async () => {
+      const reader = await person();
+      const pictured = await creator({ createdAt: days(5), avatarUrl: pic });
+      const uploaded = await creator({ createdAt: days(6), avatarUrl: 'data:image/png;base64,AAAA' });
+      for (let i = 0; i < 61; i++) await creator(i % 2 ? { avatarUrl: '' } : {});
+      const people = await newcomers(reader);
+      expect(people).toHaveLength(12);
+      expect(people[0]).toMatchObject({ creatorId: pictured.id, avatarUrl: pic });
+      // An upload kept in the database is a picture too, and goes out as a link.
+      expect(people[1]).toMatchObject({ creatorId: uploaded.id, avatarUrl: expect.stringMatching(/^http.*\/avatar\?/) });
+      expect(people.slice(2).map((p) => p.avatarUrl)).toEqual(Array(10).fill(null));
     });
 
     it('is empty when there is nobody, and never more than twelve', async () => {

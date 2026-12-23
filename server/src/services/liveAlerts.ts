@@ -49,7 +49,7 @@ export function liveAlertData(
 
 // A room can go live more than once on the same stream key: a drop and
 // reconnect is the same live, coming back after a real break is a new one.
-const SAME_LIVE_MS = 30 * 60 * 1000;
+export const SAME_LIVE_MS = 30 * 60 * 1000;
 const LONGEST_LIVE_MS = 12 * 60 * 60 * 1000;
 
 /** Alerts sent after this moment were about the live that is on now. */
@@ -73,42 +73,59 @@ export function lateAtNight(now = new Date()): boolean {
   return hour >= 22 || hour < 8;
 }
 
+/** More restarts than this in a row is not somebody's phone crashing. */
+const MOST_RESTARTS = 10;
+
 /**
  * Is this the creator's first live ever? A drop and reconnect of that live
- * still is. An earlier show that went on air means no, and so does this same
- * room coming back after a real break. Booked or abandoned shows never went on
- * air, so they do not count. Once people were told about this live (since it
- * began) as an ordinary one, it never turns into a first.
+ * still is, and so is starting again within the same half hour: after a crash
+ * or a reload the Go live page makes a new show. Any other show that went on
+ * air before means no, and so does this same room coming back after a real
+ * break. Booked or abandoned shows never went on air, so they do not count.
+ * Once people were told about this live as an ordinary one, it never turns
+ * into a first.
  */
 export async function isFirstLive(tx: Tx, creatorId: string, streamId: string, since: Date): Promise<boolean> {
   const stream = await tx.stream.findUnique({ where: { id: streamId }, select: { startedAt: true, endedAt: true } });
   if (stream?.endedAt && Date.now() - stream.endedAt.getTime() > SAME_LIVE_MS) return false;
-  const startedAt = stream?.startedAt ?? new Date();
-  const earlier = await tx.stream.findFirst({
-    where: {
-      creatorId,
-      id: { not: streamId },
-      // Two at the very same instant: one of them is first, not both.
-      OR: [{ startedAt: { lt: startedAt } }, { startedAt, id: { lt: streamId } }],
-    },
-    select: { id: true },
+  let next = stream?.startedAt ?? new Date();
+  const earlier = await tx.stream.findMany({
+    where: { creatorId, id: { not: streamId }, startedAt: { lte: next } },
+    orderBy: { startedAt: 'desc' },
+    take: MOST_RESTARTS + 1,
+    select: { status: true, startedAt: true, endedAt: true },
   });
-  if (earlier) return false;
+  if (earlier.length > MOST_RESTARTS) return false;
+  for (const show of earlier) {
+    const began = show.startedAt!;
+    // Still on: its "ended" has not come in yet. An end from before it began
+    // is from an earlier drop.
+    const on = show.status === 'LIVE' && (!show.endedAt || show.endedAt < began);
+    if (!on && (!show.endedAt || next.getTime() - show.endedAt.getTime() > SAME_LIVE_MS)) return false;
+    if (Date.now() - began.getTime() > LONGEST_LIVE_MS) return false;
+    next = began;
+  }
   const toldNotFirst = await tx.notificationDelivery.findFirst({
     where: {
       notificationType: { in: [...LIVE_ALERT_TYPES] },
       sentAt: { gt: since },
-      AND: [{ data: { path: ['streamId'], equals: streamId } }, { data: { path: ['first'], equals: false } }],
+      AND: [{ data: { path: ['creatorId'], equals: creatorId } }, { data: { path: ['first'], equals: false } }],
     },
     select: { id: true },
   });
   return !toldNotFirst;
 }
 
-/** How a live alert is recorded: a phone that rang, or only shown in the app. */
+/** How a live alert is recorded: a phone that rang, one being rung now, or only shown in the app. */
 export const RANG = 'creator_live';
+export const RINGING = 'creator_live_ringing';
 export const IN_APP = 'creator_live_in_app';
-export const LIVE_ALERT_TYPES = [RANG, IN_APP] as const;
+export const LIVE_ALERT_TYPES = [RANG, RINGING, IN_APP] as const;
+
+/** A ring still unanswered after this was cut off, by a restart say, and rang nobody. */
+export const RINGING_FOR_MS = 10 * 60 * 1000;
+export const didRing = (d: { notificationType: string; sentAt: Date }) =>
+  d.notificationType === RANG || (d.notificationType === RINGING && Date.now() - d.sentAt.getTime() < RINGING_FOR_MS);
 
 /** Held while deciding who may be rung by someone they do not follow. Taken after the creator's lock. */
 export const strangerLock = (tx: Tx) => lockKey(tx, 'live-alert:strangers');

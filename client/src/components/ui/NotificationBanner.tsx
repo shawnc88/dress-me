@@ -10,7 +10,7 @@ import { giftOf } from '@/lib/giftNote';
 import { openReplay } from '@/lib/spectacle/replay';
 import { useAuthStore } from '@/store/authStore';
 import {
-  BannerQueue, hideAfter, hidesLiveCard, liveCardOf, spokenLive, userIdOf,
+  BannerQueue, FOLLOWED_EVENT, hideAfter, hidesLiveCard, liveCardOf, spokenLive, userIdOf,
   type LiveCard, type Notif, type VideoState,
 } from '@/lib/bannerQueue';
 
@@ -163,9 +163,10 @@ export function NotificationBanner() {
                   <span className="flex items-center gap-3 px-4 pt-3">
                     <span className="min-w-0 flex-1">
                       {shown.live.first && <span className="mb-0.5 block text-label text-secondary">New on Be With Me</span>}
-                      <span className="line-clamp-2 break-words text-body-lg text-primary">
-                        <span className="t-name">{shown.live.name}</span>{' '}
-                        {shown.live.first ? 'is live for the first time' : <span className="whitespace-nowrap">is live now</span>}
+                      {/* A long name is cut, never the news: that goes to its own line. */}
+                      <span className="flex flex-wrap gap-x-[0.28em] text-body-lg text-primary">
+                        <span className="t-name max-w-full truncate">{shown.live.name}</span>
+                        <span>{shown.live.first ? 'is live for the first time' : 'is live now'}</span>
                       </span>
                       {shown.live.first ? <span className="block text-body text-secondary">Come say hi.</span> : shown.live.title && <span className="block truncate text-body text-secondary">{shown.live.title}</span>}
                       {shown.live.channel && <span className="mt-1 block truncate text-label text-tertiary">{shown.live.channel}</span>}
@@ -227,7 +228,10 @@ function FollowButton({ creatorId, name, pressed, onFocus, onBlur }: {
     setState('saving');
     // `follow: true`: if they already follow from somewhere else, it stays that way.
     apiFetch<{ followed: boolean }>('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId, follow: true }) })
-      .then((d) => setState(d?.followed ? 'yes' : 'failed'))
+      .then((d) => {
+        setState(d?.followed ? 'yes' : 'failed');
+        if (d?.followed) window.dispatchEvent(new CustomEvent(FOLLOWED_EVENT, { detail: { creatorId } }));
+      })
       .catch(() => setState('failed'));
   }
   const label = done ? 'Following' : state === 'failed' ? 'Try again' : 'Follow';

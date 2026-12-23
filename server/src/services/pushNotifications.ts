@@ -1,3 +1,4 @@
+import { Agent } from 'https';
 import webPush from 'web-push';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
@@ -29,11 +30,25 @@ export async function peopleWithPush(userIds?: string[]): Promise<Set<string>> {
   return new Set([...phones, ...browsers].map((d) => d.userId));
 }
 
-/** Like sendPushToUser, but waits for every device and says whether at least one took it. */
+/** Longest one browser's push service may take. Anyone can register an address that never answers. */
+export const WEB_PUSH_LIMIT_MS = 8_000;
+/** Longest one person may take, all devices together. */
+export const RING_LIMIT_MS = 15_000;
+
+const within = (ms: number, took: Promise<boolean>): Promise<boolean> => {
+  let timer: NodeJS.Timeout;
+  const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  return Promise.race([took.catch(() => false), late]).finally(() => clearTimeout(timer));
+};
+
+/**
+ * Like sendPushToUser, but waits for the devices and says whether at least one
+ * took it. A device that does not answer in time did not.
+ */
 export async function ringUser(userId: string, payload: PushPayload): Promise<boolean> {
   const results = await Promise.all([
-    sendApnsToUser(userId, { title: payload.title, body: payload.body, url: payload.url }).catch(() => false),
-    sendWebPushToUser(userId, payload).catch(() => false),
+    within(RING_LIMIT_MS, sendApnsToUser(userId, { title: payload.title, body: payload.body, url: payload.url })),
+    within(RING_LIMIT_MS, sendWebPushToUser(userId, payload)),
   ]);
   return results.some(Boolean);
 }
@@ -57,13 +72,18 @@ async function sendWebPushToUser(userId: string, payload: PushPayload): Promise<
 
   const results = await Promise.allSettled(
     subscriptions.map(async (sub) => {
+      // Its own agent, so that time running out really closes the connection:
+      // a push given up on must not arrive later.
+      const agent = new Agent();
+      const limit = setTimeout(() => agent.destroy(), WEB_PUSH_LIMIT_MS);
       try {
         await webPush.sendNotification(
           {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          message
+          message,
+          { agent },
         );
       } catch (err: any) {
         // Remove expired/invalid subscriptions
@@ -71,6 +91,8 @@ async function sendWebPushToUser(userId: string, payload: PushPayload): Promise<
           await prisma.pushSubscription.delete({ where: { id: sub.id } }).catch(() => {});
         }
         throw err;
+      } finally {
+        clearTimeout(limit);
       }
     })
   );
