@@ -46,6 +46,21 @@ export async function creatorIdToUserId(creatorId: string): Promise<string | nul
   return profile?.userId ?? null;
 }
 
+/**
+ * A real person who may be shown to others: not hidden, not deleted, and not
+ * one of our own house, review or test accounts.
+ */
+export const LISTED_PERSON = {
+  hiddenFromPublic: false,
+  NOT: [
+    { username: { startsWith: 'deleted_' } },
+    { username: { startsWith: 'bwm.' } },
+    { username: { in: ['bewithme', 'ava_live', 'appreviewer'] } },
+    { email: { endsWith: '@bewithme.live', mode: 'insensitive' as const } },
+    { email: { endsWith: '@example.com', mode: 'insensitive' as const } },
+  ],
+};
+
 // ─── Curated-out accounts (hiddenFromPublic) ─────────────────────────────
 //
 // `User.hiddenFromPublic` is a curation switch, not a ban: the account logs

@@ -59,10 +59,12 @@ feedRouter.post('/event', authenticate, async (req: Request, res: Response, next
   }
 });
 
-// POST /api/feed/follow — Follow a creator
+// POST /api/feed/follow — Follow a creator, or unfollow when already following.
+// `follow` (optional) says which one is meant, so a screen that has not heard of
+// a follow made somewhere else cannot undo it by accident.
 feedRouter.post('/follow', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { creatorId } = req.body;
+    const { creatorId, follow } = req.body;
     if (!creatorId) return res.status(400).json({ error: 'creatorId is required' });
 
     const existing = await prisma.userFollow.findUnique({
@@ -73,6 +75,8 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
         },
       },
     });
+
+    if (typeof follow === 'boolean' && follow === !!existing) return res.json({ followed: follow });
 
     if (existing) {
       // Unfollow
