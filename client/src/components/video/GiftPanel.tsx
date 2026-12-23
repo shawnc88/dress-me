@@ -489,7 +489,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
               <ChevronLeft aria-hidden className="-ml-1.5 h-5 w-5" strokeWidth={1.9} /> All gifts
             </button>
             <div className="flex items-center gap-3 pb-1">
-              <GiftTurntable giftId={selectedGift!.id} label={selectedGift!.label} size={56} />
+              <GiftTurntable giftId={selectedGift!.id} label={selectedGift!.label} size={56} sway />
               <p className="t-name min-w-0 flex-1 text-primary">You need {currencyAmount(short)} more for {quantity > 1 ? what : `a ${selectedGift!.label}`}.</p>
             </div>
             <div role="radiogroup" aria-label={`Add ${CURRENCY.many}`}>
@@ -530,7 +530,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                   stageRef={stageRef}
                   enabled={canThrow && !(selectedGift.plusOnly && !plus)}
                   onSend={performSend}
-                /> : <p className="text-body text-secondary">Pick a gift. You can turn it here.</p>}
+                /> : <p className="w-full text-center text-body text-secondary">Pick a gift</p>}
               </div>
             )}
             {/* ─── The eight gifts, price ascending ─── */}
@@ -562,7 +562,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                     <span className="mt-1 block max-w-full truncate text-body font-[650] text-primary">{gift.label}</span>
                     <span className="block text-label tabular-nums text-secondary">{gift.plusOnly && locked ? 'Plus' : gift.cost.toLocaleString()}</span>
                   </button>
-                  {turns && <div className="absolute inset-x-0 top-1.5 flex justify-center"><GiftTurntable giftId={gift.id} label={gift.label} size={56} /></div>}
+                  {turns && <div className="absolute inset-x-0 top-1.5 flex justify-center"><GiftTurntable giftId={gift.id} label={gift.label} size={56} sway /></div>}
                   </div>
                 );
               })}

@@ -490,6 +490,9 @@ export default function StreamPage() {
       {watching && id && (
         <GiftMoment
           streamId={id}
+          hostName={name}
+          isHost={own}
+          strip={mode === 'room' && !!edge && !crowd}
           compact={mode === 'keyboard'}
           onActive={setBigGift}
           originFor={(u) => {
