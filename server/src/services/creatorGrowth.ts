@@ -1,5 +1,6 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
+import { giftCountsByType } from './giftCounts';
 
 // ─── Generate post-stream summary ───────────────────────────────
 
@@ -18,11 +19,9 @@ export async function generatePostStreamSummary(streamId: string): Promise<void>
   const chatMessages = await prisma.chatMessage.count({ where: { streamId } });
 
   // Count gifts
-  const gifts = await prisma.gift.aggregate({
-    where: { streamId },
-    _count: true,
-    _sum: { threads: true },
-  });
+  const gifts = await giftCountsByType({ streamId });
+  const giftsReceived = gifts.reduce((n, g) => n + g.count, 0);
+  const giftValueThreads = gifts.reduce((n, g) => n + g.threads, 0);
 
   // Count new followers during stream
   const newFollowers = stream.startedAt
@@ -75,8 +74,8 @@ export async function generatePostStreamSummary(streamId: string): Promise<void>
       peakViewers: stream.peakViewers,
       totalViewers,
       newFollowers,
-      giftsReceived: gifts._count,
-      giftValueThreads: gifts._sum.threads || 0,
+      giftsReceived,
+      giftValueThreads,
       chatMessages,
       avgWatchTimeMs: avgWatchTime,
       repeatViewerRate,
@@ -89,8 +88,8 @@ export async function generatePostStreamSummary(streamId: string): Promise<void>
       peakViewers: stream.peakViewers,
       totalViewers,
       newFollowers,
-      giftsReceived: gifts._count,
-      giftValueThreads: gifts._sum.threads || 0,
+      giftsReceived,
+      giftValueThreads,
       chatMessages,
       avgWatchTimeMs: avgWatchTime,
       repeatViewerRate,
