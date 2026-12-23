@@ -66,6 +66,12 @@ const envSchema = z.object({
   // AI Services
   ANTHROPIC_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
+  // The studio helper's paid second reader. A key alone never turns it on:
+  // this has to be the literal 'true' as well. Both limits are kept in the
+  // database. Without it the helper works on the phone, at no cost.
+  HELPER_AI_ENABLED: z.string().optional().transform((raw) => raw?.trim()),
+  HELPER_AI_MONTHLY_USD: z.coerce.number().min(0).max(1000).default(10),
+  HELPER_AI_DAILY_LIMIT: z.coerce.number().int().min(0).default(20),
 
   // Push Notifications (VAPID)
   VAPID_PUBLIC_KEY: z.string().optional(),
