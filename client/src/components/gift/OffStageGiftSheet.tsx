@@ -27,6 +27,8 @@ import { postGift } from '@/lib/giftSend';
 import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
 import { haptic } from '@/utils/native';
 import { useAuthStore } from '@/store/authStore';
+import { GiftHalo } from '@/components/touch/ThrowToSend';
+import { GiftShow, type ShowHandle } from '@/components/spectacle/GiftShow';
 import { GiftArt } from './GiftArt';
 import { pageRoot } from './primitives';
 
@@ -211,6 +213,11 @@ export default function OffStageGiftSheet({
     }
   }
 
+  // The server said yes, and it was not one it already had: celebrate once, above the card.
+  const party = !!sent && !sent.before && open;
+  const [settled, setSettled] = useState(false);
+  useEffect(() => { setSettled(false); if (!party) return; const t = setTimeout(() => setSettled(true), 1200); return () => clearTimeout(t); }, [party]);
+
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   if (!mounted) return null;
@@ -255,6 +262,7 @@ export default function OffStageGiftSheet({
                     <input
                       id="gift-note"
                       value={note}
+                      readOnly={party && !settled}
                       onChange={(e) => setNote(e.target.value.slice(0, 120))}
                       placeholder={`Goes to ${first} as a message`}
                       className="mt-1.5 h-[52px] w-full rounded-2xl bg-ink-800 px-4 text-chat text-primary placeholder:text-tertiary focus:outline-none"
@@ -262,7 +270,7 @@ export default function OffStageGiftSheet({
                     {error && <p role="alert" className="pt-2 text-body text-live">{error}</p>}
                     <div className="mt-3 flex gap-2">
                       <button type="button" onClick={close} className="q-btn q-btn-lg q-btn-quiet flex-1">Done</button>
-                      <button type="button" onClick={sendNote} disabled={!note.trim() || noteState === 'sending'} className="q-btn q-btn-lg q-btn-gold flex-1">
+                      <button type="button" onClick={sendNote} disabled={!note.trim() || (party && !settled) || noteState === 'sending'} className="q-btn q-btn-lg q-btn-gold flex-1">
                         {noteState === 'sending' ? 'Sending' : 'Send note'}
                       </button>
                     </div>
@@ -305,9 +313,9 @@ export default function OffStageGiftSheet({
                 </div>
 
                 {/* Its room is kept from the start: the sheet must not grow under a finger that is picking. */}
-                <div className="flex items-center gap-3 pt-2" style={{ height: 104 }}>
-                  {gift && <GiftTurntable giftId={gift.id} label={gift.label} size={96} />}
-                  <p className="min-w-0 flex-1 text-body text-secondary">{gift ? 'Turn it with your finger.' : 'Pick a gift to see it up close.'}</p>
+                <div className="flex items-center justify-center pt-2" style={{ height: 104 }}>
+                  {gift ? <div className="relative"><GiftHalo id={gift.id} /><GiftTurntable key={gift.id} giftId={gift.id} label={gift.label} size={96} sway /></div>
+                    : <p className="text-body text-secondary">Pick a gift</p>}
                 </div>
 
                 {view.warning && !sending && (
@@ -338,6 +346,7 @@ export default function OffStageGiftSheet({
               </>
             )}
           </GlassBottomSheet>
+          {party && <SentShow type={sent!.giftType} host={first} />}
         </div>,
         pageRoot(),
       )}
@@ -350,5 +359,19 @@ export default function OffStageGiftSheet({
         packId={short != null ? packFor(short) : undefined}
       />
     </>
+  );
+}
+
+/** Over the page, above the card, and never in the way of a finger. */
+function SentShow({ type, host }: { type: string; host: string }) {
+  const show = useRef<ShowHandle>(null), [room, setRoom] = useState(0);
+  useEffect(() => { const card = document.querySelector('[role="dialog"]')?.getBoundingClientRect(), H = window.innerHeight; setRoom(card && card.top > 200 && card.top < H ? Math.min(card.top, H - card.height) : H * 0.56); }, []);
+  useEffect(() => { if (room) show.current?.push({ id: `sent ${Date.now()}`, type, count: 1, total: 0, giver: 'You', who: 'you', you: true }); }, [room, type]);
+  if (!room) return null;
+  const size = Math.min(200, room * 0.42);
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-0 z-[80] mx-auto max-w-[480px] [&_*]:!pointer-events-none" style={{ height: room }}>
+      <GiftShow ref={show} host={host} solo={{ size, y: room * 0.42, stay: false, banner: true }} />
+    </div>
   );
 }

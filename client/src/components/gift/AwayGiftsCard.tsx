@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Face } from '@/components/ui/Face';
 import { getGift } from '@/lib/liveEffects/catalog';
+import { firstName } from '@/lib/shows';
+import { many } from '@/lib/spectacle/looks';
+import { openReplay } from '@/lib/spectacle/replay';
 import { creatorUsd } from '@/lib/money';
 import { apiFetch } from '@/utils/api';
 
@@ -51,7 +54,8 @@ export default function AwayGiftsCard({ data }: { data: AwayGifts }) {
       </p>
       <ul className="mt-3">
         {data.items.map((it) => (
-          <li key={it.id} className="flex min-h-[64px] items-center gap-3 border-t border-hairline py-2">
+          <li key={it.id} className="border-t border-hairline">
+            <button type="button" aria-label={`${many(it.giftType, it.quantity ?? 1)} from ${it.sender?.displayName || 'someone'}. Play it again.`} onClick={() => openReplay({ giftType: it.giftType, count: it.quantity ?? 1, from: firstName(it.sender?.displayName || it.sender?.username || 'Someone') })} className="flex min-h-[64px] w-full items-center gap-3 py-2 text-left active:opacity-60">
             <Face name={it.sender?.displayName || it.sender?.username || '?'} src={it.sender?.avatarUrl} />
             <span className="min-w-0 flex-1">
               <span className="t-name block truncate">{it.sender?.displayName || it.sender?.username || 'Someone'}</span>
@@ -60,6 +64,7 @@ export default function AwayGiftsCard({ data }: { data: AwayGifts }) {
               </span>
             </span>
             <span className="text-body tabular-nums">{usd(it.cents, it.threads)}</span>
+            </button>
           </li>
         ))}
       </ul>

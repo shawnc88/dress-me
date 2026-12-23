@@ -178,7 +178,6 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
   }, [measure, look]);
 
   const act = view.banner, big = !!act?.big, under = strip && !solo, bh = big ? 68 : 48;
-  const shut = act && (g.current.now > act.end - 900);
   const close = () => { const a = g.current.director.current; if (a) { a.closed = true; g.current.dirty = true; sync(); } };
   const bw = under ? size.W : size.W - size.right;
   return (
@@ -195,7 +194,7 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
       {(!solo || solo.banner) && (
         <div className="absolute left-0" style={solo ? { top: solo.y + solo.size * 0.72, left: 16, right: 16 } : { top: under ? size.E : size.E - bh, width: bw }}>
           <AnimatePresence>
-            {act && !shut && <GiftBanner key={act.key} type={act.gift.type} count={act.count} giver={act.gift.you ? 'You' : act.gift.giver} host={host} names={act.gift.names} big={big} width={solo ? size.W - 32 : bw}
+            {act && <GiftBanner key={act.key} type={act.gift.type} count={act.count} giver={act.gift.you ? 'You' : act.gift.giver} host={host} names={act.gift.names} big={big} width={solo ? size.W - 32 : bw}
               x={originFor?.(act.gift.who) ?? 42} shape={solo ? 'free' : under ? 'under' : 'on'} still={still} onClose={solo ? undefined : close} />}
           </AnimatePresence>
           <BannerTimer act={act} now={() => g.current.now} onDone={close} />
@@ -212,7 +211,7 @@ function BannerTimer({ act, now, onDone }: { act: Act | null; now: () => number;
   const done = useRef(onDone); done.current = onDone;
   useEffect(() => {
     if (!act) return;
-    const t = setTimeout(() => done.current(), Math.max(1500, act.end - 700 - now()));
+    const t = setTimeout(() => done.current(), Math.max(1500, act.end - 300 - now()));
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [act?.key, act?.count]);

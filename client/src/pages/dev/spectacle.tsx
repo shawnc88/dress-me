@@ -36,7 +36,7 @@ export default function SpectacleDemo() {
   return (
     <>
       <Head><title>Gift celebrations</title><meta name="robots" content="noindex" /></Head>
-      <Stage mode="room" largest="room" media={q.video ? <video src={q.video} autoPlay muted loop playsInline crossOrigin="anonymous" /> : <div className="h-full w-full" style={{ background: q.bg ?? '#3a3346' }} />}
+      <Stage mode="room" largest="room" media={q.video ? <video src={q.video} autoPlay muted loop playsInline /> : <div className="h-full w-full" style={{ background: q.bg ?? '#3a3346' }} />}
         top={<>
           <div className="flex h-11 items-center text-white"><b className="flex-1">Test room</b><button type="button" className="q-btn q-btn-sm q-btn-video">End</button></div>
           <div className="pointer-events-none absolute -inset-x-4" style={{ top: 'calc(-7px - env(safe-area-inset-top, 0px))', height: 'calc(var(--stage-h) + 72px)', zIndex: -1 }}>

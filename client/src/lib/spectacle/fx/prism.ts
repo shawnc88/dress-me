@@ -1,6 +1,6 @@
 import { BANDS } from '../looks';
 import { ease, mix, span } from '../path';
-import { comet, light, put, rnd, soft, spark, type Draw } from './sprites';
+import { light, put, rnd, soft, spark, type Draw } from './sprites';
 
 const C = BANDS.map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))), HALF = 0.36, HIT = 700;
 /** White light split seven ways, fine lines inside each colour. */
@@ -8,7 +8,7 @@ const fan = () => light('fan', 380, 300, (u, v) => {
   const x = u * 380, y = (v - 0.5) * 300, a = Math.atan2(y, Math.max(1, x)) / HALF;
   if (Math.abs(a) >= 1) return [0, 0, 0, 0];
   const p = Math.max(0, Math.min(5.999, ((a + 1) / 2) * 7 - 0.5)), i = Math.floor(p), k = ease((p - i - 0.3) / 0.4), A = C[i], B = C[i + 1];
-  const pale = Math.max(0, 1 - u * 4), edge = Math.min(1, (1 - Math.abs(a)) * 7), fine = 0.8 + 0.2 * Math.cos(a * 70);
+  const pale = Math.max(0, 1 - u * 4), edge = Math.min(1, (1 - Math.abs(a)) * 7), fine = 0.94 + 0.06 * Math.cos(a * 46);
   return [0, 1, 2].map((n) => mix(mix(A[n], B[n], k), 255, pale)).concat(edge * (1 - u) ** 0.8 * fine) as [number, number, number, number];
 });
 /** Diamond: one white ray finds it and splits. The colours follow the stone, so turning it sweeps them. */
@@ -51,5 +51,5 @@ export const prism: Draw = (c, f) => {
     c.lineWidth = 2; c.strokeStyle = BANDS[i % 7]; c.beginPath(); c.moveTo(0, -S); c.lineTo(S * 0.72, S * 0.55); c.stroke(); c.restore();
     if (white > 0.4) { c.globalCompositeOperation = 'lighter'; put(c, spark('#FFFFFF'), x, y, S * 2.4); }
   }
-  c.globalCompositeOperation = 'source-over'; void comet;
+  c.globalCompositeOperation = 'source-over';
 };

@@ -715,6 +715,32 @@ threadRouter.get('/away', authenticate, async (req: Request, res: Response, next
   }
 });
 
+// ─── GET /api/threads/received?streamId= — what one of the creator's own shows brought in ───
+// A read and nothing else: it marks nothing seen. The creator comes from the token.
+threadRouter.get('/received', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { streamId } = z.object({ streamId: z.string().min(1).max(64) }).parse(req.query);
+    const creator = await prisma.creatorProfile.findUnique({ where: { userId: req.user!.userId }, select: { id: true } });
+    if (!creator) throw new AppError(403, 'Creator profile required');
+    const where = { creatorId: creator.id, streamId };
+    const [gifts, single, clubs] = await Promise.all([
+      prisma.gift.findMany({
+        where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 300,
+        select: { id: true, giftType: true, threads: true, quantity: true, poolId: true, createdAt: true, sender: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
+      }),
+      prisma.gift.count({ where: { ...where, poolId: null } }),
+      prisma.gift.groupBy({ by: ['poolId'], where: { ...where, poolId: { not: null } } }),
+    ]);
+    // A club gift is one gift, however many people paid for it.
+    const seen = new Set<string>();
+    const items = gifts.filter((g) => !g.poolId || (!seen.has(g.poolId) && !!seen.add(g.poolId))).slice(0, 60)
+      .map(({ poolId, ...g }) => (poolId ? { ...g, id: poolId, quantity: 1, sender: null, club: true } : { ...g, club: false }));
+    res.set('Cache-Control', 'private, no-store').json({ items, total: single + clubs.length });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/threads/away/seen — mark the away list read
 threadRouter.post('/away/seen', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {

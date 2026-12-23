@@ -20,7 +20,7 @@ const coin = (i: number) => sprite(`coin ${i}`, S, S, (c) => {
 const G = 1500;
 /** Crown: coins pour down both sides, bounce, ring on their rims and slide away. */
 export const coins: Draw = (c, f) => {
-  const { box: b, at, hero } = f, t = f.t / 1000, strip = b.solo ? b.W * 0.3 : 62 * b.s;
+  const { box: b } = f, t = f.t / 1000, strip = b.solo ? b.W * 0.3 : 62 * b.s;
   if (!f.wave) {
     const a = f.a * ease(span(f.t, 150, 700)) * (1 - ease(span(f.t, 4000, 5200)));
     c.globalCompositeOperation = 'lighter';
@@ -48,5 +48,4 @@ export const coins: Draw = (c, f) => {
     turned(c, coin(Math.floor((face / Math.PI) * N) % N), x, y, big, big, (r(10) - 0.5) * 0.9 + on * 0.6 * (left ? -1 : 1), 1, flat);
     if (i % 3 === 0 && Math.abs(Math.cos(face)) > 0.97) { c.globalCompositeOperation = 'lighter'; put(c, glint(), x - R * 0.35, y - R * 0.35, big * 1.3); c.globalCompositeOperation = 'source-over'; }
   }
-  void at; void hero;
 };

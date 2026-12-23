@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { duration, readCame, type Came } from '@/components/creator/HostRoom';
 import { shareLink, useShare } from '@/components/creator/YesPlaces';
+import { ShowGifts } from '@/components/creator/ShowGifts';
 import { Row } from '@/components/ui/Row';
 import { creatorUsd } from '@/lib/money';
 import { recordingStill } from '@/lib/recordingStill';
@@ -130,6 +131,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext }: AfterSh
         ) : (
           <button type="button" onClick={onSetNext} className="q-btn q-btn-gold q-btn-lg w-full">Set the next one</button>
         )}
+        {show && !never && <ShowGifts streamId={streamId} />}
         {show && (recorded || !!sum?.giftValueThreads) && (
           <div className="pt-3">
             {recorded && <Row title="Watch the recording" href={`/replay/${streamId}`} />}

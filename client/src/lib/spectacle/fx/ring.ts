@@ -15,20 +15,26 @@ export const ring: Draw = (c, f) => {
   const flare = f.still ? 0 : Math.max(0, 1 - Math.abs(t - MEET - 80) / 260), breath = 0.88 + 0.12 * Math.sin((t - MEET) / 330);
   const a = f.a * out, len = w + h - (4 - Math.PI) * Math.min(rx, ry);
   if (a <= 0) return;
-  c.save(); c.translate(0, -26 * ease(up)); c.lineCap = 'round';
+  c.save(); c.translate(0, -26 * ease(up)); c.lineCap = 'butt';
   const half = (dir: 1 | -1) => {
     const X = (v: number) => cx + dir * v, q = w / 2;
     c.beginPath(); c.moveTo(cx, B); c.lineTo(X(q - rx), B); c.ellipse(X(q - rx), B - ry, rx, ry, 0, Math.PI / 2, dir > 0 ? 0 : Math.PI, dir > 0);
     c.lineTo(X(q), Tp + ry); c.ellipse(X(q - rx), Tp + ry, rx, ry, 0, dir > 0 ? 0 : Math.PI, dir > 0 ? -Math.PI / 2 : Math.PI * 1.5, dir > 0); c.lineTo(cx, Tp);
   };
   c.globalCompositeOperation = 'lighter';
-  for (const [lw, color, s] of [[mix(46, 26, k), '#C9861F', 0.17], [mix(24, 14, k), '#F5C044', 0.3], [mix(10, 8, k), '#FFE3A0', 0.55]] as [number, string, number][]) {
-    c.lineWidth = lw * (1 + flare * 0.5); c.strokeStyle = color; c.globalAlpha = Math.min(1, a * s * breath * (1 + flare));
-    for (const d of [1, -1] as const) { half(d); c.setLineDash(go < 1 ? [len * go, 9999] : []); c.stroke(); }
+  // Closed, it is one line, so nothing doubles up where the halves met.
+  const line = () => {
+    if (go < 1) { for (const d of [1, -1] as const) { half(d); c.setLineDash([len * go, 9999]); c.stroke(); } return; }
+    c.setLineDash([]); c.beginPath(); c.moveTo(cx, B); c.lineTo(R - rx, B); c.ellipse(R - rx, B - ry, rx, ry, 0, Math.PI / 2, 0, true); c.lineTo(R, Tp + ry); c.ellipse(R - rx, Tp + ry, rx, ry, 0, 0, -Math.PI / 2, true);
+    c.lineTo(L + rx, Tp); c.ellipse(L + rx, Tp + ry, rx, ry, 0, -Math.PI / 2, -Math.PI, true); c.lineTo(L, B - ry); c.ellipse(L + rx, B - ry, rx, ry, 0, Math.PI, Math.PI / 2, true); c.closePath(); c.stroke();
+  };
+  const wide = mix(64, 34, k);
+  for (let q = 0; q < 9; q++) { // many thin layers, so the glow falls away without steps
+    const u = q / 8; c.lineWidth = 5 + (wide - 5) * (1 - u) ** 1.6 * (1 + flare * 0.5); c.strokeStyle = u < 0.45 ? '#D9912A' : u < 0.8 ? '#F5C044' : '#FFE3A0';
+    c.globalAlpha = Math.min(1, a * (0.05 + 0.13 * u * u) * breath * (1 + flare)); line();
   }
   c.globalCompositeOperation = 'source-over';
-  c.lineWidth = 3.4; c.strokeStyle = '#FFFBEF'; c.globalAlpha = a;
-  for (const d of [1, -1] as const) { half(d); c.setLineDash(go < 1 ? [len * go, 9999] : []); c.stroke(); }
+  c.lineWidth = 3.4; c.strokeStyle = '#FFFBEF'; c.globalAlpha = a; line();
   c.setLineDash([]);
   c.globalCompositeOperation = 'lighter';
   if (go < 1) { // the two runners

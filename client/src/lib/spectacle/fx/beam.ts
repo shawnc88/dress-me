@@ -11,8 +11,8 @@ const cone = () => light('cone', 420, 260, (u, v) => {
 /** Where the lamp points at time t: the bottom left, over the top to the right corner, then down onto the name. */
 export function aim(t: number, x: number, y: number, b: { W: number; E: number; T: number }) {
   const low = Math.atan2(b.E - 14 - y, 0.06 * b.W - x), high = Math.atan2(b.T - y, b.W - 14 - x) + 2 * Math.PI, name = Math.atan2(b.E + 34 - y, 0.2 * b.W - x);
-  if (t < 2350) return mix(low, high, ease(span(t, 850, 2350)));
-  return mix(high, name, ease(span(t, 2450, 3300)));
+  if (t < 2150) return mix(low, high, ease(span(t, 850, 2100)));
+  return mix(high, name, ease(span(t, 2200, 2950)));
 }
 /** Spotlight: the room goes dark, the lamp comes on, and one real beam sweeps round to the giver's name. */
 export const beam: Draw = (c, f) => {

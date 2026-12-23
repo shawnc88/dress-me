@@ -45,10 +45,10 @@ export function GiftBanner({ type, count, giver, host, names, big, width, x, sha
       </motion.button>
       <style jsx global>{`
         @keyframes show-sweep { from { transform: translateX(-140px); } to { transform: translateX(480px); } }
-        @keyframes show-lit { 0%, 66% { opacity: .74; } 78%, 100% { opacity: 1; } }
+        @keyframes show-lit { 0%, 62% { opacity: .76; } 71%, 100% { opacity: 1; } }
         @keyframes show-bands { to { background-position: -100% 0; } }
         .show-sweep { animation: show-sweep 900ms cubic-bezier(.4,0,.3,1) 420ms both; }
-        .show-sweep.show-late { animation-delay: 2700ms; }
+        .show-sweep.show-late { animation-delay: 2650ms; }
         .show-lit { animation: show-lit 4200ms linear both; }
         .show-bands { animation: show-bands 2600ms linear infinite; }
       `}</style>
