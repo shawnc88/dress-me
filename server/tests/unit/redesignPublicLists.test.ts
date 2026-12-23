@@ -10,7 +10,7 @@ import type { AddressInfo } from 'net';
 const h = vi.hoisted(() => {
   const db: Record<string, any[]> = {
     user: [], creatorProfile: [], stream: [], userBlock: [], viewerSession: [],
-    streamRsvp: [], chatMessage: [], fanSubscription: [], fanSubGrant: [], gift: [],
+    streamRsvp: [], chatMessage: [], fanSubscription: [], fanSubGrant: [], gift: [], streamLike: [],
   };
   const link = (table: string, row: any) => {
     if (!row) return row;
@@ -59,6 +59,7 @@ const h = vi.hoisted(() => {
     };
     return {
       findMany: async (a: any) => rows(a),
+      groupBy: async (a: any) => [...new Set(rows(a).map((r) => r[a.by[0]]))].map((v) => ({ [a.by[0]]: v, _count: { _all: rows(a).filter((r) => r[a.by[0]] === v).length } })),
       findUnique: async (a: any) => rows(a)[0] ?? null,
       findFirst: async (a: any) => rows(a)[0] ?? null,
       count: async (a: any) => rows(a).length,

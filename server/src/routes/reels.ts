@@ -6,6 +6,7 @@ import { AppError } from '../middleware/error';
 import { createMuxUpload, getMuxUploadStatus, getMuxAssetPlaybackId, isMuxConfigured } from '../services/streaming/mux';
 import { logger } from '../utils/logger';
 import { notifyReelLike, notifyReelComment } from '../services/notifications';
+import { withReelHearts } from '../services/hearts';
 import { getBlockedCreatorIds, getBlockedUserIds, getHiddenCreatorIds } from '../utils/moderation';
 
 export const reelRouter = Router();
@@ -87,7 +88,7 @@ reelRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Next
 
     const nextCursor = reels.length === Number(limit) ? reels[reels.length - 1].id : null;
 
-    res.json({ reels: enriched, nextCursor });
+    res.json({ reels: await withReelHearts(enriched, req.user?.userId), nextCursor });
   } catch (err) {
     next(err);
   }
@@ -182,7 +183,8 @@ reelRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next: N
       include: { user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
     });
 
-    res.json({ reel: { ...reel, creator: creatorProfile?.user || null } });
+    const [withHearts] = await withReelHearts([reel], req.user?.userId);
+    res.json({ reel: { ...withHearts, creator: creatorProfile?.user || null } });
   } catch (err) {
     next(err);
   }

@@ -11,7 +11,8 @@
  *   404               -> "This recording isn't here"
  */
 import { useEffect, useMemo, useState } from 'react';
-import { authHeaders } from '@/utils/api';
+import { apiFetch, authHeaders } from '@/utils/api';
+import { goSignIn } from '@/lib/signIn';
 import { goBack } from '@/lib/back';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
@@ -45,6 +46,8 @@ interface ReplayPayload {
   creatorName: string;
   creatorUsername: string | null;
   creatorAvatarUrl: string | null;
+  likes: number;
+  liked: boolean;
 }
 
 /** A Mux HLS url carries its own playback id — prefer the real player. */
@@ -73,6 +76,8 @@ function normalize(body: unknown): ReplayPayload | null {
     creatorName: String(user.displayName || user.username || 'This creator'),
     creatorUsername: user.username ?? null,
     creatorAvatarUrl: user.avatarUrl ?? null,
+    likes: stream.likes ?? 0,
+    liked: !!stream.liked,
   };
 }
 
@@ -133,6 +138,14 @@ export default function ReplayPage() {
       .catch(() => {});
     return () => { alive = false; };
   }, [data?.creatorUsername, data?.creatorUserId]);
+
+  async function like() {
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    const put = (liked: boolean) => setData((d) => d && d.liked !== liked ? { ...d, liked, likes: Math.max(0, d.likes + (liked ? 1 : -1)) } : d);
+    const was = !!data?.liked;
+    put(!was);
+    try { await apiFetch(`/api/streams/${id}/like`, { method: 'POST' }); } catch { put(was); setToast("Like didn't save. Try again."); }
+  }
 
   const playbackId = useMemo(
     () => playbackIdFrom(data?.replayUrl ?? null, data?.muxPlaybackId ?? null),
@@ -230,6 +243,9 @@ export default function ReplayPage() {
               avatarUrl={data.creatorAvatarUrl}
               line={data.creatorName}
               action={giftable ? <button type="button" onClick={() => setSheet('gift')} className="q-btn q-btn-gold mr-1 flex-none !px-4">Gift</button> : undefined}
+              liked={data.liked}
+              likes={data.likes}
+              onLike={like}
               onShare={async () => { if (await shareLink(`${data.creatorName}: ${data.title}`, `https://bewithme.live/replay/${id}`)) setToast('Link copied'); }}
               onMore={() => setSheet('more')}
             />

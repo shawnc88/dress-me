@@ -42,6 +42,8 @@ interface LivePreviewProps {
   /** No picture yet: the name stands in for it. */
   blank?: boolean;
   sound?: ReactNode;
+  /** The heart and the gift, beside the title. */
+  hearts?: ReactNode;
   /** The next booked show, one line under Join. */
   next?: Show | null;
   onJoin: () => void;
@@ -49,7 +51,7 @@ interface LivePreviewProps {
 }
 
 /** A live room seen from outside: the picture, who is in there, and one way in. */
-export function LivePreview({ show, active, media, blank, sound, next, onJoin, onMore }: LivePreviewProps) {
+export function LivePreview({ show, active, media, blank, sound, hearts, next, onJoin, onMore }: LivePreviewProps) {
   const room = useRoomPeople(active ? show.id : null, show.creator.userId);
   const people = room.people.filter((p) => !p.isMe);
   const total = room.total - (room.people.length - people.length);
@@ -76,6 +78,7 @@ export function LivePreview({ show, active, media, blank, sound, next, onJoin, o
         <div className={`flex min-h-0 flex-1 flex-col ${people.length > 0 && total < 10 ? 'pt-[30px]' : 'pt-4'}`}>
           <div className="flex items-center">
             <h2 className="t-h2 min-w-0 flex-1 truncate">{show.title || `${show.creator.displayName} is live`}</h2>
+            {hearts && <div className="-my-3 flex flex-none items-center">{hearts}</div>}
             <button type="button" onClick={onMore} aria-label="More" className="top-action -my-3 -mr-3 flex-none"><Ellipsis aria-hidden size={24} strokeWidth={1.9} /></button>
           </div>
           <div className="mt-1.5 flex items-center gap-2">
@@ -161,6 +164,10 @@ interface LiveTabProps {
   shows: Show[];
   /** Newest recording: takes the stage when nothing is booked. */
   wasLive: WasLive | null;
+  /** What sits on and under that recording: sound, heart and gift. */
+  sound?: ReactNode;
+  hearts?: ReactNode;
+  onMedia?: (e: any) => void;
   tiles: Tile[];
   creator: boolean;
   /** The pager is showing this page: a recording may play. */
@@ -170,7 +177,7 @@ interface LiveTabProps {
 }
 
 /** The Live tab while nobody is live: the next start time as a poster, then things to watch. */
-export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, onNote }: LiveTabProps) {
+export function LiveTab({ shows, wasLive, sound, hearts, onMedia, tiles, creator, active, onScrolled, onNote }: LiveTabProps) {
   const [at, setAt] = useState(0);
   const booked = shows.length > 0;
   // The pager is as tall as the poster you are looking at, so a tall neighbour
@@ -213,7 +220,7 @@ export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, on
             )}
           </>
         ) : wasLive ? (
-          <WasLiveStage show={wasLive} active={active} />
+          <WasLiveStage show={wasLive} active={active} sound={sound} hearts={hearts} onMedia={onMedia} />
         ) : (
           <div style={{ height: 'calc(env(safe-area-inset-top, 0px) + 58px)' }} />
         )}
@@ -236,7 +243,7 @@ export function LiveTab({ shows, wasLive, tiles, creator, active, onScrolled, on
   );
 }
 
-function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
+function WasLiveStage({ show, active, sound, hearts, onMedia }: { show: WasLive; active: boolean; sound?: ReactNode; hearts?: ReactNode; onMedia?: (e: any) => void }) {
   const still = show.thumbnailUrl || recordingStill(show.playbackId);
   const [failed, setFailed] = useState(false);
   const player = useRef<any>(null);
@@ -245,7 +252,8 @@ function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
     else player.current?.play?.()?.catch?.(() => {});
   }, [active]);
   return (
-    <section aria-label={`${show.creator.displayName}, ${wasLiveLabel(show.endedAt)}`} className="relative h-[430px] overflow-hidden rounded-b-[28px] bg-ink-900">
+    // Counted as the feed's first card, so the one sound switch reaches it too.
+    <section data-feed-idx={0} aria-label={`${show.creator.displayName}, ${wasLiveLabel(show.endedAt)}`} className="relative h-[430px] overflow-hidden rounded-b-[28px] bg-ink-900">
       {still && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={still} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
@@ -258,9 +266,10 @@ function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
           startTime={previewStart(show.seconds)}
           onTimeUpdate={skipOpening(previewStart(show.seconds))}
           autoPlay={active ? 'muted' : false}
-          muted
           loop
           playsInline
+          onPlaying={onMedia}
+          onVolumeChange={onMedia}
           onError={() => setFailed(true)}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', '--media-object-fit': 'cover', '--controls': 'none', '--media-background-color': 'transparent', pointerEvents: 'none' } as any}
         />
@@ -273,7 +282,11 @@ function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
           <p className="truncate text-body">{show.creator.displayName}</p>
           <p className="truncate text-body">{show.title}, {lengthLabel(show.seconds)}</p>
         </div>
-        <Link href={`/replay/${show.id}`} className="q-btn q-btn-video flex-none">Watch full</Link>
+        <div className="flex flex-none flex-col items-end gap-2">
+          <div className="flex items-center">{hearts}</div>
+          {!failed && sound}
+          <Link href={`/replay/${show.id}`} className="q-btn q-btn-video">Watch full</Link>
+        </div>
       </div>
     </section>
   );
