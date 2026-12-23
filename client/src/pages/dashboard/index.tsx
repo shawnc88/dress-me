@@ -13,6 +13,7 @@ import { GiftArt } from '@/components/gift/GiftArt';
 import AwayGiftsCard, { awayTotal, useAwayGifts } from '@/components/gift/AwayGiftsCard';
 import DoubleImpactSetting, { primeHourLabel, primeHourOf, type PrimeHour } from '@/components/gift/DoubleImpactSetting';
 import ThankYouCard, { useGiftWeek } from '@/components/gift/ThankYouCard';
+import { HelperButton } from '@/components/helper/HelperButton';
 import { PlayKeys } from '@/components/studio/PlayKeys';
 import { ToolKeys, type ToolKey } from '@/components/studio/ToolKeys';
 import { useGiftTable } from '@/components/studio/useGiftTable';
@@ -34,12 +35,13 @@ const GiftTable = dynamic(() => import('@/components/studio/GiftTable'), { ssr: 
 const EmptyTable = dynamic(() => import('@/components/studio/GiftTable').then((m) => m.EmptyTable), { ssr: false });
 const GiftCalculator = dynamic(() => import('@/components/studio/GiftCalculator'), { ssr: false });
 const CountUp = dynamic(() => import('@/components/studio/CountUp'), { ssr: false });
+const HelperSheet = dynamic(() => import('@/components/helper/HelperSheet'), { ssr: false });
 const PracticeTray = dynamic(() => import('@/components/studio/PracticeTray'), { ssr: false });
 
 interface Me { id: string; username: string; displayName: string; role: string }
 interface RecentStream { id: string; title: string; status: string; startedAt: string | null; endedAt: string | null }
 interface PastLive { id: string; title: string; endedAt: string; free: boolean; thumbUrl: string | null }
-type Sheet = 'recordings' | 'away' | 'thanks' | 'announce' | 'impact' | 'end' | 'earned' | 'count' | 'calc' | 'practice' | null;
+type Sheet = 'recordings' | 'away' | 'thanks' | 'announce' | 'impact' | 'end' | 'earned' | 'count' | 'calc' | 'practice' | 'helper' | null;
 
 const HOUR = 3_600_000;
 
@@ -208,6 +210,7 @@ export default function Dashboard() {
             </div>
           )}
       </div>
+      <HelperButton onClick={() => play('helper')} />
       {!!gifts?.length && (
         <div role="group" aria-label="Every gift you've been sent. Pick one to see only that kind." className="scrollbar-hide flex gap-2 overflow-x-auto px-4 pt-3">
           {gifts.map((g) => (
@@ -246,6 +249,10 @@ export default function Dashboard() {
       {used.includes('count') && <CountUp open={sheet === 'count'} onClose={() => setSheet(null)} hue={hue} table={table.data} onRetry={table.retry} />}
       {used.includes('calc') && <GiftCalculator open={sheet === 'calc'} onClose={() => setSheet(null)} hue={hue} gifts={gifts ?? []} rate={money?.rate} />}
       {used.includes('practice') && <PracticeTray open={sheet === 'practice'} onClose={() => setSheet(null)} hue={hue} />}
+      {used.includes('helper') && (
+        <HelperSheet open={sheet === 'helper'} onClose={() => setSheet(null)} name={me.displayName} money={money} moneyFailed={source === 'failed'} onRetryMoney={table.retry} liveId={live?.id}
+          onBooked={(s) => setBooked((b) => (b?.scheduledFor && showState(b) !== 'missed' && b.scheduledFor < s.scheduledFor! ? b : { ...s, creator: { ...s.creator, userId: me.id, username: me.username, displayName: me.displayName } }))} />
+      )}
       <GlassBottomSheet open={sheet === 'earned'} onClose={() => setSheet(null)} title={last?.title || 'This show'} maxHeight="86vh">
         {last && creatorId && <EarningsBreakdown streamId={last.id} creatorId={creatorId} hue={hue} />}
       </GlassBottomSheet>

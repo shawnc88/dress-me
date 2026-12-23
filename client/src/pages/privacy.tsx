@@ -52,8 +52,14 @@ export default function Privacy() {
             purchased, and the product. Card numbers and full billing details are
             handled by our payment processors — we never see or store them.</p>
             <p className="mb-2"><strong>Camera + microphone.</strong> Accessed only when you explicitly
-            start a stream or join a Suite video call. Streams are ephemeral unless
-            you opt to save a replay.</p>
+            start a stream or join a Suite video call, or tap the microphone in your
+            studio in a web browser. Streams are ephemeral unless you opt to save a
+            replay.</p>
+            <p className="mb-2"><strong>What you ask the studio helper.</strong> The helper in Your
+            studio works on your own device. If you tap its microphone, your browser&apos;s
+            own speech service (for example Apple&apos;s or Google&apos;s) turns your voice into
+            text; we do not receive the recording. We do not store or log what you say or
+            type to it. A show you confirm is saved like any other show, with its title.</p>
           </Section>
 
           <Section number="2" title="How We Use Information">
@@ -91,7 +97,7 @@ export default function Privacy() {
               <li><strong>Apple</strong> — in-app purchases (iOS) via StoreKit.</li>
               <li><strong>Resend</strong> — transactional email delivery.</li>
               <li><strong>Sentry</strong> — application error monitoring and crash reporting.</li>
-              <li><strong>Anthropic / OpenAI</strong> — AI-assisted content moderation and, where enabled, creator analytics.</li>
+              <li><strong>Anthropic / OpenAI</strong> — AI-assisted content moderation and, where enabled, creator analytics. Where the studio helper&apos;s extra reading is switched on, and only when the helper is not sure what you meant, the words you typed or said and your local date and time are sent to Anthropic to be understood. Your name, email, account and earnings are not sent with them.</li>
             </ul>
             <p className="mt-3">We do not sell your personal data to any third party.</p>
           </Section>

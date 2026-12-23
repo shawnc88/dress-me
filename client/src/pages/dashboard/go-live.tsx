@@ -13,6 +13,7 @@ import { DevicePreview, type PreviewChecks, type PreviewProblem } from '@/compon
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import { goBack } from '@/lib/back';
 import { ageStepFor, ageStepForStatus, type AgeStatus, type AgeStep } from '@/lib/birthDate';
+import { takeTitle } from '@/lib/helper/handoff';
 import { toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
 import { haptic } from '@/utils/native';
@@ -54,6 +55,8 @@ export default function GoLive() {
   }, [fromNotice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [title, setTitle] = useState('');
+  // Said to the studio helper on the way here.
+  useEffect(() => { const t = takeTitle(); if (t) setTitle(t); }, []);
   const [options, setOptions] = useState<ShowOptions>({ category: '', description: '' });
   const [facing, setFacing] = useState<Facing>('user');
   const [step, setStep] = useState<Step>('preview');
