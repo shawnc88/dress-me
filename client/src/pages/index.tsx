@@ -18,6 +18,7 @@ import { goSignIn } from '@/lib/signIn';
 import { fetchShows, fetchWasLive, firstName, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
+import { myHearts, saveHeart } from '@/lib/myHearts';
 import { apiFetch } from '@/utils/api';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
@@ -236,8 +237,11 @@ export default function Home() {
     if (only) haptic('light');
     // In a live room the heart also rises for everyone who is there.
     if (item.kind === 'live' && !was) tapHeart(item.id);
-    apiFetch(`/api/${item.kind === 'photo' ? 'posts' : item.kind === 'clip' ? 'reels' : 'streams'}/${item.id}/like`, { method: 'POST' })
-      .catch(() => { setLiked((prev) => ({ ...prev, [item.id]: was })); setNote("Like didn't save. Try again."); });
+    saveHeart(item.kind === 'photo' ? 'posts' : item.kind === 'clip' ? 'reels' : 'streams', item.id, !was).then((saved) => {
+      if (saved === likedRef.current[item.id]) return;
+      setLiked((prev) => ({ ...prev, [item.id]: saved }));
+      setNote("Like didn't save. Try again.");
+    });
     if (!was && EVENT_TYPE[item.kind]) {
       apiFetch('/api/feed/event', {
         method: 'POST',
@@ -491,7 +495,7 @@ export default function Home() {
       // Library-music reels: video stays muted forever, music carries the sound.
       const music = el.querySelector<HTMLAudioElement>('audio[data-feed-music]');
       const source = music ?? v;
-      if (music && v) v.muted = true;
+      if (music && v) { v.muted = true; if (on && mine && v.paused) startCard(v); }
       if (!source) return;
       if (byHand) refused.current.delete(source);
       if (!on || !mine) {
@@ -533,6 +537,17 @@ export default function Home() {
     const t = setTimeout(() => applyFeedSound(soundOn && page === PAGE_FEED, activeIndex), 250);
     return () => clearTimeout(t);
   }, [soundOn, activeIndex, page, items, applyFeedSound]);
+  // Back from another app: the phone paused the card, and may want a tap before it gives sound again.
+  useEffect(() => {
+    const back = () => {
+      if (document.hidden || pageRef.current !== PAGE_FEED) return;
+      const v = cardVideo(containerRef.current?.querySelector(`[data-feed-idx="${activeIdxRef.current}"]`));
+      if (soundRef.current) applyFeedSound(true, activeIdxRef.current);
+      else if (v?.paused) startCard(v);
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [applyFeedSound]);
   function toggleFeedSound() {
     const next = !soundOn || silent;
     setSoundOn(next);
@@ -568,6 +583,7 @@ export default function Home() {
 
   useEffect(() => {
     setMe(getStoredUser());
+    setLiked({ ...myHearts() });
     const token = localStorage.getItem('token');
     if (cache && cache.token !== token) cache = null; // signed in or out since
     wantedTab.current = asTab(new URLSearchParams(window.location.search).get('tab'));

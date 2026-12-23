@@ -10,8 +10,9 @@
  *   403 PLUS_REQUIRED -> the paywall, sourced 'replay'
  *   404               -> "This recording isn't here"
  */
-import { useEffect, useMemo, useState } from 'react';
-import { apiFetch, authHeaders } from '@/utils/api';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { authHeaders } from '@/utils/api';
+import { saveHeart } from '@/lib/myHearts';
 import { goSignIn } from '@/lib/signIn';
 import { goBack } from '@/lib/back';
 import Head from 'next/head';
@@ -139,12 +140,16 @@ export default function ReplayPage() {
     return () => { alive = false; };
   }, [data?.creatorUsername, data?.creatorUserId]);
 
+  const likedNow = useRef(false); likedNow.current = !!data?.liked;
   async function like() {
     if (!localStorage.getItem('token')) { goSignIn(); return; }
     const put = (liked: boolean) => setData((d) => d && d.liked !== liked ? { ...d, liked, likes: Math.max(0, d.likes + (liked ? 1 : -1)) } : d);
-    const was = !!data?.liked;
-    put(!was);
-    try { await apiFetch(`/api/streams/${id}/like`, { method: 'POST' }); } catch { put(was); setToast("Like didn't save. Try again."); }
+    const want = !data?.liked;
+    put(want);
+    const saved = await saveHeart('streams', String(id), want);
+    if (saved === likedNow.current) return;
+    put(saved);
+    setToast("Like didn't save. Try again.");
   }
 
   const playbackId = useMemo(

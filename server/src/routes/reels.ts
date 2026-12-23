@@ -164,7 +164,7 @@ reelRouter.get('/suggested', optionalAuth, async (req: Request, res: Response, n
       creator: creatorMap.get(r.creatorId)?.user || null,
     }));
 
-    res.json({ reels: enriched });
+    res.json({ reels: await withReelHearts(enriched, userId) });
   } catch (err) {
     next(err);
   }

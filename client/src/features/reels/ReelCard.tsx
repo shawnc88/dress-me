@@ -12,6 +12,7 @@ import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import { goSignIn } from '@/lib/signIn';
 import { currencyAmount } from '@/lib/currency';
 import { getStoredUser } from '@/utils/authUser';
+import { myHearts, saveHeart } from '@/lib/myHearts';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
 
@@ -60,8 +61,9 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
   // The feed keeps several cards alive at once: the gift sheet is only mounted
   // on the card where someone actually reached for it.
   const [giftMounted, setGiftMounted] = useState(false);
-  const [liked, setLiked] = useState(!!reel.liked);
-  const [likesCount, setLikesCount] = useState(reel.likesCount);
+  const [liked, setLiked] = useState(() => myHearts()[reel.id] ?? !!reel.liked);
+  const [likesCount, setLikesCount] = useState(() => reel.likesCount + (liked ? 1 : 0) - (reel.liked ? 1 : 0));
+  const likedRef = useRef(liked); likedRef.current = liked;
   const [soundOn, setSoundOn] = useState(globalSoundOn);
   const [note, setNote] = useState<string | null>(null);
   const [own, setOwn] = useState(false);
@@ -193,12 +195,11 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
     const newLiked = !liked;
     setLiked(newLiked);
     setLikesCount(c => newLiked ? c + 1 : c - 1);
-    fetch(`${API_URL}/api/reels/${reel.id}/like`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {
-      setLiked(l => !l);
-      setLikesCount(c => newLiked ? c - 1 : c + 1);
+    saveHeart('reels', reel.id, newLiked).then((saved) => {
+      if (saved === likedRef.current) return;
+      setLiked(saved);
+      setLikesCount(c => saved ? c + 1 : c - 1);
+      setNote("Like didn't save. Try again.");
     });
     fetch(`${API_URL}/api/feed/event`, {
       method: 'POST',

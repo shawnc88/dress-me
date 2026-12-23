@@ -77,6 +77,16 @@ describe.skipIf(!isLocal)('hearts on shows and recordings (database)', async () 
     expect(await prisma.streamLike.count({ where: { streamId } })).toBeLessThanOrEqual(1);
   });
 
+  it('the Reels page and the feed both say a clip is already liked', async () => {
+    const reel = await prisma.reel.create({ data: { creatorId, videoUrl: 'x', hashtags: [] } });
+    await call('POST', `/reels/${reel.id}/like`, fan);
+    for (const path of ['/reels/suggested?limit=100', '/reels?limit=100']) {
+      const at = async (as?: string) => (await call('GET', path, as)).body.reels.find((r: any) => r.id === reel.id);
+      expect(await at(fan)).toMatchObject({ liked: true, likesCount: 1, giftCount: 0 });
+      expect(await at()).toMatchObject({ liked: false });
+    }
+  });
+
   it('needs an account', async () => { expect((await like()).status).toBe(401); });
 
   it('refuses whoever may not watch: blocked, hidden, removed, members only, not over', async () => {
