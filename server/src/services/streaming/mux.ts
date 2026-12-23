@@ -18,6 +18,8 @@ function getMux(): Mux {
   return muxClient;
 }
 
+export const MUX_RTMP_URL = 'rtmp://global-live.mux.com:5222/app';
+
 export interface MuxLiveStream {
   muxStreamId: string;
   streamKey: string;
@@ -58,7 +60,7 @@ export async function createMuxLiveStream(
   return {
     muxStreamId: liveStream.id,
     streamKey: liveStream.stream_key || '',
-    rtmpUrl: `rtmp://global-live.mux.com:5222/app`,
+    rtmpUrl: MUX_RTMP_URL,
     playbackId,
     playbackUrl: `https://stream.mux.com/${playbackId}.m3u8`,
   };

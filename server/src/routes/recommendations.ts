@@ -10,7 +10,7 @@ recommendationRouter.get('/streams', authenticate, async (req: Request, res: Res
   try {
     const limit = Number(req.query.limit) || 10;
     const streams = await getRecommendedStreams(req.user!.userId, limit);
-    res.json({ streams });
+    res.set('Cache-Control', 'private, no-store').json({ streams });
   } catch (err) {
     next(err);
   }

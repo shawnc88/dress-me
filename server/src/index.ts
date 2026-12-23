@@ -62,6 +62,7 @@ import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
 import { openAllowedShows } from './services/birthDate';
 import { sweepViewerCounts } from './services/presence';
+import { CAMERA_CHECK_MS, sweepCameras } from './services/cameraWatch';
 import { sweepGuests } from './services/suite/guests';
 import rateLimit from 'express-rate-limit';
 import { logger } from './utils/logger';
@@ -303,6 +304,9 @@ httpServer.listen(env.PORT, () => {
 
   // People who close the app without leaving drop out of the viewer counts.
   setInterval(() => { sweepViewerCounts().catch(() => {}); }, 15 * 1000);
+
+  // A host whose camera stopped and did not come back: end the show.
+  setInterval(() => { sweepCameras().catch(() => {}); }, CAMERA_CHECK_MS);
 
   // Guests on camera: free the places of people who dropped out, and never let
   // guests keep a show on air once the host is gone.

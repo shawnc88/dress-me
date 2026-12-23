@@ -1,20 +1,22 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
-import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, type LatencyMode } from '../services/streaming/mux';
+import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, MUX_RTMP_URL, type LatencyMode } from '../services/streaming/mux';
 import { egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, startRtmpEgress, stopEgress, verifyPublisherTracks } from '../services/streaming/livekit';
 import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { assertMayBeOnAir } from '../services/ageCheck';
 import { openShows } from '../services/birthDate';
+import { beingEnded, cameraNews, endedByItself, hostSays } from '../services/cameraWatch';
 import { endShow } from '../services/endShow';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
 import { heartsOnStreams } from '../services/hearts';
-import { assertNotBlocked, canWatchStream, playbackFor } from '../services/streamAccess';
+import { assertNotBlocked, canWatchStream, playbackFor, shownRecordings, showsShownTo, statusShownTo } from '../services/streamAccess';
 
 export const streamRouter = Router();
 
@@ -38,9 +40,11 @@ const createStreamSchema = z.object({
  * public response.
  */
 export function publicStream<T extends Record<string, any>>(stream: T) {
-  const { muxStreamKey, muxStreamId, livekitEgressId, creator, ...rest } = stream;
+  const { muxStreamKey, muxStreamId, livekitEgressId, cameraOff, cameraGoneAt, cameraCheckedAt, cameraToldAt, recorderDownAt, creator, ...rest } = stream;
   return {
     ...rest,
+    camera: cameraNews({ status: rest.status, cameraGoneAt, cameraOff, recorderDownAt }),
+    endedByItself: endedByItself({ status: rest.status, endedAt: rest.endedAt, cameraGoneAt, cameraCheckedAt, cameraOff, recorderDownAt }),
     creator: creator
       ? {
           id: creator.id,
@@ -111,42 +115,55 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
       await endStaleStreams();
     }
 
-    const streams = await prisma.stream.findMany({
-      where: {
-        status: status as any,
-        AND: [
-          // Open shows, plus the viewer's own and those of creators they are a
-          // member of. Staff may enter every room, so they see every show.
-          ...(req.user?.role === 'ADMIN' ? [] : [{ OR: [{ streamType: 'PUBLIC' as const }, ...(await memberOnlyShows(req.user?.userId))] }]),
-          // Only from accounts that may be listed. A hidden creator still sees
-          // their own: the studio and Go live find their booked show here.
-          {
-            OR: [
-              { creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } } },
-              ...(req.user ? [{ creator: { userId: req.user.userId } }] : []),
-            ],
-          },
-        ],
-        ...(blockedCreatorIds.size > 0 ? { creatorId: { notIn: [...blockedCreatorIds] } } : {}),
-        // The Scheduled shelf only makes sense for streams with a real, upcoming
-        // date — undated placeholders and past sessions would sit there forever.
-        // 1h grace keeps a session visible while it's starting late.
-        ...(status === 'SCHEDULED'
-          ? { scheduledFor: { gte: new Date(Date.now() - 60 * 60 * 1000) } }
-          : {}),
-      },
+    const where: Prisma.StreamWhereInput = {
+      status: status as any,
+      AND: [
+        // Open shows, plus the viewer's own and those of creators they are a
+        // member of. Staff may enter every room, so they see every show.
+        ...(req.user?.role === 'ADMIN' ? [] : [{ OR: [{ streamType: 'PUBLIC' as const }, ...(await memberOnlyShows(req.user?.userId))] }]),
+        // Only from accounts that may be listed. A hidden creator still sees
+        // their own: the studio and Go live find their booked show here.
+        {
+          OR: [
+            { creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } } },
+            ...(req.user ? [{ creator: { userId: req.user.userId } }] : []),
+          ],
+        },
+      ],
+      ...(blockedCreatorIds.size > 0 ? { creatorId: { notIn: [...blockedCreatorIds] } } : {}),
+      // The Scheduled shelf only makes sense for streams with a real, upcoming
+      // date — undated placeholders and past sessions would sit there forever.
+      // 1h grace keeps a session visible while it's starting late.
+      ...(status === 'SCHEDULED'
+        ? { scheduledFor: { gte: new Date(Date.now() - 60 * 60 * 1000) } }
+        : {}),
+    };
+    const orderBy: Prisma.StreamOrderByWithRelationInput[] = status === 'SCHEDULED' ? [{ scheduledFor: 'asc' }] : [{ viewerCount: 'desc' }, { id: 'desc' }];
+    let page: Prisma.StreamFindManyArgs = { where, orderBy, take: Number(limit), skip: Number(offset) };
+
+    // Shows that are over: pick the page first, from what this viewer may see.
+    if (status !== 'LIVE' && status !== 'SCHEDULED' && req.user?.role !== 'ADMIN') {
+      const from = Number(offset);
+      const ids: string[] = [];
+      let at = 0;
+      for await (const s of shownRecordings(req.user, from + Math.min(Number(limit), 1000), (p) =>
+        prisma.stream.findMany({ where, orderBy, ...p, select: { id: true, creator: { select: { userId: true } } } }))) {
+        if (at++ >= from) ids.push(s.id);
+      }
+      page = { where: { id: { in: ids } }, orderBy };
+    }
+
+    const streams = await showsShownTo(req.user, await prisma.stream.findMany({
+      ...page,
       include: {
         creator: {
           include: { user: { select: { username: true, displayName: true, avatarUrl: true } } },
         },
       },
-      orderBy: status === 'SCHEDULED' ? { scheduledFor: 'asc' } : { viewerCount: 'desc' },
-      take: Number(limit),
-      skip: Number(offset),
-    });
+    }));
 
     const hearts = status === 'LIVE' ? await heartsOnStreams(streams.map((s) => s.id), req.user?.userId) : null;
-    res.json({ streams: streams.map((s) => ({ ...publicStream(s), ...hearts?.(s.id) })) });
+    res.set('Cache-Control', 'private, no-store').json({ streams: streams.map((s) => ({ ...publicStream(s), ...hearts?.(s.id) })) });
   } catch (err) {
     next(err);
   }
@@ -155,7 +172,7 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
 // Get single stream (includes playback URL for viewers)
 streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const stream = await prisma.stream.findUnique({
+    const found = await prisma.stream.findUnique({
       where: { id: req.params.id },
       include: {
         creator: {
@@ -164,9 +181,11 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
         polls: { where: { isActive: true } },
       },
     });
-    if (!stream) throw new AppError(404, 'Stream not found');
+    if (!found) throw new AppError(404, 'Stream not found');
 
-    await assertNotBlocked(req.user, stream.creator.userId);
+    await assertNotBlocked(req.user, found.creator.userId);
+    // The page still opens, as for a show that was never recorded.
+    const [stream] = await showsShownTo(req.user, [found]);
     const hasAccess = await canWatchStream(stream, req.user);
 
     if (!hasAccess) {
@@ -178,7 +197,35 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
     }
 
     const { playbackUrl, tokens } = playbackFor(stream.muxPlaybackId);
-    res.json({ stream: publicStream(stream), playbackUrl, tokens });
+    res.set('Cache-Control', 'private, no-store').json({ stream: publicStream(stream), playbackUrl, tokens });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// A host whose app closed in the middle of a show: the one they can carry on with.
+streamRouter.get('/mine/on-air', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const stream = await prisma.stream.findFirst({
+      where: { status: 'LIVE', livekitEgressId: { not: null }, creator: { userId: req.user!.userId } },
+      orderBy: { startedAt: 'desc' },
+      include: { creator: { include: { user: { select: { username: true, displayName: true, avatarUrl: true } } } } },
+    });
+    res.json({ stream: stream && !beingEnded(stream) ? publicStream(stream) : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The host's screen says what their camera is doing: services/cameraWatch.ts
+streamRouter.post('/:id/camera', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { state, told } = z.object({ state: z.enum(['on', 'off', 'dropped']), told: z.boolean().optional() }).parse(req.body);
+    const stream = await prisma.stream.findUnique({ where: { id: req.params.id }, select: { creator: { select: { userId: true } } } });
+    if (!stream) throw new AppError(404, 'Stream not found');
+    if (stream.creator.userId !== req.user!.userId) throw new AppError(403, 'Not your stream');
+    await hostSays(req.params.id, state, told);
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
@@ -341,7 +388,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
   try {
     const stream = await prisma.stream.findUnique({
       where: { id: req.params.id },
-      select: { muxStreamId: true, status: true, ingestMode: true, creator: { select: { userId: true } } },
+      select: { muxStreamId: true, status: true, ingestMode: true, cameraGoneAt: true, cameraOff: true, recorderDownAt: true, creator: { select: { userId: true } } },
     });
     if (!stream) throw new AppError(404, 'Stream not found');
     await assertNotBlocked(req.user, stream.creator.userId);
@@ -355,9 +402,10 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
     }
 
     res.json({
-      streamStatus: stream.status,
+      streamStatus: await statusShownTo(req.user, stream),
       muxStatus,
       isPlayable: muxStatus === 'active',
+      camera: cameraNews(stream),
     });
   } catch (err) {
     next(err);
@@ -399,7 +447,7 @@ streamRouter.get('/:id/diagnostics', optionalAuth, async (req: Request, res: Res
 
     res.json({
       streamId: stream.id,
-      status: stream.status,
+      status: await statusShownTo(req.user, stream),
       muxStatus,
       ingestMode: stream.ingestMode,
       hasEgress: !!stream.livekitEgressId,
@@ -467,7 +515,8 @@ streamRouter.post(
   }
 );
 
-const MUX_RTMP_URL = 'rtmp://global-live.mux.com:5222/app';
+const showEnded = () => new AppError(409, 'This show has ended.');
+
 /** A recorder normally has its picture within a few seconds. */
 const PICTURE_WAIT_MS = 25_000;
 
@@ -507,6 +556,8 @@ streamRouter.post(
 
       // Asked again after the first answer was lost: it is on air, leave it there.
       if (existing.status === 'LIVE') return res.json({ stream: existing });
+      // A host who comes back as their show ends must not book it again.
+      if (existing.status === 'ENDED' || existing.status === 'ARCHIVED') throw showEnded();
 
       await openShows(req.user!.userId); // its key may still be closed from before they were 18
 
@@ -557,18 +608,24 @@ streamRouter.post(
         }
       }
 
-      // Mark as SCHEDULED — Mux webhook transitions to LIVE when video arrives
-      const stream = await prisma.stream.update({
-        where: { id: sid },
+      // It stays SCHEDULED until the Mux webhook says video has arrived. It may
+      // have ended, or already gone live, while the recorder was starting.
+      const { count } = await prisma.stream.updateMany({
+        where: { id: sid, status: { notIn: ['ENDED', 'ARCHIVED'] } },
         data: {
-          status: 'SCHEDULED',
           title,
           livekitRoomName: egressId ? sid : undefined,
           ...(egressId ? { livekitEgressId: egressId } : {}),
         },
       });
 
-      logger.info(`Stream ${sid}: set to SCHEDULED, egress=${egressId || 'none'}`);
+      if (!count) {
+        if (egressId) await stopEgress(egressId).catch(() => {});
+        throw showEnded();
+      }
+      const stream = await prisma.stream.findUnique({ where: { id: sid } });
+
+      logger.info(`Stream ${sid}: waiting for its picture, egress=${egressId || 'none'}`);
       res.json({ stream, egressId });
     } catch (err) {
       next(err);

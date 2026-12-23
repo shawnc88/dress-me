@@ -5,8 +5,9 @@ import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { assertMayBeOnAir } from '../services/ageCheck';
+import { beingEnded } from '../services/cameraWatch';
 import { openShows } from '../services/birthDate';
-import { generatePublisherToken, isLivekitConfigured } from '../services/streaming/livekit';
+import { generatePublisherToken, isLivekitConfigured, keepRoomOpen } from '../services/streaming/livekit';
 
 export const livekitRouter = Router();
 
@@ -40,6 +41,8 @@ livekitRouter.post(
       await assertMayBeOnAir(req.user!.userId, { already: stream.status === 'LIVE' });
       if (stream.status === 'SCHEDULED') await openShows(req.user!.userId);
       const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
+      if (stream.status === 'ENDED' || stream.status === 'ARCHIVED' || beingEnded(stream)) throw new AppError(409, 'This show has ended.');
+      await keepRoomOpen(stream.livekitRoomName || streamId);
       const token = await generatePublisherToken(
         stream.livekitRoomName || streamId,
         req.user!.userId,

@@ -5,7 +5,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { heartsOnStreams } from '../services/hearts';
 import { isPlus } from '../services/plus';
-import { assertNotBlocked, canWatchStream } from '../services/streamAccess';
+import { assertNotBlocked, canWatchStream, recordingHidden, shownRecordings } from '../services/streamAccess';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { recordingStill } from '../utils/recordingStill';
 import { threadsToCents } from '../utils/revenue';
@@ -62,12 +62,13 @@ async function shelfCreatorIds(userId: string, following: boolean): Promise<stri
 const STILL_SIZE = 'width=480&height=854&fit_mode=crop';
 
 async function loadReplays(
-  userId: string,
+  viewer: NonNullable<Request['user']>,
   following: boolean,
   limit: number,
   // Staff see every recording from everyone, with no cut-off date.
   everything = false,
 ): Promise<ReplayRow[]> {
+  const { userId } = viewer;
   let allowed: string[] = [];
   if (!everything) {
     const creatorIds = await shelfCreatorIds(userId, following);
@@ -79,7 +80,7 @@ async function loadReplays(
   }
 
   const since = new Date(Date.now() - REPLAY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-  const streams = await prisma.stream.findMany({
+  const streams = shownRecordings(viewer, 200, (page) => prisma.stream.findMany({
     where: {
       ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since }, streamType: 'PUBLIC' as const }),
       status: { in: [...OVER] },
@@ -87,8 +88,8 @@ async function loadReplays(
       // Hidden and deleted accounts stay out of every shelf.
       creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
     },
-    orderBy: { endedAt: 'desc' },
-    take: 200,
+    orderBy: [{ endedAt: 'desc' }, { id: 'desc' }],
+    ...page,
     select: {
       id: true,
       title: true,
@@ -97,15 +98,15 @@ async function loadReplays(
       thumbnailUrl: true,
       creatorId: true,
       creator: {
-        select: { id: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
+        select: { id: true, userId: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
       },
     },
-  });
+  }));
 
   // Cap each creator's shelf so one prolific streamer can't own the page.
   const perCreator = new Map<string, number>();
   const rows: ReplayRow[] = [];
-  for (const s of streams) {
+  for await (const s of streams) {
     const used = perCreator.get(s.creatorId) || 0;
     if (!everything && used >= MAX_PER_CREATOR) continue;
     perCreator.set(s.creatorId, used + 1);
@@ -135,7 +136,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
   try {
     const limit = Math.min(20, Math.max(1, Math.floor(Number(req.query.limit)) || 20));
     const blocked = await getBlockedCreatorIds(req.user?.userId);
-    const rows = await prisma.stream.findMany({
+    const rows = shownRecordings(req.user, 200, (page) => prisma.stream.findMany({
       where: {
         streamType: 'PUBLIC',
         status: { in: [...OVER] },
@@ -151,17 +152,17 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
           },
         },
       },
-      orderBy: { endedAt: 'desc' },
-      take: 200,
+      orderBy: [{ endedAt: 'desc' }, { id: 'desc' }],
+      ...page,
       select: {
         id: true, title: true, startedAt: true, endedAt: true, replayUrl: true, thumbnailUrl: true, creatorId: true,
         creator: { select: { userId: true, user: { select: { username: true, displayName: true, avatarUrl: true } } } },
       },
-    });
+    }));
 
     const perCreator = new Map<string, number>();
     const replays = [];
-    for (const s of rows) {
+    for await (const s of rows) {
       const seconds = Math.floor((s.endedAt!.getTime() - s.startedAt!.getTime()) / 1000);
       if (seconds < RECENT_MIN_SECONDS) continue;
       const used = perCreator.get(s.creatorId) || 0;
@@ -179,7 +180,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
       if (replays.length >= limit) break;
     }
     const hearts = await heartsOnStreams(replays.map((r) => r.id), req.user?.userId);
-    res.json({ replays: replays.map((r) => ({ ...r, ...hearts(r.id) })) });
+    res.set('Cache-Control', 'private, no-store').json({ replays: replays.map((r) => ({ ...r, ...hearts(r.id) })) });
   } catch (err) {
     next(err);
   }
@@ -194,7 +195,7 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
 
     // The last 14 days are free for everyone now, so the shelf is too.
     const staff = req.user!.role === 'ADMIN';
-    const items = await loadReplays(userId, following, staff ? 60 : limit, staff);
+    const items = await loadReplays(req.user!, following, staff ? 60 : limit, staff);
 
     // Which ones they've already opened (the shelf dims them).
     const watched = items.length
@@ -205,7 +206,7 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
       : [];
     const watchedSet = new Set(watched.map((w) => w.streamId));
 
-    res.json({
+    res.set('Cache-Control', 'private, no-store').json({
       replays: items.map((i) => ({ ...i, watched: watchedSet.has(i.streamId) })),
       windowDays: REPLAY_WINDOW_DAYS,
       following,
@@ -230,6 +231,8 @@ async function watchableReplay<T extends ReplayStream>(stream: T | null, user: R
     throw new AppError(404, 'Replay not found');
   }
   if (user && (await getBlockedCreatorIds(user.userId)).has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+  // Before the members and Plus answers: those would say there is one.
+  if (await recordingHidden(user, stream.creator.userId)) throw new AppError(404, 'Replay not found');
 
   // A members-only show stays members-only once it is a recording. Neither
   // the free window nor Plus opens it; the same membership that opened the
@@ -352,7 +355,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
         .catch((err: any) => logger.warn(`ReplayView upsert failed: ${err?.message || err}`));
     }
 
-    res.json({
+    res.set('Cache-Control', 'private, no-store').json({
       replayUrl: stream.replayUrl,
       stream: {
         id: stream.id,

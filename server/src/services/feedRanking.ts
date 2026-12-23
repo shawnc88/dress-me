@@ -1,5 +1,6 @@
 import { withReelHearts } from './hearts';
 import { under18UserIds } from './ageCheck';
+import { showsShownTo } from './streamAccess';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
@@ -243,7 +244,7 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
   });
 
   return {
-    liveNow: liveStreams.map(publicStream),
+    liveNow: (await showsShownTo(userId ? { userId } : undefined, liveStreams)).map(publicStream),
     forYou: await withReelHearts(enrichedReels.slice(0, 15), userId),
     suggestedReels: enrichedReels.slice(15, 30),
     photoPosts,
