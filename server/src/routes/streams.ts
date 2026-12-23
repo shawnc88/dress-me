@@ -11,6 +11,7 @@ import { rollRecurringShow } from '../services/recurrence';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
+import { heartsOnStreams } from '../services/hearts';
 import { assertNotBlocked, canWatchStream, playbackFor } from '../services/streamAccess';
 
 export const streamRouter = Router();
@@ -142,7 +143,8 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
       skip: Number(offset),
     });
 
-    res.json({ streams: streams.map(publicStream) });
+    const hearts = status === 'LIVE' ? await heartsOnStreams(streams.map((s) => s.id), req.user?.userId) : null;
+    res.json({ streams: streams.map((s) => ({ ...publicStream(s), ...hearts?.(s.id) })) });
   } catch (err) {
     next(err);
   }
