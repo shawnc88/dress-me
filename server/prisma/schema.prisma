@@ -239,6 +239,7 @@ model Stream {
   cameraGoneAt     DateTime?    // no picture from the host since then
   cameraCheckedAt  DateTime?    // LiveKit last said so; in the future while one server ends the show
   cameraToldAt     DateTime?    // the host has been told about this drop
+  recorderDownAt   DateTime?    // the host is there, but nothing sends their picture out since then
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 

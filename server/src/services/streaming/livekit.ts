@@ -157,9 +157,11 @@ export async function keepRoomOpen(roomName: string): Promise<void> {
 }
 
 /** Is the room being sent out to viewers? Null when LiveKit could not say. */
-export async function isBroadcasting(roomName: string): Promise<boolean | null> {
+export async function recorderState(roomName: string): Promise<'sending' | 'starting' | 'none' | null> {
   try {
-    return (await getEgressClient().listEgress({ roomName, active: true })).length > 0;
+    const running = await getEgressClient().listEgress({ roomName, active: true });
+    if (running.some((e) => e.status === EgressStatus.EGRESS_ACTIVE)) return 'sending';
+    return running.length ? 'starting' : 'none'; // or stopping: either way, not the moment for a second one
   } catch (err: any) {
     logger.warn(`LiveKit room "${roomName}": could not ask about the recorder: ${err?.message || err}`);
     return null;

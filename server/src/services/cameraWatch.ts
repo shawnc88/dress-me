@@ -4,7 +4,7 @@ import { logger } from '../utils/logger';
 import { endShow } from './endShow';
 import { ringUser } from './pushNotifications';
 import { broadcastRoom } from './suite/guests';
-import { findLayoutPage, hostCamera, isBroadcasting, isLivekitConfigured, startRtmpEgress, stopEgress, type HostCamera } from './streaming/livekit';
+import { findLayoutPage, hostCamera, isLivekitConfigured, recorderState, startRtmpEgress, stopEgress, type HostCamera } from './streaming/livekit';
 import { MUX_RTMP_URL } from './streaming/mux';
 
 // A host's camera can stop without them knowing, and the recorder then keeps
@@ -24,6 +24,8 @@ const LOOK_AGAIN_MS = 3000;
 const JUST_BACK_MS = 20_000;
 /** A host who keeps joining without a picture does not hold a show open past this. */
 const HARD_LIMIT_MS = CAMERA_LIMIT_MS + 60_000;
+/** The host is there with their camera on, but no recorder will run: our fault, so they get longer. */
+export const RECORDER_LIMIT_MS = 5 * 60_000;
 /** This long without their screen saying it has told them: they are out of the app, so their phone rings, once. */
 const TELL_AFTER_MS = 15_000;
 /** One server ends the show; if it stops half way, another may after this. */
@@ -31,7 +33,7 @@ const ENDING_MS = 60_000;
 
 const wanted = {
   id: true, status: true, creatorId: true, muxStreamId: true, muxStreamKey: true, livekitEgressId: true, livekitRoomName: true,
-  cameraOff: true, cameraGoneAt: true, cameraCheckedAt: true, cameraToldAt: true,
+  cameraOff: true, cameraGoneAt: true, cameraCheckedAt: true, cameraToldAt: true, recorderDownAt: true,
   creator: { select: { userId: true } },
 } satisfies Prisma.StreamSelect;
 type Show = Prisma.StreamGetPayload<{ select: typeof wanted }>;
@@ -69,23 +71,13 @@ async function look(show: Show, clock: Clock): Promise<void> {
     return;
   }
 
-  if (!pictureGone(seen, show.cameraOff)) {
-    if (!show.cameraGoneAt) return;
-    // The recorder first: if this fails, the next look tries again.
-    if (!(await sendAgain(show, clock))) return;
-    const { count } = await prisma.stream.updateMany({
-      where: { id: show.id, cameraGoneAt: show.cameraGoneAt },
-      data: { cameraGoneAt: null, cameraCheckedAt: null, cameraToldAt: null },
-    });
-    if (count) logger.info(`Stream ${show.id}: the host is back`);
-    return;
-  }
+  if (!pictureGone(seen, show.cameraOff)) return checkRecorder(show, clock);
 
   const now = clock.now();
-  const checked = show.cameraCheckedAt?.getTime() ?? 0;
-  if (checked > now) return; // another server is ending it
-  const unwatched = now - checked > UNWATCHED_MS;
-  const gone = unwatched ? 0 : now - show.cameraGoneAt!.getTime();
+  if (beingEnded(show, now)) return;
+  // Not looked at for a while, or until now it was the recorder and not the host: count from here.
+  const fresh = unwatched(show, now) || !!show.recorderDownAt;
+  const gone = fresh ? 0 : now - show.cameraGoneAt!.getTime();
   const justBack = seen.connected && now - seen.joinedAt < JUST_BACK_MS && gone < HARD_LIMIT_MS;
   const over = gone >= CAMERA_LIMIT_MS && !justBack;
   const tell = !over && !show.cameraToldAt && gone >= TELL_AFTER_MS;
@@ -95,7 +87,8 @@ async function look(show: Show, clock: Clock): Promise<void> {
     where: { id: show.id, ...onAir, cameraGoneAt: show.cameraGoneAt, cameraCheckedAt: show.cameraCheckedAt },
     data: {
       cameraCheckedAt: new Date(over ? now + ENDING_MS : now),
-      ...(unwatched ? { cameraGoneAt: new Date(now) } : {}),
+      ...(fresh ? { cameraGoneAt: new Date(now) } : {}),
+      ...(show.recorderDownAt ? { recorderDownAt: null, cameraToldAt: null } : {}),
       ...(tell ? { cameraToldAt: new Date(now) } : {}),
     },
   });
@@ -105,36 +98,83 @@ async function look(show: Show, clock: Clock): Promise<void> {
     await endShow(show);
   } else if (tell) {
     await ringUser(host, {
-      title: 'Your camera stopped',
-      body: 'Viewers can’t see you. Open the app to carry on, or your show ends in less than 2 minutes.',
+      title: show.cameraOff ? 'You lost connection' : 'Your camera stopped',
+      body: `Viewers can’t ${show.cameraOff ? 'hear' : 'see'} you. Open the app to carry on, or your show ends in less than 2 minutes.`,
       url: '/dashboard/go-live',
     }).catch((err) => logger.warn(`Stream ${show.id}: could not tell the host: ${err?.message || err}`));
   }
 }
 
+/** One server has taken on ending it, and is part way through. */
+export function beingEnded(show: { cameraCheckedAt: Date | null }, now = Date.now()): boolean {
+  return !!show.cameraCheckedAt && show.cameraCheckedAt.getTime() > now;
+}
+const unwatched = (show: Show, now: number) => now - (show.cameraCheckedAt?.getTime() ?? 0) > UNWATCHED_MS;
+
+/** The host is fine. Is their picture going out? If not, start the recorder again, but not for ever. */
+async function checkRecorder(show: Show, clock: Clock): Promise<void> {
+  const room = broadcastRoom(show);
+  let recorder = await recorderState(room);
+  if (!recorder) return; // LiveKit can't say
+  if (recorder === 'sending') {
+    if (!show.cameraGoneAt) return;
+    const { count } = await prisma.stream.updateMany({
+      where: { id: show.id, cameraGoneAt: show.cameraGoneAt },
+      data: { cameraGoneAt: null, cameraCheckedAt: null, cameraToldAt: null, recorderDownAt: null },
+    });
+    if (count) logger.info(`Stream ${show.id}: the picture is going out again`);
+    return;
+  }
+  if (!show.cameraGoneAt) {
+    // Nobody told us it stopped. Look twice: the show may be ending this second.
+    const firstSeen = clock.now();
+    await clock.wait(LOOK_AGAIN_MS);
+    recorder = await recorderState(room);
+    if (!recorder || recorder === 'sending') return;
+    const { count } = await prisma.stream.updateMany({
+      where: { id: show.id, ...onAir, cameraGoneAt: null },
+      data: { cameraGoneAt: new Date(firstSeen), recorderDownAt: new Date(firstSeen), cameraCheckedAt: new Date(clock.now()) },
+    });
+    if (count) logger.warn(`Stream ${show.id}: the host is there but no recorder is running`);
+    return;
+  }
+
+  const now = clock.now();
+  if (beingEnded(show, now)) return;
+  const fresh = unwatched(show, now) || !show.recorderDownAt;
+  const down = fresh ? 0 : now - show.recorderDownAt!.getTime();
+  const over = down >= RECORDER_LIMIT_MS;
+  const { count } = await prisma.stream.updateMany({
+    where: { id: show.id, ...onAir, cameraGoneAt: show.cameraGoneAt, cameraCheckedAt: show.cameraCheckedAt },
+    data: { cameraCheckedAt: new Date(over ? now + ENDING_MS : now), ...(fresh ? { recorderDownAt: new Date(now) } : {}) },
+  });
+  if (!count) return;
+  if (over) {
+    logger.error(`Stream ${show.id}: no recorder for ${Math.round(down / 1000)} s though the host is there, ending it`);
+    await endShow(show);
+  } else if (recorder === 'none') {
+    await startRecorder(show, clock);
+  }
+}
+
 const RESTARTING = 'restarting:';
 
-/** Make sure viewers get the picture again. False when it is not on its way yet. */
-async function sendAgain(show: Show, clock: Clock): Promise<boolean> {
-  const room = broadcastRoom(show);
-  const sending = await isBroadcasting(room);
-  if (sending !== false) return sending === true;
-  if (!show.muxStreamKey) return true;
+/** The next look sees whether it really got going. */
+async function startRecorder(show: Show, clock: Clock): Promise<void> {
+  if (!show.muxStreamKey) return;
   const mark = show.livekitEgressId!;
-  if (mark.startsWith(RESTARTING) && clock.now() - Number(mark.slice(RESTARTING.length)) < ENDING_MS) return false;
+  if (mark.startsWith(RESTARTING) && clock.now() - Number(mark.slice(RESTARTING.length)) < ENDING_MS) return;
   // Two recorders on one stream key would fight, so one server starts it.
   const claim = `${RESTARTING}${clock.now()}`;
   const { count } = await prisma.stream.updateMany({ where: { id: show.id, ...onAir, livekitEgressId: mark }, data: { livekitEgressId: claim } });
-  if (!count) return false;
+  if (!count) return;
   try {
-    const next = await startRtmpEgress(room, MUX_RTMP_URL, show.muxStreamKey, await findLayoutPage());
+    const next = await startRtmpEgress(broadcastRoom(show), MUX_RTMP_URL, show.muxStreamKey, await findLayoutPage());
     const { count: kept } = await prisma.stream.updateMany({ where: { id: show.id, ...onAir, livekitEgressId: claim }, data: { livekitEgressId: next } });
     if (!kept) await stopEgress(next).catch(() => {}); // ended meanwhile
-    return !!kept;
   } catch (err: any) {
     logger.error(`Stream ${show.id}: the recorder did not start again: ${err?.message || err}`);
     await prisma.stream.updateMany({ where: { id: show.id, livekitEgressId: claim }, data: { livekitEgressId: mark } });
-    return false;
   }
 }
 
@@ -145,16 +185,17 @@ export async function checkCamera(streamId: string, clock = real): Promise<void>
   if (show) await look(show, clock);
 }
 
-let sweeping = false;
+const looking = new Set<string>();
+/** Each show on its own: one that LiveKit is slow about must not hold up the others' counts. */
 export async function sweepCameras(clock = real): Promise<void> {
-  if (sweeping || !isLivekitConfigured()) return;
-  sweeping = true;
-  try {
-    const shows = await prisma.stream.findMany({ where: onAir, select: wanted });
-    await Promise.all(shows.map((show) => look(show, clock).catch((err) => logger.warn(`Camera check: show ${show.id}: ${err?.message || err}`))));
-  } finally {
-    sweeping = false;
-  }
+  if (!isLivekitConfigured()) return;
+  const shows = await prisma.stream.findMany({ where: onAir, select: wanted });
+  await Promise.all(shows.filter((show) => !looking.has(show.id)).map(async (show) => {
+    looking.add(show.id);
+    await look(show, clock)
+      .catch((err) => logger.warn(`Camera check: show ${show.id}: ${err?.message || err}`))
+      .finally(() => looking.delete(show.id));
+  }));
 }
 
 /**
@@ -173,18 +214,29 @@ export async function pictureStoppedAtMux(muxStreamId: string): Promise<boolean>
   return true;
 }
 
-/** What the host's own screen says. Only their switch is believed; the rest is a reason to look now. */
-export async function hostSays(streamId: string, state: 'on' | 'off' | 'dropped'): Promise<void> {
+/** What the host's own screen says. Only their switch is believed; the rest is a reason to look now. `told`: the notice is in front of them. */
+export async function hostSays(streamId: string, state: 'on' | 'off' | 'dropped', told = state === 'dropped'): Promise<void> {
   await prisma.stream.updateMany({
     where: { id: streamId },
-    data: { cameraOff: state === 'off', cameraToldAt: state === 'dropped' ? new Date() : null },
+    data: { cameraOff: state === 'off', cameraToldAt: told ? new Date() : null },
   });
   void checkCamera(streamId).catch((err) => logger.warn(`Camera check: show ${streamId}: ${err?.message || err}`));
 }
 
+export interface CameraNews {
+  goneForMs: number;
+  endsInMs: number;
+  /** Their camera stopped, or they left with it already off, or the fault is ours and they are still there. */
+  why: 'camera' | 'connection' | 'picture';
+}
+
 /** For the screens: how long the picture has been gone, and how long is left. Lengths, so no clock has to agree. */
-export function cameraNews(show: { status: string; cameraGoneAt?: Date | null }, now = Date.now()): { goneForMs: number; endsInMs: number } | null {
+export function cameraNews(
+  show: { status: string; cameraGoneAt?: Date | null; cameraOff?: boolean | null; recorderDownAt?: Date | null },
+  now = Date.now(),
+): CameraNews | null {
   if (show.status !== 'LIVE' || !show.cameraGoneAt) return null;
   const goneForMs = Math.max(0, now - show.cameraGoneAt.getTime());
-  return { goneForMs, endsInMs: Math.max(0, CAMERA_LIMIT_MS - goneForMs) };
+  const left = show.recorderDownAt ? RECORDER_LIMIT_MS - (now - show.recorderDownAt.getTime()) : CAMERA_LIMIT_MS - goneForMs;
+  return { goneForMs, endsInMs: Math.max(0, left), why: show.recorderDownAt ? 'picture' : show.cameraOff ? 'connection' : 'camera' };
 }

@@ -9,7 +9,7 @@ import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { assertMayBeOnAir } from '../services/ageCheck';
 import { openShows } from '../services/birthDate';
-import { cameraNews, hostSays } from '../services/cameraWatch';
+import { beingEnded, cameraNews, hostSays } from '../services/cameraWatch';
 import { endShow } from '../services/endShow';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
@@ -39,10 +39,10 @@ const createStreamSchema = z.object({
  * public response.
  */
 export function publicStream<T extends Record<string, any>>(stream: T) {
-  const { muxStreamKey, muxStreamId, livekitEgressId, cameraOff, cameraGoneAt, cameraCheckedAt, cameraToldAt, creator, ...rest } = stream;
+  const { muxStreamKey, muxStreamId, livekitEgressId, cameraOff, cameraGoneAt, cameraCheckedAt, cameraToldAt, recorderDownAt, creator, ...rest } = stream;
   return {
     ...rest,
-    camera: cameraNews({ status: rest.status, cameraGoneAt }),
+    camera: cameraNews({ status: rest.status, cameraGoneAt, cameraOff, recorderDownAt }),
     creator: creator
       ? {
           id: creator.id,
@@ -194,7 +194,7 @@ streamRouter.get('/mine/on-air', authenticate, async (req: Request, res: Respons
       orderBy: { startedAt: 'desc' },
       include: { creator: { include: { user: { select: { username: true, displayName: true, avatarUrl: true } } } } },
     });
-    res.json({ stream: stream && publicStream(stream) });
+    res.json({ stream: stream && !beingEnded(stream) ? publicStream(stream) : null });
   } catch (err) {
     next(err);
   }
@@ -203,11 +203,11 @@ streamRouter.get('/mine/on-air', authenticate, async (req: Request, res: Respons
 // The host's screen says what their camera is doing: services/cameraWatch.ts
 streamRouter.post('/:id/camera', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { state } = z.object({ state: z.enum(['on', 'off', 'dropped']) }).parse(req.body);
+    const { state, told } = z.object({ state: z.enum(['on', 'off', 'dropped']), told: z.boolean().optional() }).parse(req.body);
     const stream = await prisma.stream.findUnique({ where: { id: req.params.id }, select: { creator: { select: { userId: true } } } });
     if (!stream) throw new AppError(404, 'Stream not found');
     if (stream.creator.userId !== req.user!.userId) throw new AppError(403, 'Not your stream');
-    await hostSays(req.params.id, state);
+    await hostSays(req.params.id, state, told);
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -371,7 +371,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
   try {
     const stream = await prisma.stream.findUnique({
       where: { id: req.params.id },
-      select: { muxStreamId: true, status: true, ingestMode: true, cameraGoneAt: true, creator: { select: { userId: true } } },
+      select: { muxStreamId: true, status: true, ingestMode: true, cameraGoneAt: true, cameraOff: true, recorderDownAt: true, creator: { select: { userId: true } } },
     });
     if (!stream) throw new AppError(404, 'Stream not found');
     await assertNotBlocked(req.user, stream.creator.userId);
@@ -498,6 +498,8 @@ streamRouter.post(
   }
 );
 
+const showEnded = () => new AppError(409, 'This show has ended.');
+
 /** A recorder normally has its picture within a few seconds. */
 const PICTURE_WAIT_MS = 25_000;
 
@@ -537,6 +539,8 @@ streamRouter.post(
 
       // Asked again after the first answer was lost: it is on air, leave it there.
       if (existing.status === 'LIVE') return res.json({ stream: existing });
+      // A host who comes back as their show ends must not book it again.
+      if (existing.status === 'ENDED' || existing.status === 'ARCHIVED') throw showEnded();
 
       await openShows(req.user!.userId); // its key may still be closed from before they were 18
 
@@ -587,18 +591,24 @@ streamRouter.post(
         }
       }
 
-      // Mark as SCHEDULED — Mux webhook transitions to LIVE when video arrives
-      const stream = await prisma.stream.update({
-        where: { id: sid },
+      // It stays SCHEDULED until the Mux webhook says video has arrived. It may
+      // have ended, or already gone live, while the recorder was starting.
+      const { count } = await prisma.stream.updateMany({
+        where: { id: sid, status: { notIn: ['ENDED', 'ARCHIVED'] } },
         data: {
-          status: 'SCHEDULED',
           title,
           livekitRoomName: egressId ? sid : undefined,
           ...(egressId ? { livekitEgressId: egressId } : {}),
         },
       });
 
-      logger.info(`Stream ${sid}: set to SCHEDULED, egress=${egressId || 'none'}`);
+      if (!count) {
+        if (egressId) await stopEgress(egressId).catch(() => {});
+        throw showEnded();
+      }
+      const stream = await prisma.stream.findUnique({ where: { id: sid } });
+
+      logger.info(`Stream ${sid}: waiting for its picture, egress=${egressId || 'none'}`);
       res.json({ stream, egressId });
     } catch (err) {
       next(err);

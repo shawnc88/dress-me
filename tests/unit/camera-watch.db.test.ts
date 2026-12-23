@@ -13,14 +13,16 @@ Object.assign(process.env, { LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 'uni
 // LiveKit is a stand-in at its own client, so our reading of its answers is tested too.
 const lk = vi.hoisted(() => ({
   people: [] as any[], down: false, noRoom: false, sending: true, asked: 0, started: 0, deleted: 0, rooms: [] as any[], rung: [] as string[],
+  said: [] as string[], stopped: [] as string[], refuses: false, starting: false, slow: '', starts: null as null | (() => Promise<void>),
 }));
 vi.mock('../../server/node_modules/livekit-server-sdk', async (real) => {
   const sdk = await real<any>();
   return {
     ...sdk,
     RoomServiceClient: class {
-      async listParticipants() {
+      async listParticipants(room: string) {
         lk.asked++;
+        if (room === lk.slow) await new Promise(() => {});
         if (lk.down) throw new Error('unreachable');
         if (lk.noRoom) throw new sdk.TwirpError('Not Found', 'no room', 404, 'not_found');
         return lk.people;
@@ -29,16 +31,19 @@ vi.mock('../../server/node_modules/livekit-server-sdk', async (real) => {
       async deleteRoom() { lk.deleted++; }
     },
     EgressClient: class {
-      async listEgress() { if (lk.down) throw new Error('unreachable'); return lk.sending ? [{}] : []; }
-      async startRoomCompositeEgress() { lk.sending = true; return { egressId: `eg_new_${++lk.started}` }; }
-      async stopEgress() {}
+      async listEgress() { if (lk.down) throw new Error('unreachable'); return lk.sending ? [{ status: lk.starting ? 0 : 1 }] : []; }
+      async startRoomCompositeEgress() {
+        if (lk.refuses) throw new sdk.TwirpError('Too Many', 'quota', 429, 'resource_exhausted');
+        await lk.starts?.();
+        lk.sending = true; return { egressId: `eg_new_${++lk.started}` }; }
+      async stopEgress(id: string) { lk.stopped.push(id); }
     },
   };
 });
 vi.mock('../../server/src/index', () => ({ io: { to: () => ({ emit: () => {} }) } }));
 vi.mock('../../server/src/services/email', async (real) => ({ ...(await real<object>()), sendModerationAlert: async () => {} }));
 vi.mock('../../server/src/services/streaming/mux', async (real) => ({ ...(await real<object>()), isMuxConfigured: () => false }));
-vi.mock('../../server/src/services/pushNotifications', async (real) => ({ ...(await real<object>()), ringUser: async (id: string) => { lk.rung.push(id); return true; } }));
+vi.mock('../../server/src/services/pushNotifications', async (real) => ({ ...(await real<object>()), ringUser: async (id: string, m: { title: string; body: string }) => { lk.rung.push(id); lk.said.push(`${m.title}. ${m.body}`); return true; } }));
 
 describe.skipIf(!isLocal)('a host whose camera stops (database)', async () => {
   if (!isLocal) return;
@@ -101,7 +106,7 @@ describe.skipIf(!isLocal)('a host whose camera stops (database)', async () => {
     show = (await prisma.stream.create({
       data: { creatorId, title: 'A show', status: 'LIVE', startedAt: new Date(T0 - 600_000), muxStreamId: `mux_${host}`, muxStreamKey: 'key', livekitEgressId: 'eg_1', livekitRoomName: `room_${host}`, cameraOff: false },
     })).id;
-    Object.assign(lk, { people: [person(host)], down: false, noRoom: false, sending: true, asked: 0, started: 0, deleted: 0, rooms: [], rung: [] });
+    Object.assign(lk, { people: [person(host)], down: false, noRoom: false, sending: true, asked: 0, started: 0, deleted: 0, rooms: [], rung: [], said: [], stopped: [], refuses: false, starting: false, slow: '', starts: null });
   });
   afterAll(async () => {
     await prisma.user.deleteMany({ where: { id: { startsWith: `cw_${T0}_` } } });
@@ -280,7 +285,9 @@ describe.skipIf(!isLocal)('a host whose camera stops (database)', async () => {
   it('Mux going quiet is not the end of a camera show', async () => {
     lk.sending = false;
     expect(await pictureStoppedAtMux(`mux_${host}`)).toBe(true);
-    await vi.waitFor(async () => expect(await row()).toMatchObject({ status: 'LIVE', cameraGoneAt: null, livekitEgressId: 'eg_new_1' }));
+    await vi.waitFor(async () => expect((await row()).livekitEgressId).toBe('eg_new_1'));
+    await run(10); // and seen to be sending
+    expect(await row()).toMatchObject({ status: 'LIVE', cameraGoneAt: null, recorderDownAt: null });
   });
 
   it('a restarted recorder sends no second live alert, and the show keeps its start time', async () => {
@@ -302,11 +309,132 @@ describe.skipIf(!isLocal)('a host whose camera stops (database)', async () => {
     const { startedAt } = await row();
     lk.sending = false;
     await pictureStoppedAtMux(`mux_${host}`);
-    await vi.waitFor(async () => expect(await row()).toMatchObject({ cameraGoneAt: null }));
+    await vi.waitFor(async () => expect((await row()).livekitEgressId).toBe('eg_new_1'));
     await active();
     await new Promise((r) => setTimeout(r, 1500));
     expect(await told()).toBe(1);
     expect((await row()).startedAt).toEqual(startedAt);
+  });
+
+  describe('the host is there, but no recorder will run', () => {
+    const news = async () => (await call('GET', `/streams/${show}/status`)).body.camera;
+    beforeEach(() => { lk.sending = false; lk.refuses = true; });
+
+    it('is found without a word from Mux, said to be ours, and ends after 5 minutes', async () => {
+      await run(30);
+      expect(await news()).toMatchObject({ why: 'picture' });
+      expect((await news()).endsInMs).toBeGreaterThan(4 * 60_000);
+      await run(250);
+      expect(await status()).toBe('LIVE');
+      await run(40);
+      expect(await status()).toBe('ENDED');
+      expect(lk.deleted).toBe(1);
+      expect(lk.rung).toEqual([]); // their camera is fine
+    });
+    it('that starts at last carries on with the same show', async () => {
+      await run(240);
+      lk.refuses = false;
+      await run(20);
+      expect(await row()).toMatchObject({ status: 'LIVE', cameraGoneAt: null, recorderDownAt: null, livekitEgressId: 'eg_new_1' });
+      expect(lk.started).toBe(1);
+    });
+    it('that says it started but never sends is not taken for a picture', async () => {
+      lk.refuses = false;
+      lk.starting = true;
+      await run(60);
+      expect((await row()).recorderDownAt).not.toBeNull();
+      expect(lk.started).toBe(1);
+      await run(260);
+      expect(await status()).toBe('ENDED');
+    });
+    it('LiveKit unreachable is not counted', async () => {
+      await run(60);
+      lk.down = true;
+      await run(600);
+      lk.down = false;
+      await run(200);
+      expect(await status()).toBe('LIVE');
+    });
+    it('a camera that then drops gets its own 2 minutes', async () => {
+      await run(240);
+      lk.people = [];
+      await run(110);
+      expect(await status()).toBe('LIVE');
+      expect(lk.rung).toHaveLength(1);
+      expect(await row()).toMatchObject({ recorderDownAt: null });
+      await run(30);
+      expect(await status()).toBe('ENDED');
+    });
+    it('two servers end it once', async () => {
+      vi.resetModules();
+      const other = await import('../../server/src/services/cameraWatch');
+      for (let i = 0; i < 34; i++) {
+        time += 10_000;
+        await Promise.all([sweepCameras(clock), other.sweepCameras(clock)]);
+      }
+      expect(await status()).toBe('ENDED');
+      expect(lk.deleted).toBe(1);
+    });
+  });
+
+  it('a show LiveKit is slow about does not hold up the others', async () => {
+    const other = await prisma.creatorProfile.create({ data: { user: { create: { id: `cw_${T0}_${++n}`, email: `slow${n}_${T0}@test.local`, username: `slow${n}_${T0}`, displayName: 'Slow', passwordHash: 'x' } } } });
+    await prisma.stream.create({ data: { creatorId: other.id, title: 'Slow', status: 'LIVE', livekitEgressId: 'eg_s', livekitRoomName: 'slow-room' } });
+    lk.slow = 'slow-room';
+    lk.people = [];
+    for (let i = 0; i < 14; i++) {
+      time += 10_000;
+      void sweepCameras(clock); // never finishes
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    await vi.waitFor(async () => expect(await status()).toBe('ENDED'));
+  });
+
+  describe('a host who comes back as the show ends', () => {
+    const live = () => call('POST', `/streams/${show}/live`, {});
+    it('does not book an ended show again', async () => {
+      for (const over of ['ENDED', 'ARCHIVED'] as const) {
+        await prisma.stream.update({ where: { id: show }, data: { status: over } });
+        expect((await live()).status).toBe(409);
+        expect(await status()).toBe(over);
+      }
+      expect(lk.started).toBe(0);
+    });
+    it('is not let in, or offered the show, while one server is ending it', async () => {
+      await prisma.stream.update({ where: { id: show }, data: { cameraGoneAt: new Date(), cameraCheckedAt: new Date(Date.now() + 30_000) } });
+      expect((await call('POST', '/livekit/token', { streamId: show })).status).toBe(409);
+      expect((await call('GET', '/streams/mine/on-air')).body.stream).toBeNull();
+      expect(lk.rooms).toEqual([]);
+    });
+    it('a show that ends, or goes live, while its recorder starts keeps that', async () => {
+      const booked = { status: 'SCHEDULED' as const, livekitEgressId: null, livekitRoomName: null };
+      await prisma.stream.update({ where: { id: show }, data: booked });
+      lk.starts = async () => { await prisma.stream.update({ where: { id: show }, data: { status: 'ENDED' } }); };
+      expect((await live()).status).toBe(409);
+      expect(await status()).toBe('ENDED');
+      expect(lk.stopped).toEqual(['eg_new_1']);
+
+      await prisma.stream.update({ where: { id: show }, data: booked });
+      lk.starts = async () => { await prisma.stream.update({ where: { id: show }, data: { status: 'LIVE' } }); };
+      expect((await live()).status).toBe(200);
+      expect(await row()).toMatchObject({ status: 'LIVE', livekitEgressId: 'eg_new_2' });
+    });
+  });
+
+  it('a host who leaves with the camera already off is told about the connection, once', async () => {
+    await call('POST', `/streams/${show}/camera`, { state: 'off' });
+    lk.people = [];
+    await run(60);
+    expect(lk.said).toEqual([expect.stringMatching(/^You lost connection\. Viewers can’t hear you/)]);
+    expect((await call('GET', `/streams/${show}/status`)).body.camera.why).toBe('connection');
+    lk.people = [person(host, 'muted')];
+    await run(10);
+    // The next time their own screen has said it.
+    lk.people = [];
+    await call('POST', `/streams/${show}/camera`, { state: 'off', told: true });
+    await run(60);
+    expect(lk.said).toHaveLength(1);
+    expect((await row()).cameraOff).toBe(true);
   });
 
   it('screens are told in lengths of time, never the private columns', async () => {
@@ -315,6 +443,8 @@ describe.skipIf(!isLocal)('a host whose camera stops (database)', async () => {
     expect(seen.camera.goneForMs).toBeGreaterThanOrEqual(30_000);
     expect(seen).not.toHaveProperty('cameraOff');
     expect(seen).not.toHaveProperty('cameraGoneAt');
+    expect(seen).not.toHaveProperty('recorderDownAt');
+    expect(seen.camera.why).toBe('camera');
     const { camera } = (await call('GET', `/streams/${show}/status`)).body;
     expect(camera.endsInMs).toBeGreaterThan(80_000);
     expect(camera.endsInMs).toBeLessThanOrEqual(90_000);
