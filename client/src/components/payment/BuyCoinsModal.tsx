@@ -35,11 +35,13 @@ interface BuyCoinsModalProps {
   currentBalance: number;
   /** The caller carries on from here, for example with the gift the coins were for. Without it the page reloads. */
   onPurchased?: (newBalance: number) => void;
+  /** The page is about to go away: for this Stripe checkout, or (nothing passed) to reload after an Apple payment. */
+  beforeLeave?: (checkout?: string) => void;
   /** Open with this pack chosen. */
   packId?: string;
 }
 
-export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, packId }: BuyCoinsModalProps) {
+export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, beforeLeave, packId }: BuyCoinsModalProps) {
   const [selected, setSelected] = useState<number>(1);
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState('');
@@ -106,6 +108,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
           } catch {
             setError(`Paid. Your ${CURRENCY.many} will show up shortly.`);
             // Not onClose: that would call off a gift still waiting for these coins.
+            beforeLeave?.();
             setTimeout(() => window.location.reload(), 2000);
           }
         } else if (result.status === 'cancelled') {
@@ -134,6 +137,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
       if (!res.ok) {
         setError(data?.error?.message || "The payment didn't go through.");
       } else if (data.url) {
+        if (data.sessionId) beforeLeave?.(data.sessionId);
         window.location.href = data.url;
       } else if (data.devMode) {
         haptic('success');

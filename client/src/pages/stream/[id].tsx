@@ -14,7 +14,8 @@ import { GiftMoment, ROOM_FOOT, ROOM_FOOT_KEYBOARD } from '@/components/room/Gif
 import { RoomChat } from '@/components/chat/RoomChat';
 import { RoomComposer } from '@/components/chat/RoomComposer';
 import { ChatPin } from '@/components/chat/ChatPin';
-import { GiftPanel, hasArmedGift } from '@/components/video/GiftPanel';
+import { GiftPanel } from '@/components/video/GiftPanel';
+import { hasArmedGift } from '@/lib/pendingGift';
 import { PollOverlay } from '@/components/video/PollOverlay';
 import { roomVideo } from '@/components/video/roomVideo';
 import type { VideoState } from '@/components/video/VideoSurface';

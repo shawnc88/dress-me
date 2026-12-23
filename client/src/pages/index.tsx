@@ -10,7 +10,7 @@ import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
-import { previewStart, recordingStill } from '@/lib/recordingStill';
+import { previewStart, recordingStill, skipOpening } from '@/lib/recordingStill';
 import { goSignIn } from '@/lib/signIn';
 import { fetchShows, fetchWasLive, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
@@ -1081,7 +1081,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
       {near && !failed && (item.playbackId ? (
         <MuxPlayer
           playbackId={item.playbackId}
-          {...(item.kind === 'live' ? { streamType: 'live' as const, targetLiveWindow: 6 } : { streamType: 'on-demand' as const, minResolution: '720p' as const, loop: true, startTime: item.wasLive ? previewStart(item.wasLive.seconds) : undefined })}
+          {...(item.kind === 'live' ? { streamType: 'live' as const, targetLiveWindow: 6 } : { streamType: 'on-demand' as const, minResolution: '720p' as const, loop: true, ...(item.wasLive ? { startTime: previewStart(item.wasLive.seconds), onTimeUpdate: skipOpening(previewStart(item.wasLive.seconds)) } : {}) })}
           autoPlay={active ? 'muted' : false}
           playsInline
           onPlaying={onPlaying}

@@ -210,7 +210,7 @@ function SayHello({ people }: { people: Person[] }) {
       <h2 className="t-h2">Say hello</h2>
       <p className="mt-0.5 text-body text-secondary">People you follow and have not messaged</p>
       {error && <p role="alert" className="mt-2 text-body text-live">{error}</p>}
-      <div data-pager-exempt-x className="scrollbar-hide -mx-4 mt-3.5 flex gap-2.5 overflow-x-auto px-4">
+      <div data-pager-exempt-x className="scrollbar-hide -mx-4 mt-3.5 flex gap-2.5 overflow-x-auto overflow-y-hidden px-4">
         {people.map((p) => (
           <button
             key={p.id}

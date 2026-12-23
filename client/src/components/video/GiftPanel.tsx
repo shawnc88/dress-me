@@ -3,6 +3,7 @@ import { Check, ChevronLeft, Minus, Plus as PlusIcon, X } from 'lucide-react';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
 import { GiftTurntable, ThrowToSend } from '@/components/touch';
 import { postGift } from '@/lib/giftSend';
+import { bindPending, disarmPending, dropPending, payPending, readPending, writePending } from '@/lib/pendingGift';
 import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
 import { haptic } from '@/utils/native';
 import { track, trackPlusPromptShown } from '@/lib/analytics';
@@ -28,10 +29,6 @@ const COMBO_WINDOW_MS = 5000;
 const LONG_PRESS_MS = 400;
 const QUANTITIES = [1, 10, 99] as const;
 
-/** A send that outran the balance. Survives the Stripe redirect / StoreKit reload. */
-const PENDING_KEY = 'bwm:pending-gift';
-const PENDING_TTL_MS = 10 * 60 * 1000;
-
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 interface Pack {
@@ -50,62 +47,12 @@ const FALLBACK_PACKS: Pack[] = [
   { id: 'pack_11500', coins: 6250, priceLabel: '$49.99', usdAmount: 4999, bonusLabel: '+25%' },
 ];
 
-interface PendingSend {
-  streamId: string;
-  giftType: string;
-  quantity: number;
-  at: number;
-  /**
-   * True only when the fan tapped the fused "Add N & send" CTA. A bare 402
-   * parks the selection but never arms an automatic send — nobody's threads
-   * get spent by a page reload.
-   */
-  armed: boolean;
-}
-
 /** Repeats by tapping stay as quick as they were. A throw keeps the guard's longer pause. */
 const TAP_COOLDOWN_MS = 250;
 const quoteFor = (g: GiftDef, quantity: number) => ({ giftId: g.id, label: g.label, quantity, total: g.cost * quantity });
 
-function readPending(): PendingSend | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = sessionStorage.getItem(PENDING_KEY);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as PendingSend;
-    if (!p?.giftType || Date.now() - p.at > PENDING_TTL_MS) {
-      sessionStorage.removeItem(PENDING_KEY);
-      return null;
-    }
-    return p;
-  } catch {
-    return null;
-  }
-}
-
-function writePending(p: PendingSend | null) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (p) sessionStorage.setItem(PENDING_KEY, JSON.stringify(p));
-    else sessionStorage.removeItem(PENDING_KEY);
-  } catch {}
-}
-
-/** The fan changed their mind: coins that arrive later must not send anything by themselves. */
-const dropPending = () => writePending(null);
-
 /** Under this height the row for turning and throwing would push gifts off the screen, so the gift turns in its own tile. */
 const TIGHT_HEIGHT = 620;
-
-/**
- * Does an armed send exist for this room? The room page calls this on mount so
- * a fan coming back from Stripe/StoreKit lands with the sheet already open and
- * the gift they picked already going out.
- */
-export function hasArmedGift(streamId: string): boolean {
-  const p = readPending();
-  return !!p && p.streamId === streamId && p.armed;
-}
 
 interface GiftPanelProps {
   streamId: string;
@@ -137,10 +84,15 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
 
   const [balance, setBalance] = useState<number | null>(null);
   const [showBuy, setShowBuy] = useState(false);
-  // Closing the coin sheet without buying calls off "Add and send"; so does leaving with it open.
-  const buying = useRef({ open: false, bought: false });
-  buying.current.open = showBuy;
-  useEffect(() => { const b = buying.current; return () => { if (b.open && !b.bought) dropPending(); }; }, []);
+  // Closing the coin sheet without buying calls off "Add and send".
+  const buying = useRef({ bought: false });
+  // So does closing the tray: nothing is ever sent from a tray that is not there. (React's dev mode
+  // unmounts and mounts once at the start, so wait to see that it stays gone.)
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; setTimeout(() => { if (!here.current) disarmPending(); }); };
+  }, []);
   const openBuy = (forGift = false) => {
     if (!forGift) dropPending();
     buying.current.bought = false;
@@ -187,7 +139,12 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     [gifts, selected]
   );
   const lineCost = selectedGift ? selectedGift.cost * quantity : 0;
-  const short = balance !== null && selectedGift ? Math.max(0, lineCost - balance) : 0;
+  const missing = balance !== null && selectedGift ? Math.max(0, lineCost - balance) : 0;
+  // This very gift may be what the coins went on: we never got the answer. Then ask the server again, which
+  // charges nothing twice, before asking for money. Only once it says the coins are missing do they need more.
+  const [refused, setRefused] = useState('');
+  const recheck = missing > 0 && refused !== `${selected}:${quantity}` && !!guard.unanswered((q) => q.giftId === selected && q.quantity === quantity);
+  const short = recheck ? 0 : missing;
 
   /** The two smallest packs that cover the shortfall — never a menu, just a choice. */
   const coveringPacks = useMemo(() => {
@@ -286,6 +243,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     if (!gift) return 'failed';
     setError('');
     setToast('');
+    setRefused('');
     const token = localStorage.getItem('token');
     if (!token) { setError('Sign in to send a gift.'); return 'failed'; }
 
@@ -309,6 +267,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         else await refreshBalance();
         setSelected(gift.id);
         setQuantity(qty);
+        setRefused(`${gift.id}:${qty}`);
         writePending(parked);
         return result;
       }
@@ -363,15 +322,15 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     setSelected(pending.giftType);
     setQuantity(pending.quantity);
     const quote = quoteFor(gift, pending.quantity);
-    // Parked, not armed: bring the selection back and let them decide.
-    if (!pending.armed) { refreshBalance(); return; }
+    // Parked, or the payment it waited for was never finished: bring the selection back and let them decide.
+    if (!pending.armed || !pending.paid) { disarmPending(); refreshBalance(); return; }
 
     for (let i = 0; i < 10; i++) {
       const bal = await refreshBalance();
       // A purchase can report itself more than once, and each report waits here.
       // Only the first to find it still armed may send: sending disarms it.
       const now = readPending();
-      if (!now?.armed || now.at !== pending.at) return;
+      if (!here.current || !now?.armed || now.at !== pending.at) return;
       if (bal != null && bal >= quote.total && guard.run(quote, performRef.current, undefined, TAP_COOLDOWN_MS)) return;
       await new Promise((r) => setTimeout(r, 2000));
     }
@@ -379,13 +338,10 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     if (readPending()?.at === pending.at) dropPending();
   }, [streamId, refreshBalance, guard]);
 
-  // A purchase can complete three ways — a Stripe return (page reload), an IAP
-  // sync, or the modal's own callback. All three land here.
+  // Back from Stripe, or from the reload after an Apple payment. A purchase that
+  // finishes without leaving the page comes through the modal's onPurchased.
   useEffect(() => {
     resumePending();
-    const onPurchased = () => { resumePending(); };
-    window.addEventListener('bwm:purchase-completed', onPurchased);
-    return () => window.removeEventListener('bwm:purchase-completed', onPurchased);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId]);
 
@@ -732,8 +688,10 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         onClose={() => { if (!buying.current.bought) dropPending(); setShowBuy(false); }}
         currentBalance={balance || 0}
         packId={topUp ? fusedPack!.id : undefined}
+        beforeLeave={(checkout) => { if (checkout) bindPending(checkout); else payPending(); }}
         onPurchased={(newBal) => {
           buying.current.bought = true;
+          payPending();
           setBalance(newBal);
           // Coins bought with plain Add send nothing and change nothing that is picked.
           if (readPending()?.armed) resumePending();

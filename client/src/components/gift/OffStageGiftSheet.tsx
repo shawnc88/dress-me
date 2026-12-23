@@ -15,6 +15,7 @@ import { createPortal } from 'react-dom';
 import { BuyCoinsModal, packFor } from '@/components/payment/BuyCoinsModal';
 import { Face } from '@/components/ui/Face';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { isIAPAvailable } from '@/services/iap';
 import { goSignIn } from '@/lib/signIn';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { GIFTS, giftWords, type GiftDef } from '@/lib/liveEffects/catalog';
@@ -91,6 +92,9 @@ export default function OffStageGiftSheet({
 
   /** Set only by "Add and send". Anything else the fan does with the sheet calls it off. */
   const resumeRef = useRef<string | null>(null);
+
+  // Paying in a browser leaves this page, and this sheet with it, so there the button promises only the coins.
+  const sendsAfter = isIAPAvailable();
 
   const first = firstNameOf(creatorName);
   const gift = GIFTS.find((g) => g.id === selected);
@@ -319,7 +323,7 @@ export default function OffStageGiftSheet({
                     <p role="status" className="pt-3 text-body text-secondary">
                       You need {short.toLocaleString()} more {short === 1 ? CURRENCY.one : CURRENCY.many} for {giftWords(gift.id, 1)}.
                     </p>
-                    <button type="button" onClick={() => { resumeRef.current = gift.id; setShowBuy(true); }} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">Add {CURRENCY.many} and send</button>
+                    <button type="button" onClick={() => { resumeRef.current = sendsAfter ? gift.id : null; setShowBuy(true); }} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">Add {CURRENCY.many}{sendsAfter ? ' and send' : ''}</button>
                   </>
                 ) : (
                   <button type="button" onClick={() => gift && send(gift.id)} disabled={!gift || sending} aria-busy={sending || undefined} className="q-btn q-btn-lg q-btn-gold mt-3 w-full !flex-col !gap-0">

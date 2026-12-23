@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { Check, Coins, ArrowRight } from 'lucide-react';
 import { track } from '@/lib/analytics';
 import { invalidatePlus } from '@/lib/plus';
+import { payPending } from '@/lib/pendingGift';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { PlusWordmark } from '@/components/plus/PlusGlyphs';
 
@@ -16,6 +17,9 @@ export default function PaymentSuccess() {
   const back = typeof router.query.return === 'string' && router.query.return.startsWith('/')
     ? router.query.return
     : null;
+
+  // The gift these coins were bought for may go out. Read from the address: the router's query is empty at first.
+  useEffect(() => { payPending(new URLSearchParams(window.location.search).get('session_id')); }, []);
 
   useEffect(() => {
     track('purchase_completed', {

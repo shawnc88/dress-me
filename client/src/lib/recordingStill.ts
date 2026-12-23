@@ -14,3 +14,10 @@ export function recordingStill(recording: string | null | undefined, size = 'wid
 
 /** Where a silent preview of a recording starts, in seconds. Watching the whole show still starts at 0. */
 export const previewStart = (seconds: number): number => (seconds >= 60 ? 15 : 0);
+
+/** A looping preview comes round to 0, the grey part, so each round moves on to its start. For `onTimeUpdate`. */
+export const skipOpening = (start: number) => (e: any) => {
+  const v = e?.currentTarget ?? e?.target;
+  // A recording shorter than the show said may not reach the start: then leave it alone.
+  if (start > 0 && v?.currentTime < start - 1 && v.duration > start + 5) v.currentTime = start;
+};

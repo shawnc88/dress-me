@@ -14,7 +14,7 @@ import { useReminder } from '@/hooks/useReminder';
 import { useRoomPeople, type RoomPeople } from '@/hooks/useRoomPeople';
 import { firstName, formatShow, shareShow, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { lengthLabel } from './ClipApron';
-import { previewStart, recordingStill } from '@/lib/recordingStill';
+import { previewStart, recordingStill, skipOpening } from '@/lib/recordingStill';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
 
@@ -256,6 +256,7 @@ function WasLiveStage({ show, active }: { show: WasLive; active: boolean }) {
           playbackId={show.playbackId}
           streamType="on-demand"
           startTime={previewStart(show.seconds)}
+          onTimeUpdate={skipOpening(previewStart(show.seconds))}
           autoPlay={active ? 'muted' : false}
           muted
           loop

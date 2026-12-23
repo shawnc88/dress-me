@@ -38,7 +38,6 @@ import { track } from '@/lib/analytics';
 const about = (threads: number) => approxFanUsd(threads).replace('≈', 'about ');
 
 const CHIPS = [25, 50, 100] as const;
-const TAP_COOLDOWN_MS = 250;
 
 export interface ClubPoolSheetProps {
   open: boolean;
@@ -205,7 +204,7 @@ export default function ClubPoolSheet({
       if (effective < MIN_CHIP) { setError(`The smallest chip is ${currencyAmount(MIN_CHIP)}.`); return; }
       if (short > 0) { onShort?.(short); close(); return; }
     }
-    guard.run(again ?? { giftId: 'chip', label: `chip of ${effective.toLocaleString()}`, quantity: 1, total: effective }, performChip, undefined, TAP_COOLDOWN_MS);
+    guard.run(again ?? { giftId: 'chip', label: `chip of ${effective.toLocaleString()}`, quantity: 1, total: effective }, performChip);
   };
 
   const cancelPool = useCallback(async () => {
@@ -320,8 +319,8 @@ export default function ClubPoolSheet({
           ) : notice && <p role="status" className="pt-2 text-body text-secondary">{notice}</p>}
 
         {member ? (
-          <button type="button" onClick={chip} disabled={sending || left <= 0} aria-busy={sending || undefined} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">
-            {view.pending ? 'Sending' : `Chip in ${effective.toLocaleString()}, ${about(effective)}`}
+          <button type="button" onClick={chip} disabled={sending || view.locked || left <= 0} aria-busy={sending || undefined} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">
+            {view.pending ? 'Sending' : view.result?.kind === 'sent' && !notice ? <span aria-live="polite">Sent</span> : `Chip in ${effective.toLocaleString()}, ${about(effective)}`}
           </button>
         ) : eligible ? (
           <button type="button" onClick={() => onJoinClub?.()} disabled={joiningClub} className="q-btn q-btn-lg q-btn-gold mt-3 w-full">
@@ -429,7 +428,7 @@ export function ClubPoolOpener({
 
   function submit() {
     if (haloLocked) { onPlusNeeded?.(); return; }
-    guard.run({ giftId: `${giftType}${sendPartial ? '+partial' : ''}`, label: chosen.label, quantity: 1, total: 0 }, performOpen, undefined, TAP_COOLDOWN_MS);
+    guard.run({ giftId: `${giftType}${sendPartial ? '+partial' : ''}`, label: chosen.label, quantity: 1, total: 0 }, performOpen);
   }
 
   if (!open) return null;

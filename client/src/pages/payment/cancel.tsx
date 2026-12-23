@@ -1,11 +1,15 @@
 import { useRouter } from 'next/router';
 import { goBack } from '@/lib/back';
+import { disarmPending } from '@/lib/pendingGift';
 import Head from 'next/head';
+import { useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { ShieldCheck, ArrowRight, Home } from 'lucide-react';
 
 export default function PaymentCancel() {
   const router = useRouter();
+  // No payment, so no gift goes out by itself. What they picked is still there.
+  useEffect(() => { disarmPending(); }, []);
 
   return (
     <>
