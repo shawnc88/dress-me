@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import { memo, useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion';
+import { TOUR_ID, tourFirst, tourWatched, wantsTour } from '@/lib/tour';
 import { ClipApron, ClipMoreSheet, Note, SoundButton, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
 import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
 import { FOLLOWED_EVENT } from '@/lib/bannerQueue';
@@ -130,11 +131,14 @@ async function fetchFeed(onLate: (items: FeedItem[]) => void): Promise<FeedItem[
       .map(photoItem).forEach(add);
   }
   if (newest.status === 'fulfilled') (newest.value.reels || []).map(clipItem).forEach(add);
+  const tour = wantsTour()
+    ? items.find((i) => i.id === TOUR_ID) ?? await apiFetch(`/api/reels/${TOUR_ID}`).then((d) => clipItem(d.reel)).catch(() => null)
+    : null;
   // The clips are here. Give the recordings a moment more, then paint without them.
   const quick = await Promise.race([recordings, new Promise<null>((r) => setTimeout(() => r(null), 1200))]);
   if (quick) quick.map(wasLiveItem).forEach(add);
-  else recordings.then((late) => { if (late.length) { late.map(wasLiveItem).forEach(add); onLate(mixByDate(items)); } });
-  return mixByDate(items);
+  else recordings.then((late) => { if (late.length) { late.map(wasLiveItem).forEach(add); onLate(tourFirst(mixByDate(items), tour)); } });
+  return tourFirst(mixByDate(items), tour);
 }
 
 const sameIds = (a: { id: string }[] | null | undefined, b: { id: string }[]) =>
@@ -694,6 +698,11 @@ export default function Home() {
   }, [items]);
   const activeItem = items[activeIndex] as FeedItem | undefined;
   useEffect(() => { onScreen.current = activeItem?.id ?? null; }, [activeItem?.id]);
+  useEffect(() => {
+    if (activeItem?.id !== TOUR_ID) return;
+    const t = setTimeout(tourWatched, 3000);
+    return () => clearTimeout(t);
+  }, [activeItem?.id]);
 
   // Arrow keys step through the feed, for anyone without a touch screen.
   useEffect(() => {

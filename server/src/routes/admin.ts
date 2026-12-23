@@ -377,7 +377,7 @@ const SEED_CHANNELS: Array<{
     reels: [
       { url: 'https://assets.mixkit.co/videos/424/424-1080.mp4', caption: 'Turn it up 🎶 Who should we feature next?', hashtags: ['music', 'live'] },
       { url: 'https://assets.mixkit.co/videos/42824/42824-1080.mp4', caption: 'Late night studio energy 🎧', hashtags: ['music', 'studio'] },
-      { url: 'https://assets.mixkit.co/videos/33936/33936-720.mp4', caption: 'Feel the bass 🔊', hashtags: ['music'] },
+      { url: 'https://assets.mixkit.co/videos/42419/42419-1080.mp4', caption: 'Feel the bass 🔊', hashtags: ['music'] },
     ],
   },
   {
@@ -393,7 +393,7 @@ const SEED_CHANNELS: Array<{
     username: 'bwm.fitness', displayName: 'BWM Fitness', category: 'fitness',
     bio: 'Train with us live. Form checks, workouts, and daily motivation.',
     reels: [
-      { url: 'https://assets.mixkit.co/videos/23056/23056-720.mp4', caption: 'No excuses today 💪 Join a live workout', hashtags: ['fitness', 'workout'] },
+      { url: 'https://assets.mixkit.co/videos/40788/40788-1080.mp4', caption: 'No excuses today 💪 Join a live workout', hashtags: ['fitness', 'workout'] },
       { url: 'https://assets.mixkit.co/videos/40248/40248-1080.mp4', caption: 'Push your limits 🏋️', hashtags: ['fitness'] },
     ],
   },
