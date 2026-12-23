@@ -3,6 +3,7 @@ import { Capacitor } from '@capacitor/core';
 import { Mic, MicOff, MoreHorizontal, SwitchCamera, X } from 'lucide-react';
 import { RoomChat } from '@/components/chat/RoomChat';
 import { RoomComposer } from '@/components/chat/RoomComposer';
+import { CameraDropped } from '@/components/creator/CameraDropped';
 import { MoneyMomentPrompts } from '@/components/creator/MoneyMomentPrompts';
 import { SwitchRow } from '@/components/creator/ScheduleEditor';
 import { useShare, useYes } from '@/components/creator/YesPlaces';
@@ -89,10 +90,12 @@ interface HostRoomProps {
   /** The booked show this one answers, if there was one: its people said yes. */
   bookedId: string | null;
   suite: SuiteActions;
+  /** When the server will end the show for want of a picture. */
+  endsAt: number | null;
 }
 
 /** The creator's own room while they are on air. */
-export function HostRoom({ pub, show, live, error, onRetry, onDismissError, bookedId, suite }: HostRoomProps) {
+export function HostRoom({ pub, show, live, error, onRetry, onDismissError, bookedId, suite, endsAt }: HostRoomProps) {
   const id = show.id;
   const v = useVisibleHeight();
   const room = useRoomPeople(live ? id : null, show.creator.userId);
@@ -102,7 +105,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
   const [sheet, setSheet] = useState<'more' | 'end' | 'camera' | null>(null);
   const [bigGift, setBigGift] = useState(false);
   const [since, setSince] = useState(0);
-  useEffect(() => { if (live) setSince((s) => s || Date.now()); }, [live]);
+  useEffect(() => { if (live) setSince((s) => s || Date.parse(show.startedAt ?? '') || Date.now()); }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Say it only once the server has the recording.
   const [recording, setRecording] = useState(false);
@@ -190,7 +193,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
             {live && <GiftMoment streamId={id} hostName={show.creator.displayName} isHost strip={faces && !typing && room.total < 10} compact={typing} onActive={setBigGift} originFor={(u) => 42 + 64 * Math.max(0, room.people.findIndex((p) => p.username === u))} />}
           </>
         }
-        onPicture={(alert || status) && (
+        onPicture={(alert || status) && !pub.drop && (
           <div className={faces && !typing ? 'pb-11' : ''}>
             {alert ? (
               <div role="alert" className="flex items-start gap-2 rounded-2xl bg-ink-900 py-3 pl-4 pr-1.5">
@@ -257,6 +260,8 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
           <MoneyMomentLayer streamId={id} hold={bigGift} />
         </div>
       )}
+
+      {pub.drop && <CameraDropped drop={pub.drop} cameraOff={pub.cameraOff} endsAt={endsAt} onFix={pub.fixCamera} />}
 
       <GlassBottomSheet open={sheet === 'more'} onClose={() => setSheet(null)} title="Your room" maxHeight="80vh">
         {live && <MoneyMomentPrompts streamId={id} />}

@@ -15,6 +15,7 @@ import { goBack } from '@/lib/back';
 import { ageStepFor, ageStepForStatus, type AgeStatus, type AgeStep } from '@/lib/birthDate';
 import { toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
+import type { CameraWord } from '@/lib/cameraDrop';
 import { haptic } from '@/utils/native';
 
 const loadPublisher = () => import('@/components/video/BrowserPublisher').then((m) => m.BrowserPublisher);
@@ -119,12 +120,21 @@ export default function GoLive() {
       .catch(() => {});
   }, [isCreator, user]);
 
+  // The app was closed in the middle of a show, and the show is still on.
+  const [onAir, setOnAir] = useState<Show | null>(null);
+  useEffect(() => {
+    if (!isCreator) return;
+    apiFetch<{ stream: any }>('/api/streams/mine/on-air').then((d) => setOnAir(d.stream ? toShow(d.stream) : null)).catch(() => {});
+  }, [isCreator]);
+
+  const [endsAt, setEndsAt] = useState<number | null>(null); // the camera has stopped, and the server is counting
+
   // Poll stream status when live
   useEffect(() => {
     if (!streamId || step !== 'live') return;
     const read = async () => {
       try {
-        const data = await apiFetch<{ streamStatus: string }>(`/api/streams/${streamId}/status`);
+        const data = await apiFetch<{ streamStatus: string; camera?: { endsInMs: number } | null }>(`/api/streams/${streamId}/status`);
         // The show ended without this screen: the broadcast was gone too long,
         // or it was ended elsewhere. Nobody can come in, so don't stay on air.
         if (data.streamStatus === 'ENDED' || data.streamStatus === 'ARCHIVED') {
@@ -134,10 +144,13 @@ export default function GoLive() {
           return;
         }
         setStreamStatus(data.streamStatus);
+        setEndsAt(data.camera ? Date.now() + data.camera.endsInMs : null);
       } catch {}
     };
     const interval = setInterval(read, 5000);
-    return () => clearInterval(interval);
+    const back = () => { if (!document.hidden) read(); };
+    document.addEventListener('visibilitychange', back);
+    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', back); };
   }, [streamId, step]);
 
   /** True when a refusal is about age: the sheet explains it instead of the error line. */
@@ -226,6 +239,55 @@ export default function GoLive() {
       setStartFailed(true);
     }
   }, [token, streamId, show?.title]);
+
+  const freshToken = useCallback(
+    () => apiFetch<{ token: string }>('/api/livekit/token', { method: 'POST', body: JSON.stringify({ streamId }) }).then((d) => d.token),
+    [streamId],
+  );
+  const sayCamera = useCallback(
+    (state: CameraWord) => apiFetch(`/api/streams/${streamId}/camera`, { method: 'POST', body: JSON.stringify({ state }) })
+      .catch((err) => { if (err?.statusCode !== 404) throw err; }), // a server too old to ask
+    [streamId],
+  );
+
+  const [returning, setReturning] = useState(false);
+  async function goBackOn(on: Show) {
+    setReturning(true);
+    setError('');
+    try {
+      const pass = await apiFetch<{ token: string; wsUrl: string }>('/api/livekit/token', { method: 'POST', body: JSON.stringify({ streamId: on.id }) });
+      endedRef.current = false;
+      startedRef.current = true;
+      setStreamId(on.id);
+      setStreamCreatorId(on.creator.creatorId);
+      setShow(on);
+      setLivekitToken(pass.token);
+      setLivekitWsUrl(pass.wsUrl);
+      setStreamStatus('LIVE');
+      setOnAir(null);
+      setStep('live');
+    } catch (err: any) {
+      if (err?.statusCode === 409) { setOnAir(null); setError('Your last show has ended.'); }
+      else setError("That didn't work. Check your connection and try again.");
+    } finally {
+      setReturning(false);
+    }
+  }
+  async function endOnAir(on: Show) {
+    setReturning(true);
+    setError('');
+    try {
+      await apiFetch(`/api/streams/${on.id}/end`, { method: 'POST' });
+      setStreamId(on.id);
+      setStreamCreatorId(on.creator.creatorId);
+      setOnAir(null);
+      setStep('ended');
+    } catch {
+      setError("That didn't work. Check your connection and try again.");
+    } finally {
+      setReturning(false);
+    }
+  }
 
   // Ending also closes the connection, which reports back here: end once.
   const endedRef = useRef(false);
@@ -402,6 +464,25 @@ export default function GoLive() {
     );
   }
 
+  if (step === 'preview' && onAir && !creating) {
+    return (
+      <main className="fixed inset-0 z-[52] overflow-y-auto bg-ground">
+        {head}
+        <div className="mx-auto flex min-h-full max-w-[430px] flex-col px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)', paddingBottom: 'max(16px, env(safe-area-inset-bottom, 0px))' }}>
+          <div className="-ml-2.5">{back(() => goBack('/studio'))}</div>
+          <div className="my-auto py-6">
+            <h1 className="t-h1">Your show is still on</h1>
+            <p className="mt-3 text-chat">{onAir.title}</p>
+            <p className="mt-2 text-body text-secondary">Go back in to turn your camera on again, and carry on with the same show.</p>
+            {error && <p role="alert" className="mt-3 text-body text-live">{error}</p>}
+          </div>
+          <button type="button" onClick={() => goBackOn(onAir)} disabled={returning} className="q-btn q-btn-gold q-btn-lg w-full">Go back to your show</button>
+          <button type="button" onClick={() => endOnAir(onAir)} disabled={returning} className="q-btn q-btn-quiet q-btn-lg mt-2.5 w-full">End show</button>
+        </div>
+      </main>
+    );
+  }
+
   const afterAge = () => {
     setAge(null);
     if (startAfterAge.current) goLive();
@@ -438,6 +519,8 @@ export default function GoLive() {
           facing={facing}
           onTracksReady={handleTracksReady}
           onDisconnect={endStream}
+          freshToken={freshToken}
+          onCamera={sayCamera}
         >
           {(pub) => (
             <HostRoom
@@ -449,6 +532,7 @@ export default function GoLive() {
               onDismissError={() => setError('')}
               bookedId={booked?.id ?? null}
               suite={suite}
+              endsAt={endsAt}
             />
           )}
         </BrowserPublisher>
