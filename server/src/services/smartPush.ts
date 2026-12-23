@@ -3,7 +3,7 @@ import { sendPushToUser } from './pushNotifications';
 import { logger } from '../utils/logger';
 import { alertOwners } from './ownerAlerts';
 import { emitNotifications } from './notifications';
-import { claimLiveAlert, liveAlertData, preferencesAllow } from './liveAlerts';
+import { claimLiveAlert, liveAlertData, LOUD_ALERT_EVERY_MS, preferencesAllow } from './liveAlerts';
 import { getBlockedUserIds } from '../utils/moderation';
 
 // ─── Check if notification should be sent ───────────────────────
@@ -121,44 +121,66 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
   );
   const titleFor = (id: string) => (fans.has(id) ? `${creatorName} is live now` : `${creatorName} just went live`);
 
+  const cardFor = (userId: string) => ({
+    userId,
+    type: 'stream_live',
+    title: titleFor(userId),
+    body,
+    data: { ...live, follows: followers.has(userId), going: going.has(userId) },
+  });
+
+  // A creator who starts three times in a quarter of an hour rings each phone
+  // once. The later lives only drop down in an app that is open. Someone who
+  // said yes to this very show is always rung for it, once.
   // The bell row and the record that they were told are saved together: one
   // without the other means a lost alert, or a second one on a reconnect.
-  const rows = wanted.length === 0 ? [] : await claimLiveAlert('fans', streamId, async (tx, since) => {
-    const told = await tx.notificationDelivery.findMany({
-      where: {
-        userId: { in: wanted },
-        notificationType: 'creator_live',
-        data: { path: ['streamId'], equals: streamId },
-        sentAt: { gt: since },
-      },
-      select: { userId: true },
-    });
+  const { rows, quiet } = wanted.length === 0 ? { rows: [], quiet: [] as string[] } : await claimLiveAlert('fans', streamId, async (tx, since) => {
+    const [told, rung] = await Promise.all([
+      tx.notificationDelivery.findMany({
+        where: {
+          userId: { in: wanted },
+          notificationType: { in: ['creator_live', 'creator_live_in_app'] },
+          data: { path: ['streamId'], equals: streamId },
+          sentAt: { gt: since },
+        },
+        select: { userId: true },
+      }),
+      tx.notificationDelivery.findMany({
+        where: {
+          userId: { in: wanted },
+          notificationType: { in: ['creator_live'] },
+          data: { path: ['creatorId'], equals: creatorId },
+          sentAt: { gt: new Date(Date.now() - LOUD_ALERT_EVERY_MS) },
+        },
+        select: { userId: true, data: true },
+      }),
+    ]);
     const already = new Set(told.map(d => d.userId));
+    const rungLately = new Set(rung.map(d => d.userId));
+    const rungForThis = new Set(rung.filter(d => (d.data as { streamId?: string } | null)?.streamId === streamId).map(d => d.userId));
     const fresh = wanted.filter(id => !already.has(id));
-    if (fresh.length === 0) return [];
+    const isLoud = (id: string) => !rungLately.has(id) || (going.has(id) && !rungForThis.has(id));
+    const loud = fresh.filter(isLoud);
+    const quiet = fresh.filter(id => !isLoud(id));
+    if (fresh.length === 0) return { rows: [], quiet };
     await tx.notificationDelivery.createMany({
       data: fresh.map(userId => ({
         userId,
-        notificationType: 'creator_live',
+        notificationType: isLoud(userId) ? 'creator_live' : 'creator_live_in_app',
         title: titleFor(userId),
         body,
         data: { streamId, creatorId },
       })),
     });
-    return tx.notification.createManyAndReturn({
-      data: fresh.map(userId => ({
-        userId,
-        type: 'stream_live',
-        title: titleFor(userId),
-        body,
-        data: { ...live, follows: followers.has(userId), going: going.has(userId) },
-      })),
-    });
-  });
+    return { rows: await tx.notification.createManyAndReturn({ data: loud.map(cardFor) }), quiet };
+  }, creatorId);
 
   // Open apps first, then the phones. A push can take a second each, and the
   // drop-down must not wait in that line.
-  emitNotifications(rows);
+  emitNotifications([
+    ...rows,
+    ...quiet.map(userId => ({ ...cardFor(userId), id: `live-${streamId}-${Date.now()}`, isRead: true, createdAt: new Date() })),
+  ]);
   for (let i = 0; i < rows.length; i += PUSHES_AT_ONCE) {
     await Promise.allSettled(
       rows.slice(i, i + PUSHES_AT_ONCE).map(row =>
@@ -166,13 +188,14 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
       ),
     );
   }
-  logger.info(`Smart push: creator_live for ${creatorName} sent to ${rows.length}/${candidates.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
+  logger.info(`Smart push: creator_live for ${creatorName} rang ${rows.length}/${candidates.length}, in-app only ${quiet.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
 }
 
 // T-minus-15 reminder for scheduled shows. Swept every 5 minutes from
 // index.ts: each stream sits in the [10m, 15m) window for exactly one sweep
-// (the per-show dedup absorbs boundary double-hits and restarts). RSVPs +
-// followers, quiet hours honored via shouldSend. Recorded as its own type, so
+// (the per-show dedup absorbs boundary double-hits and restarts). Only people
+// who said yes to this show: a follower hears once, when it starts. Quiet
+// hours honored via shouldSend. Recorded as its own type, so
 // the reminder never uses up the real go-live alert.
 const SOON_DEDUPE_MS = 10 * 60 * 1000;
 
@@ -200,12 +223,11 @@ export async function notifyShowsStartingSoon() {
       aboutUserId: creator?.userId,
       onceWithinMs: SOON_DEDUPE_MS,
     });
-    const [follows, rsvps, skip] = await Promise.all([
-      prisma.userFollow.findMany({ where: { creatorId: s.creatorId }, select: { followerId: true } }),
+    const [rsvps, skip] = await Promise.all([
       prisma.streamRsvp.findMany({ where: { streamId: s.id }, select: { userId: true } }),
       notForThem(creator?.userId),
     ]);
-    const recipients = [...new Set([...rsvps.map(r => r.userId), ...follows.map(f => f.followerId)])].filter(id => !skip.has(id));
+    const recipients = rsvps.map(r => r.userId).filter(id => !skip.has(id));
     let sent = 0;
     for (const uid of recipients) {
       if (await shouldSend(uid, 'creator_live_soon', { streamId: s.id, windowMs: SOON_DEDUPE_MS })) {
