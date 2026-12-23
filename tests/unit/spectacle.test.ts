@@ -69,8 +69,8 @@ describe('what plays when', () => {
 describe('where it goes', () => {
   const boxes = [[390, 528, 0], [390, 575, 47], [375, 351, 0], [375, 223, 0], [390, 400, 0]].map(([w, e, s]) => makeBox(w, e, s));
   it('never through the face or the header, whatever the giver, picture and moment', () => {
-    for (const b of boxes) for (const kind of ['lead', 'small', 'drop', 'big'] as const) for (const x of [42, 170, 300]) for (const quick of [false, true]) {
-      const p = planHero(b, kind, { x, up: 1700 }), leave = p.inMs + 1500;
+    for (const b of boxes) for (const kind of ['lead', 'small', 'drop', 'big'] as const) for (const x of [42, 170, 300]) for (const quick of [false, true]) for (const raise of [0, kind === 'big' ? 40 : 8]) { // raised: the banner is on the picture
+      const p = planHero(b, kind, { x, up: 1700, raise }), leave = p.inMs + 1500;
       for (let t = 0; t < leave + leaveMs(p, quick); t += 16) {
         const at = heroPos(p, t, leave, quick);
         if (at.alpha <= 0) continue;
@@ -145,6 +145,13 @@ describe('the show can never send, buy, count or make a sound', () => {
     for (const m of readFileSync(file, 'utf8').matchAll(/^(?:import|export)(?! type)[^'"]*?from ['"]([^'"]+)['"]|import\(['"]([^'"]+)['"]\)/gm)) {
       const to = m[1] ?? m[2];
       if (!/^[.@]\/|^\.\./.test(to)) continue;
+      if (/glb\/stageStore$/.test(to)) { // the older 3D stage: the touch pieces may ask if it is open, and nothing else
+        const text = readFileSync(file, 'utf8').replace(/^import .*stageStore';$/m, '');
+        const asks = text.replace(/useStageStore\(selectStageActive\)|selectStageActive\(useStageStore\.getState\(\)\)/g, '');
+        expect(asks).not.toBe(text);
+        expect(asks).not.toMatch(/useStageStore|playGift|playEntrance|playMoney/);
+        continue;
+      }
       expect(banned.test(to), [...via, file, to].map((x) => x.replace(src, '')).join(' > ')).toBe(false);
       const base = to.startsWith('@/') ? join(src, to.slice(2)) : resolve(dirname(file), to);
       const hit = ['', '.ts', '.tsx', '/index.ts', '/index.tsx'].map((e) => base + e).find((p) => /\.tsx?$/.test(p) && existsSync(p));

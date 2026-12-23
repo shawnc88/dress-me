@@ -81,10 +81,11 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
       look();
       const so = p.current.solo, l = lookOf(a.gift.type), x = p.current.originFor?.(a.gift.who) ?? 42, grow = more(a.count).size, id = a.gift.type;
       const kind = so ? (id === 'outfit' ? 'drop' : 'solo') : a.big ? 'big' : id === 'heart' ? 'lead' : id === 'outfit' ? 'drop' : 'small';
-      const o = { x: so ? b.W / 2 : x, up: l.up, grow, stay: !!so?.stay || p.current.still, ...(so ? { at: { x: b.W / 2, y: so.y }, size: so.size } : {}) };
+      const sill = so || p.current.strip ? 0 : kind === 'big' ? 40 : 8; // the banner is on the picture: stand on it, not behind it
+      const o = { x: so ? b.W / 2 : x, up: l.up, raise: sill, grow, stay: !!so?.stay || p.current.still, ...(so ? { at: { x: b.W / 2, y: so.y }, size: so.size } : {}) };
       let plan = planHero(b, kind, o);
       const lift = so ? 0 : clearLift(b, plan.at, plan.size, s.walls);
-      if (lift) plan = planHero(b, kind, { ...o, raise: lift });
+      if (lift) plan = planHero(b, kind, { ...o, raise: sill + lift });
       else if (lift === null) a.leave = a.start + plan.inMs; // nowhere clear to stop
       s.plans.set(a.key, plan);
       if (l.haptic) haptic(l.haptic);

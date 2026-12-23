@@ -1,5 +1,5 @@
 /** How each gift celebrates: its colours, times and words. The only place for these numbers. */
-import { getGift } from '@/lib/liveEffects/catalog';
+import { getGift } from '../liveEffects/catalog';
 
 export const BIG = 300;
 /** Never more pieces than this in one frame, whatever happens. */

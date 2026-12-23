@@ -26,7 +26,7 @@ export function GiftBanner({ type, count, giver, host, names, big, width, x, sha
     return { parts: p, size: Math.max(least, Math.min(most, room / wide(sentence(p), em))) };
   }, [type, count, giver, host, em, least, most, room]);
   const full = sentence(say(type, count, giver, host)), extra = names && names.length > 1 ? (names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')) : '';
-  const h = big ? 68 : 48, up = shape === 'under' ? 28 : 0;
+  const h = big ? 68 : shape === 'under' ? 64 : 48, up = shape === 'under' ? 28 : 0;
   const clip = shape === 'under' ? `path('M0 0A28 28 0 0 0 28 28H${width - 28}A28 28 0 0 0 ${width} 0V${h + up}H0Z')` : undefined;
   const bright = l.banner.ink === '#FFFFFF';
   return (

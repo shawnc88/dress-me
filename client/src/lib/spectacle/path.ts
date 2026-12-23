@@ -27,16 +27,21 @@ export const faceZone = (b: Box) => ({ x: b.W / 2, y: b.T + 0.42 * b.H, rx: 0.27
 export const inFace = (b: Box, p: Pt) => { const f = faceZone(b); return ((p.x - f.x) / f.rx) ** 2 + ((p.y - f.y) / f.ry) ** 2 < 1; };
 
 export type Kind = 'lead' | 'small' | 'drop' | 'big' | 'solo';
-export interface Plan { kind: Kind; size: number; from: Pt; at: Pt; end: Pt; inMs: number; sideMs: number; upMs: number; stay: boolean; endScale: number }
+export interface Plan { kind: Kind; size: number; from: Pt; at: Pt; end: Pt; inMs: number; sideMs: number; upMs: number; stay: boolean; endScale: number; arc: number }
 export interface Pos { x: number; y: number; scale: number; alpha: number; turn: number; phase: 'in' | 'show' | 'out' | 'gone' }
 
+const bow = (a: number, m: number, z: number, e: number) => (1 - e) * (1 - e) * a + 2 * (1 - e) * e * m + e * e * z;
 export function planHero(b: Box, kind: Kind, o: { x?: number; up: number; raise?: number; grow?: number; stay?: boolean; at?: Pt; size?: number }): Plan {
   const k = b.s * b.vs, size = (o.size ?? (kind === 'big' ? 164 : kind === 'lead' ? 88 : 112)) * (o.size ? 1 : k) * (o.grow ?? 1);
   const lift = o.raise ?? 0;
   const at = o.at ?? (kind === 'big' ? { x: b.W - 96 * k, y: b.E - 92 * k - lift } : { x: b.W - 66 * b.s, y: b.E - (kind === 'lead' ? 84 : 124 * b.vs) - lift });
   const from = kind === 'drop' ? { x: at.x, y: Math.min(at.y - 60, b.T + 0.2 * b.H) } : { x: o.x ?? 42, y: b.E - 20 };
+  // Thrown in an arc, as high as it can go without crossing the face.
+  let arc = Math.max(Math.min(from.y, at.y) - 46, at.y - 70);
+  const crosses = () => { for (let e = 0; e <= 1; e += 0.02) if (inFace(b, { x: mix(from.x, at.x, e), y: bow(from.y, arc, at.y, e) - 2 })) return true; return false; };
+  if (!b.solo && kind !== 'drop') while (arc < b.E + 120 && crosses()) arc += 6;
   return {
-    kind, size, from, at, end: { x: b.solo ? at.x : b.W - 52 * b.s, y: b.solo ? b.T + 60 : Math.min(at.y - 40, b.T + 96 * b.vs) },
+    arc, kind, size, from, at, end: { x: b.solo ? at.x : b.W - 52 * b.s, y: b.solo ? b.T + 60 : Math.min(at.y - 40, b.T + 96 * b.vs) },
     inMs: kind === 'big' ? 620 : 520, sideMs: kind === 'big' ? 600 : 0, upMs: o.up, stay: !!o.stay, endScale: kind === 'big' ? 96 / 164 : 0.85,
   };
 }
@@ -50,8 +55,7 @@ export function heroPos(p: Plan, t: number, leave: number, quick = false): Pos {
         const hit = at.y + p.size * 0.42;
         return { x: at.x, y: mix(from.y, hit, k * k), scale: 0.9, alpha: Math.min(1, k * 5), turn: -30 * (1 - k), phase: 'in' };
       }
-      const e = out(k), top = Math.max(Math.min(from.y, at.y) - 46, at.y - 70);
-      const y = (1 - e) * (1 - e) * from.y + 2 * (1 - e) * e * top + e * e * at.y;
+      const e = out(k), y = bow(from.y, p.arc, at.y, e);
       return { x: mix(from.x, at.x, e), y, scale: mix(0.3, 1, e) + Math.sin(k * Math.PI) * 0.12, alpha: Math.min(1, k * 4), turn: 0, phase: 'in' };
     }
     const v = u - p.inMs, slide = p.stay ? 0 : 14 * ease(v / 2400);

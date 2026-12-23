@@ -29,9 +29,9 @@ export const ring: Draw = (c, f) => {
     c.lineTo(L + rx, Tp); c.ellipse(L + rx, Tp + ry, rx, ry, 0, -Math.PI / 2, -Math.PI, true); c.lineTo(L, B - ry); c.ellipse(L + rx, B - ry, rx, ry, 0, Math.PI, Math.PI / 2, true); c.closePath(); c.stroke();
   };
   const wide = mix(64, 34, k);
-  for (let q = 0; q < 9; q++) { // many thin layers, so the glow falls away without steps
-    const u = q / 8; c.lineWidth = 5 + (wide - 5) * (1 - u) ** 1.6 * (1 + flare * 0.5); c.strokeStyle = u < 0.45 ? '#D9912A' : u < 0.8 ? '#F5C044' : '#FFE3A0';
-    c.globalAlpha = Math.min(1, a * (0.05 + 0.13 * u * u) * breath * (1 + flare)); line();
+  for (let q = 0; q < 24; q++) { // many thin layers, so the glow falls away without steps
+    const u = q / 23; c.lineWidth = 5 + (wide - 5) * (1 - u) * (1 + flare * 0.5); c.strokeStyle = u < 0.45 ? '#D9912A' : u < 0.8 ? '#F5C044' : '#FFE3A0';
+    c.globalAlpha = Math.min(1, a * (0.012 + 0.066 * u * u) * breath * (1 + flare)); line();
   }
   c.globalCompositeOperation = 'source-over';
   c.lineWidth = 3.4; c.strokeStyle = '#FFFBEF'; c.globalAlpha = a; line();

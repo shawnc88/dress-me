@@ -1,6 +1,6 @@
-import { GIFTS } from '@/lib/liveEffects/catalog';
-import { firstName } from '@/lib/shows';
-import type { Replay } from '@/lib/spectacle/replay';
+import { GIFTS } from './liveEffects/catalog';
+import { firstName } from './shows';
+import type { Replay } from './spectacle/replay';
 
 /** The gift a notification is about, or null when it does not say. The count only when it comes out whole. */
 export function giftOf(data: any, body?: string): Replay | null {
