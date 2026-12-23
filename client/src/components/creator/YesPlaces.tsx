@@ -105,7 +105,7 @@ export function YesPlaces({ showId }: { showId: string }) {
 }
 
 /** A booked show, for its creator: the poster, the three places, and Share. In the last hour, Go live comes first. */
-export function BookedShow({ show, top, onGoLive }: { show: Show; top?: ReactNode; onGoLive: () => void }) {
+export function BookedShow({ show, top, onGoLive, inset = false }: { show: Show; top?: ReactNode; onGoLive: () => void; /** Under the studio's table: a small poster. */ inset?: boolean }) {
   const { share, note } = useShare(() => shareShow(show));
   const [state, setState] = useState(() => showState(show));
   useEffect(() => {
@@ -117,8 +117,8 @@ export function BookedShow({ show, top, onGoLive }: { show: Show; top?: ReactNod
 
   return (
     <section aria-label="Your next show">
-      <div className="relative">
-        <ShowPoster show={show} own size="full" topGap={64} />
+      <div className={`relative ${inset ? 'px-4' : ''}`}>
+        <ShowPoster show={show} own size={inset ? 'card' : 'full'} topGap={inset ? 0 : 64} />
         {top && <div className="absolute inset-x-4 z-10" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>{top}</div>}
       </div>
       <div className="px-4 pt-5">

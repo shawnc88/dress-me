@@ -1,15 +1,22 @@
+import dynamic from 'next/dynamic';
 import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
 import { Layout } from '@/components/layout/Layout';
+import { useGiftTable } from '@/components/studio/useGiftTable';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { StatRow, type Stat } from '@/components/ui/LiveStreamMetrics';
 import { Row } from '@/components/ui/Row';
 import { currencyAmount } from '@/lib/currency';
-import { creatorUsd, GIFT_HOLD_DAYS } from '@/lib/money';
+import { moneyOf } from '@/lib/creatorMoney';
+import { personHue } from '@/lib/hue';
+import { CREATOR_PAYOUT_RATE, GIFT_HOLD_DAYS } from '@/lib/money';
 import { apiFetch } from '@/utils/api';
+import { getStoredUser } from '@/utils/authUser';
+
+const CountUp = dynamic(() => import('@/components/studio/CountUp'), { ssr: false });
 
 interface ShowMoney { streamId: string; title: string; giftCount: number; netCents: number; startedAt: string | null }
 interface Payouts {
@@ -56,6 +63,8 @@ export default function EarningsPage() {
   const [requesting, setRequesting] = useState(false);
   const [payoutError, setPayoutError] = useState('');
   const [payoutOk, setPayoutOk] = useState(false);
+  const table = useGiftTable(true);
+  const [counting, setCounting] = useState<'never' | 'open' | 'shut'>('never');
 
   const loadPayouts = useCallback(() => apiFetch<Payouts>('/api/threads/payouts')
     .then((d) => {
@@ -79,9 +88,9 @@ export default function EarningsPage() {
   const p = payouts && payouts !== 'failed' ? payouts : null;
   // The server caps a payout at balance − held, so "Available" shows the same
   // number the button will actually honour.
-  const held = Math.min(p?.heldThreads ?? 0, p?.balance ?? 0);
+  const money = moneyOf({ balance: p?.balance ?? 0, heldThreads: p?.heldThreads, payoutRate: p?.payoutRate || CREATOR_PAYOUT_RATE });
   const holdDays = p?.holdDays ?? GIFT_HOLD_DAYS;
-  const available = p ? Math.max(0, p.balance - held) / (p.payoutRate || 210) : 0;
+  const available = money.available / money.rate;
   const pending = p?.requests.find((r) => r.status === 'PENDING');
   const paidCents = p?.paidOutCents ?? (p?.requests ?? []).filter((r) => r.status === 'PAID').reduce((n, r) => n + r.amountCents, 0);
   const enough = available >= MINIMUM;
@@ -94,7 +103,7 @@ export default function EarningsPage() {
     if (handle.trim().length < 3) { setPayoutError(`Fill in your ${hint} first.`); return; }
     setRequesting(true);
     apiFetch('/api/threads/request-payout', { method: 'POST', body: JSON.stringify({ method, handle: handle.trim() }) })
-      .then(() => { setPayoutOk(true); return loadPayouts(); })
+      .then(() => { setPayoutOk(true); table.load(); return loadPayouts(); })
       .catch((e) => setPayoutError(e?.statusCode && e.statusCode < 500 ? e.message : "Your request didn't go through. Try again."))
       .finally(() => setRequesting(false));
   }
@@ -120,27 +129,28 @@ export default function EarningsPage() {
     <Layout title="Earnings">
       <Head><title>Earnings - Be With Me</title></Head>
       <div className="mx-auto max-w-[630px] px-4">
-        <section aria-label="Available" className="pt-5">
+        <section aria-label="Available" data-hue="green" className="on-field -mx-4 rounded-b-[28px] px-4 pb-5 pt-5">
           {payouts === 'failed' ? (
             <EmptyLine title="Can't load your balance" action={{ label: 'Try again', onClick: () => { setPayouts(undefined); loadPayouts(); } }} />
           ) : !p ? (
             <div role="status" aria-label="Loading" className="h-[104px]" />
           ) : (
             <>
-              <p className="t-show break-words text-[clamp(64px,21vw,92px)] tabular-nums">${available.toFixed(2)}</p>
+              <p className="t-show break-words text-[clamp(64px,21vw,92px)] tabular-nums">${Number(money.availableUsd).toLocaleString('en-US', { minimumFractionDigits: 2 })}</p>
               <p className="mt-4 t-h2">Available</p>
               {!enough && (
                 <>
                   <div role="progressbar" aria-label="Progress to the $10 minimum" aria-valuemin={0} aria-valuemax={MINIMUM} aria-valuenow={Number(available.toFixed(2))}
-                    className="mt-4 h-2 overflow-hidden rounded-full bg-ink-800">
+                    className="mt-4 h-2 overflow-hidden rounded-full bg-[#07060E]">
                     <div className="h-full rounded-full bg-[rgb(var(--fg))]" style={{ width: `${(available / MINIMUM) * 100}%` }} />
                   </div>
                   <p className="mt-2.5 text-body text-secondary">${(MINIMUM - available).toFixed(2)} more and you can be paid. The minimum is $10.</p>
                 </>
               )}
-              {held > 0 && (
-                <p className="mt-2 text-body text-secondary">{creatorUsd(held)} is pending{p.nextClearAt ? `. The next gifts clear ${day(p.nextClearAt)}` : ''}.</p>
+              {money.held > 0 && (
+                <p className="mt-2 text-body"><b className="font-semibold">On hold ${money.heldUsd}.</b>{p.nextClearAt ? ` The next gifts clear ${day(p.nextClearAt)}.` : ''}</p>
               )}
+              <button type="button" onClick={() => setCounting('open')} className="q-btn q-btn-quiet q-btn-lg mt-4 w-full">Count it up</button>
             </>
           )}
         </section>
@@ -201,11 +211,12 @@ export default function EarningsPage() {
           </section>
         )}
 
-        <p className="pt-7 text-body text-secondary">{currencyAmount(210)} are $1.00 to you, with no fee. New gifts show as pending first and become available {holdDays} days after they&apos;re sent.</p>
+        <p className="pt-7 text-body text-secondary">{currencyAmount(210)} are $1.00 to you, with no fee. New gifts are on hold first and become available {holdDays} days after they&apos;re sent.</p>
       </div>
 
+      {counting !== 'never' && <CountUp open={counting === 'open'} onClose={() => setCounting('shut')} hue={personHue(getStoredUser()?.username)} table={table.data} onRetry={table.retry} onEarnings />}
       <GlassBottomSheet open={!!open} onClose={() => setOpen(null)} title={open?.title || 'This show'} maxHeight="80vh">
-        {open && <EarningsBreakdown streamId={open.streamId} creatorId={creatorId} />}
+        {open && <EarningsBreakdown streamId={open.streamId} creatorId={creatorId} hue={personHue(getStoredUser()?.username)} />}
       </GlassBottomSheet>
     </Layout>
   );

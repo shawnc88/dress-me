@@ -6,8 +6,9 @@ import { GiftArt } from '@/components/gift/GiftArt';
 import { Layout } from '@/components/layout/Layout';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { StatRow, type Stat } from '@/components/ui/LiveStreamMetrics';
-import { Row } from '@/components/ui/Row';
-import { getGift } from '@/lib/liveEffects/catalog';
+import { giftHue, personHue } from '@/lib/hue';
+import { countWords } from '@/lib/studio/pieces';
+import { getStoredUser } from '@/utils/authUser';
 import { creatorUsd } from '@/lib/money';
 import { apiFetch } from '@/utils/api';
 
@@ -51,6 +52,9 @@ export default function AnalyticsPage() {
     ...(most > 0 ? [{ label: 'most at once', value: most }] : []),
   ] : [];
 
+  const best = Math.max(1, ...shows.map((s) => s.gifts.threads));
+  const mostGift = Math.max(1, ...(data?.giftsByType ?? []).map((g) => g.threads));
+
   return (
     <Layout title="Analytics">
       <Head><title>Analytics - Be With Me</title></Head>
@@ -83,13 +87,31 @@ export default function AnalyticsPage() {
                 s.peakViewers > 0 ? `${s.peakViewers} at once` : '',
                 s._count.chatMessages > 0 ? `${s._count.chatMessages} ${s._count.chatMessages === 1 ? 'message' : 'messages'}` : '',
               ].filter(Boolean).join(', ');
-              return <Row key={s.id} title={s.title || 'Untitled'} detail={facts} value={s.gifts.threads > 0 ? creatorUsd(s.gifts.threads) : undefined} />;
+              return (
+                <div key={s.id} className="border-t border-hairline py-3 first:border-t-0">
+                  <p className="flex items-baseline justify-between gap-3">
+                    <span className="t-name min-w-0 break-words">{s.title || 'Untitled'}</span>
+                    {s.gifts.threads > 0 && <span className="flex-none text-body tabular-nums">{creatorUsd(s.gifts.threads)}</span>}
+                  </p>
+                  <Bar hue={personHue(getStoredUser()?.username)} part={s.gifts.threads / best} />
+                  <p className="mt-1.5 text-body text-secondary">{facts}</p>
+                </div>
+              );
             })}
             {data.giftsByType.length > 0 && (
               <>
                 <h2 className="t-h2 pb-1 pt-7">Gifts</h2>
                 {data.giftsByType.map((g) => (
-                  <Row key={g.type} leading={<GiftArt id={g.type} size={36} />} title={`${getGift(g.type).label}${g.count > 1 ? ` ×${g.count}` : ''}`} value={creatorUsd(g.threads)} />
+                  <div key={g.type} data-hue={giftHue(g.type)} className="flex items-center gap-3 py-2">
+                    <span className="grid h-14 w-14 flex-none place-items-center rounded-full bg-hue-field"><GiftArt id={g.type} size={44} /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-baseline justify-between gap-3">
+                        <span className="t-name min-w-0 break-words tabular-nums">{countWords(g.type, g.count)}</span>
+                        <span className="flex-none text-body tabular-nums">{creatorUsd(g.threads)}</span>
+                      </span>
+                      <Bar part={g.threads / mostGift} />
+                    </span>
+                  </div>
                 ))}
               </>
             )}
@@ -98,4 +120,10 @@ export default function AnalyticsPage() {
       </div>
     </Layout>
   );
+}
+
+/** Length is money, against the best one in the list. The figure is always beside it. */
+function Bar({ hue, part }: { hue?: string; part: number }) {
+  if (part <= 0) return null;
+  return <span aria-hidden data-hue={hue} className="mt-2 block h-2.5 rounded-full bg-hue-tint" style={{ width: `${Math.max(2.5, part * 100)}%` }} />;
 }

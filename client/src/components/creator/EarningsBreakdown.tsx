@@ -1,9 +1,13 @@
+import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Face } from '@/components/ui/Face';
-import { getGift } from '@/lib/liveEffects/catalog';
 import { creatorUsd } from '@/lib/money';
+import { giftHue, type Hue } from '@/lib/hue';
+import { countWords } from '@/lib/studio/pieces';
 import { apiFetch } from '@/utils/api';
+
+const GiftTable = dynamic(() => import('@/components/studio/GiftTable'), { ssr: false });
 
 interface Breakdown {
   totalThreads: number;
@@ -13,7 +17,8 @@ interface Breakdown {
 }
 
 /** One show's gifts: who sent them, and which. In a sheet on Earnings. */
-export function EarningsBreakdown({ streamId, creatorId }: { streamId: string; creatorId: string }) {
+export function EarningsBreakdown({ streamId, creatorId, hue = 'plum' }: { streamId: string; creatorId: string; hue?: Hue }) {
+  const [held, setHeld] = useState<string | null>(null);
   const [data, setData] = useState<Breakdown | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -32,6 +37,11 @@ export function EarningsBreakdown({ streamId, creatorId }: { streamId: string; c
     <div>
       <p className="t-h1 tabular-nums">{creatorUsd(data.totalThreads)}</p>
       <p className="mt-1 text-body text-secondary">{data.totalGifts === 0 ? 'No gifts in this show.' : data.totalGifts === 1 ? 'From 1 gift' : `From ${data.totalGifts} gifts`}</p>
+      {data.giftTypeBreakdown.length > 0 && (
+        <div data-hue={held ? giftHue(held) : hue} className="on-field mt-4 h-[150px] rounded-[28px] transition-colors duration-200">
+          <GiftTable gifts={data.giftTypeBreakdown} height={150} onHold={setHeld} owned="In this show" />
+        </div>
+      )}
       {data.topSupporters.length > 0 && (
         <>
           <h3 className="t-h2 pb-2 pt-6">Who sent them</h3>
@@ -53,7 +63,7 @@ export function EarningsBreakdown({ streamId, creatorId }: { streamId: string; c
             {data.giftTypeBreakdown.map((g) => (
               <li key={g.type} className={line}>
                 <GiftArt id={g.type} size={36} />
-                <span className="t-name min-w-0 flex-1 truncate">{getGift(g.type).label}{g.count > 1 ? ` ×${g.count}` : ''}</span>
+                <span className="t-name min-w-0 flex-1 truncate">{countWords(g.type, g.count)}</span>
                 <span className="text-body tabular-nums text-secondary">{creatorUsd(g.threads)}</span>
               </li>
             ))}

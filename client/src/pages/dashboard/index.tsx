@@ -1,28 +1,43 @@
+import dynamic from 'next/dynamic';
 import Head from 'next/head';
+import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronLeft } from 'lucide-react';
 import { AfterShow } from '@/components/creator/AfterShow';
 import { AnnounceCard } from '@/components/creator/AnnounceCard';
+import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
 import { ScheduleEditor } from '@/components/creator/ScheduleEditor';
 import { BookedShow } from '@/components/creator/YesPlaces';
+import { GiftArt } from '@/components/gift/GiftArt';
 import AwayGiftsCard, { awayTotal, useAwayGifts } from '@/components/gift/AwayGiftsCard';
 import DoubleImpactSetting, { primeHourLabel, primeHourOf, type PrimeHour } from '@/components/gift/DoubleImpactSetting';
 import ThankYouCard, { useGiftWeek } from '@/components/gift/ThankYouCard';
+import { ToolKeys, type ToolKey } from '@/components/studio/ToolKeys';
+import { useGiftTable } from '@/components/studio/useGiftTable';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { LiveTag } from '@/components/ui/LiveTag';
 import { LiveStreamMetrics } from '@/components/ui/LiveStreamMetrics';
 import { Row } from '@/components/ui/Row';
 import { goBack } from '@/lib/back';
-import { creatorUsd } from '@/lib/money';
+import { moneyOf, type MoneyIn } from '@/lib/creatorMoney';
+import { giftHue, personHue } from '@/lib/hue';
 import { showState, toShow, wasLiveLabel, type Show } from '@/lib/shows';
+import { countWords } from '@/lib/studio/pieces';
 import { apiFetch } from '@/utils/api';
+import { getStoredUser } from '@/utils/authUser';
+
+const GiftTable = dynamic(() => import('@/components/studio/GiftTable'), { ssr: false });
+const EmptyTable = dynamic(() => import('@/components/studio/GiftTable').then((m) => m.EmptyTable), { ssr: false });
+const GiftCalculator = dynamic(() => import('@/components/studio/GiftCalculator'), { ssr: false });
+const CountUp = dynamic(() => import('@/components/studio/CountUp'), { ssr: false });
+const PracticeTray = dynamic(() => import('@/components/studio/PracticeTray'), { ssr: false });
 
 interface Me { id: string; username: string; displayName: string; role: string }
 interface RecentStream { id: string; title: string; status: string; startedAt: string | null; endedAt: string | null }
 interface PastLive { id: string; title: string; endedAt: string; free: boolean; thumbUrl: string | null }
-type Sheet = 'recordings' | 'away' | 'thanks' | 'announce' | 'impact' | 'end' | null;
+type Sheet = 'recordings' | 'away' | 'thanks' | 'announce' | 'impact' | 'end' | 'earned' | 'count' | 'calc' | 'practice' | null;
 
 const HOUR = 3_600_000;
 
@@ -33,7 +48,7 @@ export default function Dashboard() {
   const [recent, setRecent] = useState<RecentStream[] | null>(null);
   const [booked, setBooked] = useState<Show | null>(null);
   // Each figure is a value, 'failed', or undefined while it loads. Never a stand-in zero.
-  const [available, setAvailable] = useState<string | 'failed'>();
+  const [balance, setBalance] = useState<MoneyIn | 'failed'>();
   const [past, setPast] = useState<PastLive[] | 'failed'>();
   const [prime, setPrime] = useState<PrimeHour | 'failed'>();
   const [creatorId, setCreatorId] = useState('');
@@ -43,6 +58,13 @@ export default function Dashboard() {
   const [endError, setEndError] = useState('');
 
   const creator = !!me;
+  const table = useGiftTable(creator);
+  const [only, setOnly] = useState<string | null>(null); // one kind on the table
+  const [held, setHeld] = useState<string | null>(null); // the gift in the hand
+  const [used, setUsed] = useState<Sheet[]>([]); // play sheets opened so far: they keep what is in them
+  const nextRef = useRef<HTMLDivElement>(null);
+  const [short, setShort] = useState(false);
+  useEffect(() => setShort(window.innerHeight < 740), []);
   const away = useAwayGifts(creator);
   const week = useGiftWeek(me?.username);
 
@@ -54,8 +76,7 @@ export default function Dashboard() {
       if (user.role !== 'CREATOR' && user.role !== 'ADMIN') { router.replace('/become-creator'); return; }
 
       apiFetch('/api/threads/payouts')
-        .then((d) => setAvailable(creatorUsd(d.withdrawable ?? Math.max(0, d.balance - (d.heldThreads || 0)))))
-        .catch(() => setAvailable('failed'));
+        .then(setBalance).catch(() => setBalance('failed'));
       apiFetch<{ pastLives: PastLive[] }>(`/api/users/profile/${encodeURIComponent(user.username)}`)
         .then((d) => setPast(d.pastLives ?? [])).catch(() => setPast('failed'));
       apiFetch('/api/creators/me')
@@ -85,7 +106,7 @@ export default function Dashboard() {
   );
   const frame = (children: React.ReactNode) => (
     <main className="under-notch mx-auto min-h-screen max-w-[430px] bg-ground text-primary" style={{ paddingBottom: 'calc(var(--tabbar-h) + 24px)' }}>
-      <Head><title>Your shows - Be With Me</title></Head>
+      <Head><title>Your studio - Be With Me</title></Head>
       {children}
     </main>
   );
@@ -94,16 +115,18 @@ export default function Dashboard() {
     return frame(
       <div className="px-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
         {back}
-        <EmptyLine title="Can't load your shows" detail="Check your connection and try again." action={{ label: 'Try again', onClick: load, gold: true }} />
+        <EmptyLine title="Can't load your studio" detail="Check your connection and try again." action={{ label: 'Try again', onClick: load, gold: true }} />
       </div>,
     );
   }
-  if (!me || !recent) return frame(<div role="status" aria-label="Loading" className="h-[430px] rounded-b-[28px] bg-ink-900" />);
+  if (!me || !recent) return frame(<div role="status" aria-label="Loading" data-hue={personHue(getStoredUser()?.username)} className="on-deep h-[400px] rounded-b-[28px]" />);
 
   const live = recent.find((s) => s.status === 'LIVE');
   const last = recent.find((s) => s.startedAt && s.endedAt && (s.status === 'ENDED' || s.status === 'ARCHIVED') && Date.now() - Date.parse(s.endedAt) < 48 * HOUR);
   const due = !!booked && showState(booked) !== 'upcoming';
   const goLive = () => router.push('/dashboard/go-live');
+  // The page scrolls on <body>, so ask the element, not the window.
+  const toNext = () => requestAnimationFrame(() => nextRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 
   async function endShow() {
     if (!live || ending) return;
@@ -131,38 +154,102 @@ export default function Dashboard() {
       </div>
     </section>
   ) : booked && (due || !last) ? (
-    <BookedShow show={booked} onGoLive={goLive} top={<div className="flex items-center gap-1">{back}<h1 className="t-h2">Your next show</h1></div>} />
+    <BookedShow show={booked} onGoLive={goLive} inset={!due} top={due ? <div className="flex items-center gap-1">{back}<h1 className="t-h2">Your next show</h1></div> : undefined} />
   ) : last && !planning ? (
-    <AfterShow streamId={last.id} creatorId={creatorId} top={back} next={booked} onSetNext={() => { setPlanning(true); window.scrollTo(0, 0); }} />
+    <AfterShow compact streamId={last.id} creatorId={creatorId} next={booked} onEarned={creatorId ? () => setSheet('earned') : undefined} onSetNext={() => { setPlanning(true); toNext(); }} />
   ) : (
     <ScheduleEditor
+      inset
       heading="Pick your night"
-      leading={planning ? (
+      leading={planning && (
         <button type="button" onClick={() => setPlanning(false)} aria-label="Back" className="top-action flex-none"><ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} /></button>
-      ) : <span className="block pl-2.5">{back}</span>}
-      onScheduled={(s) => { setBooked({ ...s, creator: { ...s.creator, userId: me.id } }); setPlanning(false); window.scrollTo(0, 0); }}
+      )}
+      onScheduled={(s) => { setBooked({ ...s, creator: { ...s.creator, userId: me.id } }); setPlanning(false); toNext(); }}
     />
   );
 
+  // The table's own answer when there is one: then the gifts and the money are from the same moment.
+  const gifts = table.data && table.data !== 'failed' ? table.data.received : null;
+  const source = table.data && table.data !== 'failed' ? table.data.money : balance;
+  const money = source && source !== 'failed' ? moneyOf(source) : null;
+  const hue = personHue(me.username);
+  const first = !!live || due; // what is happening now comes before everything
+  const tall = short ? 180 : 236;
+  const onTable = only && gifts ? gifts.filter((g) => g.type === only) : gifts;
+  const play = (s: Sheet) => { setUsed((u) => (u.includes(s) ? u : [...u, s])); setSheet(s); };
+
+  const studio = (
+    <section aria-label="Your gifts">
+      <div data-hue={held ? giftHue(held) : hue} className={`on-field rounded-b-[28px] transition-colors duration-200 ${first ? 'mt-6 rounded-t-[28px] pt-2' : ''}`} style={first ? undefined : { paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+        <div className="flex min-h-[44px] items-center gap-1 px-4">
+          {!first && back}
+          {first ? <h2 className="t-h2 flex-1">Your studio</h2> : <h1 className="t-h2 flex-1">Your studio</h1>}
+          {!live && !due && <Link href="/dashboard/go-live" className="q-btn q-btn-quiet">Go live</Link>}
+        </div>
+        {money && gifts && !gifts.length && !money.available && !money.held ? <div className="h-5" /> : money ? (          <Link href="/dashboard/earnings" aria-label={`Available $${money.availableUsd}.${money.held > 0 ? ` On hold $${money.heldUsd}.` : ''} Open Earnings.`} className="flex min-h-[84px] flex-wrap items-end gap-x-7 gap-y-3 px-4 pt-4 active:opacity-85">
+            <Figure value={money.availableUsd} label="Available" green />
+            {money.held > 0 && <Figure value={money.heldUsd} label="On hold" />}
+          </Link>
+        ) : (
+          <p role="status" className="min-h-[84px] px-4 pt-4 text-body">{source === 'failed' ? "Can't load your balance right now. Your money is safe." : <span className="sr-only">Loading</span>}</p>
+        )}
+        {table.data === 'failed' ? (
+          <div className="flex flex-col items-start justify-center gap-3 px-4" style={{ height: tall }}>
+            <p className="t-h2">Can&apos;t load your gifts right now</p>
+            <button type="button" onClick={table.retry} className="q-btn q-btn-quiet">Try again</button>
+          </div>
+        ) : !gifts ? <div role="status" aria-label="Loading your gifts" style={{ height: tall }} />
+          : (
+            <div style={{ height: tall }}>
+              {gifts.length ? <GiftTable key={only ?? 'all'} gifts={onTable!} height={tall} onHold={setHeld} paused={!!sheet} /> : <EmptyTable height={tall} />}
+            </div>
+          )}
+      </div>
+      {!!gifts?.length && (
+        <div role="group" aria-label="Every gift you've been sent. Pick one to see only that kind." className="scrollbar-hide flex gap-2 overflow-x-auto px-4 pt-3">
+          {gifts.map((g) => (
+            <button key={g.type} type="button" aria-pressed={only === g.type} onClick={() => setOnly((o) => (o === g.type ? null : g.type))}
+              className={`flex h-12 flex-none items-center gap-1.5 rounded-full pl-1.5 pr-4 text-body font-semibold tabular-nums active:opacity-60 ${only === g.type ? 'bg-[#F7F5FA] text-[#07060E]' : 'bg-ink-800'}`}>
+              <GiftArt id={g.type} size={40} />{countWords(g.type, g.count)}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2 px-4 pb-6 pt-3">
+        {!!gifts?.length && <button type="button" onClick={() => play('count')} className="q-btn q-btn-quiet q-btn-lg flex-1 !px-3">Count it up</button>}
+        <button type="button" onClick={() => play('practice')} className={`q-btn q-btn-quiet q-btn-lg !px-3 ${gifts && !gifts.length ? 'flex-[2]' : 'order-last flex-1'}`}>{gifts && !gifts.length ? 'Try the practice gifts' : 'Practice'}</button>
+        <button type="button" onClick={() => play('calc')} className="q-btn q-btn-quiet q-btn-lg flex-1 !px-3">Add it up</button>
+      </div>
+    </section>
+  );
+
+  const cant = "Can't load right now";
+  const keys: ToolKey[] = [
+    ...(away ? [{ id: 'away', name: 'Gifts while you were away', hue: 'plum', value: awayTotal(away), onClick: () => setSheet('away'), wide: true } as ToolKey] : []),
+    { id: 'earnings', name: 'Earnings', hue: 'green', value: money ? `$${money.availableUsd} available` : source === 'failed' ? cant : undefined, href: '/dashboard/earnings' },
+    ...(!live && !due ? [{ id: 'live', name: 'Go live now', hue: 'ember', href: '/dashboard/go-live' } as ToolKey] : []),
+    { id: 'recordings', name: 'Recordings', hue: 'blue', value: past === 'failed' ? cant : past?.length || undefined, onClick: () => setSheet('recordings') },
+    ...(week ? [{ id: 'thanks', name: 'Say thank you', hue: 'pink', value: "This week's names", onClick: () => setSheet('thanks') } as ToolKey] : []),
+    { id: 'tell', name: 'Tell your followers', hue: 'teal', onClick: () => setSheet('announce') },
+    { id: 'members', name: 'Members', hue: 'plum', href: '/dashboard/subscriptions' },
+    { id: 'playbook', name: 'Playbook', hue: 'ember', href: '/dashboard/playbook' },
+    { id: 'analytics', name: 'Analytics', hue: 'blue', href: '/dashboard/analytics' },
+    { id: 'impact', name: 'Double Impact', hue: 'pink', value: prime === 'failed' ? cant : prime ? primeHourLabel(prime) : undefined, onClick: prime && prime !== 'failed' ? () => setSheet('impact') : undefined },
+  ];
+
   return frame(
     <>
-      {next}
-      <nav aria-label="Your tools" className="px-4 pt-4">
-        {!live && !due && <Row title="Go live now" href="/dashboard/go-live" />}
-        <Row title="Recordings" detail={past === 'failed' ? "Can't load these right now." : undefined}
-          value={Array.isArray(past) && past.length ? past.length : undefined} onClick={() => setSheet('recordings')} />
-        <Row title="Earnings" detail={available === 'failed' ? "Can't load your balance right now." : undefined}
-          value={available && available !== 'failed' ? `${available} available` : undefined} href="/dashboard/earnings" />
-        {away && <Row title="Gifts while you were away" value={awayTotal(away)} onClick={() => setSheet('away')} />}
-        {week && <Row title="Say thank you" detail="A card with this week's names on it." onClick={() => setSheet('thanks')} />}
-        <Row title="Tell your followers" onClick={() => setSheet('announce')} />
-        <Row title="Members" href="/dashboard/subscriptions" />
-        <Row title="Playbook" href="/dashboard/playbook" />
-        <Row title="Analytics" href="/dashboard/analytics" />
-        <Row title="Double Impact" detail={prime === 'failed' ? "Can't load this right now." : undefined}
-          value={prime && prime !== 'failed' ? primeHourLabel(prime) : undefined} onClick={prime && prime !== 'failed' ? () => setSheet('impact') : undefined} />
-      </nav>
+      {!first && studio}
+      <div ref={nextRef} style={{ scrollMarginTop: 'calc(env(safe-area-inset-top, 0px) + 12px)' }}>{next}</div>
+      {first && studio}
+      <ToolKeys keys={keys} />
 
+      {used.includes('count') && <CountUp open={sheet === 'count'} onClose={() => setSheet(null)} hue={hue} table={table.data} onRetry={table.retry} />}
+      {used.includes('calc') && <GiftCalculator open={sheet === 'calc'} onClose={() => setSheet(null)} hue={hue} gifts={gifts ?? []} rate={money?.rate} />}
+      {used.includes('practice') && <PracticeTray open={sheet === 'practice'} onClose={() => setSheet(null)} hue={hue} />}
+      <GlassBottomSheet open={sheet === 'earned'} onClose={() => setSheet(null)} title={last?.title || 'This show'} maxHeight="86vh">
+        {last && creatorId && <EarningsBreakdown streamId={last.id} creatorId={creatorId} hue={hue} />}
+      </GlassBottomSheet>
       <GlassBottomSheet open={sheet === 'recordings'} onClose={() => setSheet(null)} title="Recordings" maxHeight="80vh">
         {past === undefined ? <p role="status" className="py-4 text-body text-secondary">Loading</p>
           : past === 'failed' ? <EmptyLine title="Can't load your recordings" detail="Close this and try again in a moment." />
@@ -195,5 +282,14 @@ export default function Dashboard() {
         </div>
       </GlassBottomSheet>
     </>,
+  );
+}
+
+function Figure({ value, label, green }: { value: string; label: string; green?: boolean }) {
+  return (
+    <span className="min-w-0">
+      <span className={`t-show block ${green ? 'text-[54px] text-[#3DE07A]' : 'text-[48px]'}`}>${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+      <span className="mt-2 block text-body">{label}</span>
+    </span>
   );
 }

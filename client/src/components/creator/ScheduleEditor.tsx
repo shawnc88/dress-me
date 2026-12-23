@@ -176,10 +176,12 @@ interface ScheduleEditorProps {
   initialTitle?: string;
   initialOptions?: ShowOptions;
   onScheduled: (show: Show) => void;
+  /** Under the studio's table, not at the top of a screen. */
+  inset?: boolean;
 }
 
 /** The creator's next show, set by hand: the poster is the form. Books it when the gold button is tapped. */
-export function ScheduleEditor({ heading = 'Your next show', leading, startAsClass, initialTitle = '', initialOptions, onScheduled }: ScheduleEditorProps) {
+export function ScheduleEditor({ heading = 'Your next show', leading, startAsClass, initialTitle = '', initialOptions, onScheduled, inset = false }: ScheduleEditorProps) {
   const id = useId();
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const [title, setTitle] = useState(initialTitle);
@@ -276,12 +278,12 @@ export function ScheduleEditor({ heading = 'Your next show', leading, startAsCla
     <section aria-label={heading}>
       <div
         data-hue={personHue(getStoredUser()?.username)}
-        className="on-field relative flex flex-col justify-between overflow-hidden rounded-b-[28px] px-4 pb-4"
-        style={{ minHeight: 'clamp(330px, 51vh, 430px)', paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}
+        className={`on-field relative flex flex-col justify-between overflow-hidden px-4 pb-4 ${inset ? 'mx-4 rounded-[20px]' : 'rounded-b-[28px]'}`}
+        style={inset ? { minHeight: 280, paddingTop: 7 } : { minHeight: 'clamp(330px, 51vh, 430px)', paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}
       >
         <div className="flex min-h-[44px] items-center gap-1">
           {leading && <div className="-ml-2.5 flex-none">{leading}</div>}
-          <h1 className="t-h2 min-w-0 flex-1 truncate text-primary">{heading}</h1>
+          {inset ? <h2 className="t-h2 min-w-0 flex-1 truncate text-primary">{heading}</h2> : <h1 className="t-h2 min-w-0 flex-1 truncate text-primary">{heading}</h1>}
           <button type="button" onClick={() => setOptionsOpen(true)} aria-label="Options" className="top-action flex-none">
             <SlidersHorizontal className="h-6 w-6" strokeWidth={1.9} />
           </button>

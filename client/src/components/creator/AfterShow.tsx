@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { ReactNode, useEffect, useState } from 'react';
 import { duration, readCame, type Came } from '@/components/creator/HostRoom';
 import { shareLink, useShare } from '@/components/creator/YesPlaces';
@@ -23,10 +24,14 @@ interface AfterShowProps {
   /** The show already booked next, if any: then the gold button shares it. */
   next?: Show | null;
   onSetNext: () => void;
+  /** Under the studio's gift table: no picture, smaller words. */
+  compact?: boolean;
+  /** Show what this one earned, instead of going to Earnings. */
+  onEarned?: () => void;
 }
 
 /** What happened, right after a show and for two days on the dashboard. True counts, said once, in words. */
-export function AfterShow({ streamId, creatorId, top, next, onSetNext }: AfterShowProps) {
+export function AfterShow({ streamId, creatorId, top, next, onSetNext, compact = false, onEarned }: AfterShowProps) {
   const [show, setShow] = useState<{ raw: any; show: Show } | null>(null);
   const [sum, setSum] = useState<Summary | null>(null);
   const [failed, setFailed] = useState(false);
@@ -87,6 +92,36 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext }: AfterSh
   const watched = seen ? `${seen} watched live` : peak > 1 ? `up to ${peak} at once` : peak === 1 ? '1 watched live' : '';
   const facts = never ? '' : [seconds >= 1 ? duration(seconds) : '', watched].filter(Boolean).join(', ');
 
+  const setNext = next?.scheduledFor ? (
+    <>
+      <button type="button" onClick={nextShare.share} className="q-btn q-btn-gold q-btn-lg w-full">{nextShare.note || 'Share your next show'}</button>
+      <p className="pt-2.5 text-center text-body text-secondary">{formatShow(next.scheduledFor).day}, {formatShow(next.scheduledFor).time}</p>
+    </>
+  ) : (
+    <button type="button" onClick={onSetNext} className="q-btn q-btn-gold q-btn-lg w-full">Set the next one</button>
+  );
+
+  if (compact) {
+    return (
+      <section aria-label="Your last show" aria-busy={!show || undefined} className="px-4">
+        <h2 className="t-h2 text-balance break-words">{show ? headline : 'Your show ended'}</h2>
+        {failed && !show ? (
+          <p role="alert" className="mt-1 text-body text-secondary">Can&apos;t load how it went right now. <button type="button" onClick={() => setTries((n) => n + 1)} className="min-h-[44px] font-semibold text-primary underline">Try again</button></p>
+        ) : (
+          <p className="mt-1 min-h-[20px] break-words text-body text-secondary">{show ? `${facts ? `${facts}. ` : ''}${show.show.title}${raw.endedAt ? `. ${wasLiveLabel(raw.endedAt)}.` : ''}` : ''}</p>
+        )}
+        <div className="pt-3.5">{setNext}</div>
+        {recorded && (
+          <div className="flex flex-wrap gap-2 pt-2">
+            <Link href={`/replay/${streamId}`} className="q-btn q-btn-quiet flex-1">Watch the recording</Link>
+            <button type="button" onClick={share} className="q-btn q-btn-quiet flex-1">{note || 'Share'}</button>
+          </div>
+        )}
+        {!!sum?.giftValueThreads && <div className="pt-1"><Row title="Earned" value={creatorUsd(sum.giftValueThreads)} {...(onEarned ? { onClick: onEarned } : { href: '/dashboard/earnings' })} /></div>}
+      </section>
+    );
+  }
+
   if (failed && !show) {
     return (
       <section className="px-4 pb-4" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
@@ -122,14 +157,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext }: AfterSh
         )}
       </div>
       <div className="px-4 pt-4">
-        {next?.scheduledFor ? (
-          <>
-            <button type="button" onClick={nextShare.share} className="q-btn q-btn-gold q-btn-lg w-full">{nextShare.note || 'Share your next show'}</button>
-            <p className="pt-2.5 text-center text-body text-secondary">{formatShow(next.scheduledFor).day}, {formatShow(next.scheduledFor).time}</p>
-          </>
-        ) : (
-          <button type="button" onClick={onSetNext} className="q-btn q-btn-gold q-btn-lg w-full">Set the next one</button>
-        )}
+        {setNext}
         {show && (recorded || !!sum?.giftValueThreads) && (
           <div className="pt-3">
             {recorded && <Row title="Watch the recording" href={`/replay/${streamId}`} />}
