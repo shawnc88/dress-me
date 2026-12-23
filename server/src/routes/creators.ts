@@ -3,13 +3,14 @@ import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
-import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
+import { getBlockedCreatorIds, getBlockedUserIds, LISTED_PERSON } from '../utils/moderation';
 import { AppError } from '../middleware/error';
 import { scheduleWelcome } from '../services/welcome';
 import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
+import { avatarLink } from '../services/liveAlerts';
 import { OFFLIVE_HOLD_DAYS, getDoubleImpactWindow } from '../services/plus';
 import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue';
 import { giftCountsByStream, giftCountsByType } from '../services/giftCounts';
@@ -184,6 +185,48 @@ creatorRouter.get('/suggested', optionalAuth, async (req: Request, res: Response
       select,
     });
     res.json({ creators: [...matched, ...fill].filter(c => c.user) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const NEW_HERE_DAYS = 30;
+const NEW_HERE_MAX = 12;
+
+// GET /api/creators/new — people who joined in the last month and can be
+// followed, for the "New here" row. Newest first, those with a picture before
+// those without. Never the reader, anyone they follow, or across a block.
+creatorRouter.get('/new', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const me = req.user?.userId;
+    const [blocked, follows] = await Promise.all([
+      getBlockedUserIds(me),
+      me ? prisma.userFollow.findMany({ where: { followerId: me }, select: { creatorId: true } }) : [],
+    ]);
+    const joined = await prisma.creatorProfile.findMany({
+      where: {
+        id: { notIn: follows.map((f) => f.creatorId) },
+        userId: { notIn: [...blocked, ...(me ? [me] : [])] },
+        user: {
+          ...LISTED_PERSON,
+          deletedAt: null,
+          role: { not: 'ADMIN' },
+          createdAt: { gt: new Date(Date.now() - NEW_HERE_DAYS * 24 * 60 * 60 * 1000) },
+        },
+      },
+      orderBy: { user: { createdAt: 'desc' } },
+      take: 60,
+      select: { id: true, user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
+    });
+    const people = joined.map((c) => ({
+      creatorId: c.id,
+      username: c.user.username,
+      displayName: c.user.displayName,
+      avatarUrl: avatarLink(c.user.avatarUrl),
+    }));
+    res.set('Cache-Control', 'private, no-store').json({
+      people: [...people.filter((p) => p.avatarUrl), ...people.filter((p) => !p.avatarUrl)].slice(0, NEW_HERE_MAX),
+    });
   } catch (err) {
     next(err);
   }

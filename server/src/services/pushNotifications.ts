@@ -17,13 +17,37 @@ if (VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY) {
   logger.warn('VAPID keys not set — push notifications disabled (dev mode)');
 }
 
-export async function sendPushToUser(userId: string, payload: { title: string; body: string; icon?: string; url?: string }) {
+interface PushPayload { title: string; body: string; icon?: string; url?: string }
+
+/** People a push can reach now: an iPhone with the app, or a browser that said yes to alerts. */
+export async function peopleWithPush(userIds?: string[]): Promise<Set<string>> {
+  const who = userIds ? { userId: { in: userIds } } : {};
+  const [phones, browsers] = await Promise.all([
+    prisma.pushDevice.findMany({ where: { ...who, isActive: true, platform: 'ios' }, select: { userId: true }, distinct: ['userId'] }),
+    prisma.pushSubscription.findMany({ where: who, select: { userId: true }, distinct: ['userId'] }),
+  ]);
+  return new Set([...phones, ...browsers].map((d) => d.userId));
+}
+
+/** Like sendPushToUser, but waits for every device and says whether at least one took it. */
+export async function ringUser(userId: string, payload: PushPayload): Promise<boolean> {
+  const results = await Promise.all([
+    sendApnsToUser(userId, { title: payload.title, body: payload.body, url: payload.url }).catch(() => false),
+    sendWebPushToUser(userId, payload).catch(() => false),
+  ]);
+  return results.some(Boolean);
+}
+
+export async function sendPushToUser(userId: string, payload: PushPayload) {
   // Native iOS lock-screen push rides along with every web push — one entry
   // point means every existing caller (bell, smartPush, DMs, go-live) reaches
   // phones automatically once APNs env is configured. Fire-and-forget.
   sendApnsToUser(userId, { title: payload.title, body: payload.body, url: payload.url }).catch(() => {});
+  await sendWebPushToUser(userId, payload);
+}
 
-  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return;
+async function sendWebPushToUser(userId: string, payload: PushPayload): Promise<boolean> {
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) return false;
 
   const subscriptions = await prisma.pushSubscription.findMany({
     where: { userId },
@@ -55,4 +79,5 @@ export async function sendPushToUser(userId: string, payload: { title: string; b
   if (failed > 0) {
     logger.debug(`Push: ${results.length - failed}/${results.length} delivered for user ${userId}`);
   }
+  return failed < results.length;
 }

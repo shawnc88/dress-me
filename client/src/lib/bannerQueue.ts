@@ -18,6 +18,10 @@ export interface LiveCard {
   avatarUrl: string | null;
   /** Channel, and how the reader knows them. */
   channel: string;
+  /** Their first live ever, for someone who does not follow them. */
+  first: boolean;
+  /** Set when the reader does not follow them: the card offers to. */
+  followId: string | null;
 }
 
 /** The live card for a notification, or null when it is an ordinary one. */
@@ -33,9 +37,18 @@ export function liveCardOf(n: Notif): LiveCard | null {
     : d.going
       ? `You said you'd be there${handle ? ` · ${handle}` : ''}`
       : handle;
+  // Owners get their own kind of card, and an old server may not say.
+  const followId = n.type === 'stream_live' && d.follows === false && typeof d.creatorId === 'string' ? d.creatorId : null;
   const avatarUrl =
     typeof d.creatorAvatarUrl === 'string' && !d.creatorAvatarUrl.startsWith('data:') ? d.creatorAvatarUrl : null;
-  return { streamId: d.streamId, name, title: d.streamTitle || '', avatarUrl, channel };
+  return { streamId: d.streamId, name, title: d.streamTitle || '', avatarUrl, channel, first: d.firstLive === true, followId };
+}
+
+/** What a screen reader says for a live card. */
+export function spokenLive(card: LiveCard): string {
+  return card.first
+    ? `New on Be With Me: ${card.name} is live for the first time. Come say hi.`
+    : [`${card.name} is live now`, card.title].filter(Boolean).join('. ');
 }
 
 /** True where a live card would be in the way: that show's own pages, or the broadcast screen. */

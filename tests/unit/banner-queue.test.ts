@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BannerQueue, hideAfter, hidesLiveCard, liveCardOf, userIdOf, type Notif } from '../../client/src/lib/bannerQueue';
+import { BannerQueue, hideAfter, hidesLiveCard, liveCardOf, spokenLive, userIdOf, type Notif } from '../../client/src/lib/bannerQueue';
 
 const NOW = Date.parse('2026-12-22T18:00:00Z');
 let n = 0;
@@ -104,5 +104,21 @@ describe('live card', () => {
     expect(userIdOf(token)).toBe('u1');
     expect(userIdOf('junk')).toBeNull();
     expect(userIdOf(null)).toBeNull();
+  });
+});
+
+describe('the card for someone who does not follow them', () => {
+  it('offers Follow only when the server said they do not follow, and never to owners', () => {
+    expect(liveCardOf(live('a', { creatorId: 'c1', follows: false }))?.followId).toBe('c1');
+    expect(liveCardOf(live('a', { creatorId: 'c1', follows: false, going: true }))?.followId).toBe('c1');
+    expect(liveCardOf(live('a', { creatorId: 'c1', follows: true }))?.followId).toBeNull();
+    expect(liveCardOf(live('a', { creatorId: 'c1' }))?.followId).toBeNull();
+    expect(liveCardOf(live('a', { creatorId: 'c1', follows: false }, { type: 'owner_live' }))?.followId).toBeNull();
+  });
+
+  it('says a first live in full, and an ordinary one as before', () => {
+    expect(spokenLive(liveCardOf(live('a', { firstLive: true, streamTitle: 'Set' }))!)).toBe('New on Be With Me: Maya is live for the first time. Come say hi.');
+    expect(spokenLive(liveCardOf(live('a', { streamTitle: 'Set' }))!)).toBe('Maya is live now. Set');
+    expect(liveCardOf(live('a'))?.first).toBe(false); // an older server says nothing
   });
 });

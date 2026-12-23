@@ -56,7 +56,7 @@ import { setupSuiteSocket } from './services/suite/suiteSocket';
 import { startSubscriptionExpiryJob } from './services/subscriptionExpiry';
 import { runPlusGrantSweep } from './services/plusGifts';
 import { recoverOpenPools } from './services/pools';
-import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
+import { notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
 import { sweepViewerCounts } from './services/presence';
@@ -285,13 +285,6 @@ httpServer.listen(env.PORT, () => {
   // House channels post their scheduled clips; checked every 15 minutes.
   setTimeout(() => { sweepHouseChannels().catch(() => {}); }, 3 * 60 * 1000);
   setInterval(() => { sweepHouseChannels().catch(() => {}); }, 15 * 60 * 1000);
-
-  // Playbook reminders — run daily at 10am UTC (Mon/Wed/Fri only)
-  const PLAYBOOK_INTERVAL_MS = 60 * 60 * 1000; // check every hour
-  setInterval(() => {
-    const hour = new Date().getUTCHours();
-    if (hour === 10) sendPlaybookReminders().catch(() => {});
-  }, PLAYBOOK_INTERVAL_MS);
 
   // Imported YouTube uploads: refresh every 30 minutes (and once shortly after boot)
   setInterval(() => { sweepSocialImports().catch(() => {}); }, 30 * 60 * 1000);

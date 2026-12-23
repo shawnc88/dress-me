@@ -355,7 +355,7 @@ export default function StreamPage() {
     fetch(`${API_URL}/api/feed/follow`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
-      body: JSON.stringify({ creatorId }),
+      body: JSON.stringify({ creatorId, follow: !following }),
     })
       .then((r) => {
         // fetch resolves on 4xx/5xx — treat those as failures too, or the
