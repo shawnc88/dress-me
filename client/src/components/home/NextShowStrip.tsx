@@ -2,6 +2,7 @@ import { useRouter } from 'next/router';
 import { X } from 'lucide-react';
 import { Face } from '@/components/ui/Face';
 import { useReminder } from '@/hooks/useReminder';
+import { personHue } from '@/lib/hue';
 import { firstName, formatShow, showState, type Show } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -16,7 +17,7 @@ export function NextShowStrip({ show, onClose }: { show: Show; onClose: () => vo
   const day = when.distance === 'today' ? 'Today' : new Date(show.scheduledFor).toLocaleDateString(undefined, { weekday: 'short' });
   const own = getStoredUser()?.id === show.creator.userId;
   return (
-    <section aria-label="Next show" className="rounded-2xl bg-ink-900 pl-3">
+    <section aria-label="Next show" data-hue={personHue(show.creator.username)} className="on-deep rounded-2xl pl-3">
       <div className="flex min-h-[64px] items-center">
         <button
           type="button"
@@ -24,7 +25,7 @@ export function NextShowStrip({ show, onClose }: { show: Show; onClose: () => vo
           aria-label={`${show.creator.displayName}, ${when.spokenDay} at ${when.time}`}
           className="flex min-w-0 flex-1 items-center gap-3 self-stretch text-left active:opacity-60"
         >
-          <Face name={show.creator.displayName} src={show.creator.avatarUrl} />
+          <Face hueKey={show.creator.username} name={show.creator.displayName} src={show.creator.avatarUrl} />
           <span className="min-w-0">
             <span className="t-h2 block truncate text-primary">{state === 'starting' ? 'Any minute' : `${day} ${when.time}`}</span>
             <span className="block truncate text-body text-secondary">{first}{state === 'soon' ? ', within the hour' : `, ${when.distance}`}</span>

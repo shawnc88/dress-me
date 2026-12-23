@@ -12,6 +12,7 @@ import { ShowPoster } from '@/components/stage/ShowPoster';
 import { Stage } from '@/components/stage/Stage';
 import { useReminder } from '@/hooks/useReminder';
 import { useRoomPeople, type RoomPeople } from '@/hooks/useRoomPeople';
+import { personHue } from '@/lib/hue';
 import { firstName, formatShow, shareShow, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { lengthLabel } from './ClipApron';
 import { previewStart, recordingStill, skipOpening } from '@/lib/recordingStill';
@@ -59,6 +60,7 @@ export function LivePreview({ show, active, media, blank, sound, next, onJoin, o
   return (
     <Stage
       mode="preview"
+      hue={personHue(show.creator.username)}
       tabBar
       media={media}
       onPicture={

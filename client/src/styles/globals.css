@@ -561,5 +561,47 @@ a, button, input, select, textarea, [role="button"] {
   background-color: rgb(var(--ink-900) / .92);
 }
 
+/* ─── Color (2026-12) ─────────────────────────────────────────────────────
+   Five hues for people and gifts, green for money. `data-hue` picks one:
+     .on-field  the strong color: posters, keys, your own bubbles. White words only.
+     .on-deep   the dark one: the strip under a picture.
+     .on-ground back to plain night, for a picture or a sheet inside either.
+   Flat, one hue to a surface, never over a person or a clip. Unlayered, so a
+   leftover bg-ink-900 on the same element cannot win. */
+[data-hue='pink']  { --hue-field: #B3205F; --hue-deep: #64143B; --hue-tint: #FF8DBB; }
+[data-hue='ember'] { --hue-field: #B8431A; --hue-deep: #6A2811; --hue-tint: #FF9468; }
+[data-hue='teal']  { --hue-field: #0B7472; --hue-deep: #0A4749; --hue-tint: #45DDD2; }
+[data-hue='blue']  { --hue-field: #1F5AC4; --hue-deep: #17366F; --hue-tint: #86B4FF; }
+[data-hue='plum']  { --hue-field: #7C2FA6; --hue-deep: #4A1D66; --hue-tint: #D9A2FF; }
+[data-hue='green'] { --hue-field: #17683A; --hue-deep: #123F26; --hue-tint: #3DE07A; }
+
+/* Quiet buttons and fields become ground; grays become white. */
+.on-field, .on-deep {
+  --ink-900: 7 6 14; --ink-800: 7 6 14; --ink-700: 20 17 31;
+  --bg-raised: rgb(7 6 14); --bg-sunken: rgb(7 6 14);
+  --border-hairline: rgb(255 255 255 / .22);
+  --text-decorative: rgb(var(--fg));
+  color: var(--text-primary);
+}
+.on-field { background: var(--hue-field); --bg-base: var(--hue-field); --text-secondary: rgb(var(--fg)); --text-tertiary: rgb(var(--fg)); }
+.on-deep { background: var(--hue-deep); --bg-base: var(--hue-deep); --text-secondary: rgb(var(--fg) / .8); --text-tertiary: rgb(var(--fg) / .8); }
+.on-ground {
+  --ink-900: 20 17 31; --ink-800: 33 29 48; --ink-700: 44 39 62;
+  --bg-base: rgb(var(--ink-950)); --bg-raised: rgb(var(--ink-900)); --bg-sunken: rgb(var(--ink-800));
+  --border-hairline: rgb(255 255 255 / .11);
+  --text-secondary: rgb(var(--fg) / .72); --text-tertiary: rgb(var(--fg) / .58); --text-decorative: rgb(var(--fg) / .58);
+}
+.on-field .live-tag, .on-deep .live-tag { box-shadow: 0 0 0 2px #07060E; }
+.on-ground .live-tag { box-shadow: none; }
+/* Red words cannot be read on a color, so they are white there. */
+.on-field .text-live, .on-deep .text-live { color: var(--text-primary); }
+.on-ground .text-live { color: #FF5A66; }
+/* An off button must still look off when its gray would be white. */
+:is(.on-field, .on-deep) .q-btn:is(:disabled, [aria-disabled='true']):not([aria-busy='true']) { color: rgb(var(--fg) / .6); }
+.t-key {
+  font: 750 27px/27px var(--font-display), 'Bricolage Grotesque', Inter, system-ui, sans-serif;
+  font-stretch: 78%; font-variation-settings: 'wdth' 78, 'opsz' 32; letter-spacing: -.015em;
+}
+
 /* ─── Walkthrough pointer (components/guide): still, not pulsing ─── */
 .guide-ring { box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.28); }

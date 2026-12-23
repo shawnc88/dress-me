@@ -2,6 +2,7 @@ import { ReactNode, useCallback, useEffect, useId, useRef } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
 import { useSheetDrag } from '@/components/touch/useSheetDrag';
+import type { Hue } from '@/lib/hue';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 
 interface GlassBottomSheetProps {
@@ -17,6 +18,8 @@ interface GlassBottomSheetProps {
   locked?: boolean;
   /** What is typed here is kept when the sheet closes, so a swipe may close it. Otherwise typed text locks it. */
   keepsText?: boolean;
+  /** The whole sheet in one color. Plain night without it. */
+  hue?: Hue | 'green';
 }
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
@@ -24,7 +27,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:n
 const TEXT = 'textarea,input:not([type]),input[type="text"],input[type="number"],input[type="email"],input[type="url"],input[type="tel"]';
 
 /** The app's one sheet. Closes on Escape, the backdrop, the X or a swipe down. Open one at a time. */
-export function GlassBottomSheet({ open, onClose, title, children, footer, maxHeight = '60vh', locked = false, keepsText = false }: GlassBottomSheetProps) {
+export function GlassBottomSheet({ open, onClose, title, children, footer, maxHeight = '60vh', locked = false, keepsText = false, hue }: GlassBottomSheetProps) {
   const panel = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const veil = useRef<HTMLDivElement>(null);
@@ -113,7 +116,7 @@ export function GlassBottomSheet({ open, onClose, title, children, footer, maxHe
               : { maxHeight }}
           >
             {/* The outer box slides in and out; this one follows the finger. */}
-            <div {...sheetProps} className="flex min-h-0 flex-auto flex-col overflow-hidden rounded-t-[20px] bg-ink-900">
+            <div {...sheetProps} data-hue={hue} className={`flex min-h-0 flex-auto flex-col overflow-hidden rounded-t-[20px] ${hue ? 'on-field' : 'on-ground bg-ink-900'}`}>
             {/* Swipe from here at any time, or from the content once it is scrolled to its top. */}
             <div {...handleProps} className="flex-none">
               <div className="flex justify-center pb-1 pt-2.5"><span className="h-[5px] w-9 rounded-full bg-ink-600" /></div>

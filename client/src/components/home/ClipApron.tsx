@@ -101,7 +101,7 @@ export function ClipApron({
   return (
     <div className="-mr-3 flex h-[67px] flex-none items-center">
       <button type="button" onClick={open} aria-label={`${face}'s profile`} className="mr-0.5 flex h-11 w-11 flex-none items-center active:opacity-60">
-        <Face name={face} src={avatarUrl} size={36} />
+        <Face name={face} src={avatarUrl} hueKey={username} size={36} />
       </button>
       <div className="min-w-0 flex-1">
         <button type="button" onClick={open} tabIndex={-1} className="t-name relative block max-w-full !text-[16px] text-primary before:absolute before:-top-3 before:bottom-0 before:inset-x-0 before:content-[''] active:opacity-60"><span className="block truncate">{name}</span></button>
@@ -127,7 +127,7 @@ export function ClipApron({
       <div className="ml-1 flex flex-none items-center">
         {onLike && (
           <ApronIcon label="Like" n={likes} pressed={!!liked} onClick={() => { haptic('light'); onLike(); }}>
-            <Heart {...icon} className={liked ? 'fill-current text-live' : ''} />
+            <Heart {...icon} className={liked ? 'fill-current text-[#FF8DBB]' : ''} />
           </ApronIcon>
         )}
         {onComment && <ApronIcon label="Comments" n={comments} onClick={onComment}><MessageCircle {...icon} /></ApronIcon>}

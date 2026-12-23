@@ -249,7 +249,7 @@ export default function ClubPoolSheet({
           <ul aria-label="Who is in" className="scrollbar-hide -mx-4 mt-4 flex gap-3 overflow-x-auto px-4">
             {pool.contributors.map((c) => (
               <li key={c.userId} className="w-[52px] flex-none text-center text-label">
-                <Face name={c.displayName || c.username || '?'} src={c.avatarUrl} size={52} />
+                <Face hueKey={c.username} name={c.displayName || c.username || '?'} src={c.avatarUrl} size={52} />
                 <span className="mt-1 block truncate font-medium text-secondary">{c.userId === myId ? 'You' : firstName(c.displayName || c.username || '')}</span>
                 <span className="block tabular-nums text-tertiary">{c.threads.toLocaleString()}</span>
               </li>

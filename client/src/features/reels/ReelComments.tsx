@@ -99,7 +99,7 @@ export function ReelComments({ open, reelId, onClose, onAdded }: ReelCommentsPro
           <ul className="pb-3 pt-1">
             {(comments ?? []).map((c) => (
               <li key={c.id} className="flex gap-3 py-2">
-                <Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={36} />
+                <Face hueKey={c.user?.username} name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={36} />
                 <div className="min-w-0 flex-1">
                   <p className="text-body">
                     <span className="font-[650] text-primary">{c.user?.displayName || 'Someone'}</span>{' '}

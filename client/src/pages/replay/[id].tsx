@@ -29,6 +29,7 @@ import { firstName, wasLiveLabel } from '@/lib/shows';
 import { openPlusPaywall, usePlus } from '@/lib/plus';
 import { giftWords } from '@/lib/liveEffects/catalog';
 import { trackPlusPromptShown } from '@/lib/analytics';
+import { personHue } from '@/lib/hue';
 import { getStoredUser } from '@/utils/authUser';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
@@ -183,6 +184,7 @@ export default function ReplayPage() {
       <Stage
         mode={wall ? 'gifts' : 'watch'}
         largest="watch"
+        hue={personHue(data.creatorUsername)}
         focusY={0.35}
         top={
           <div className="-mx-2.5 flex items-center text-[#fff]">
@@ -267,7 +269,7 @@ export default function ReplayPage() {
           onClose={() => setSheet(null)}
           creatorId={data.creatorId as string}
           creatorUserId={creatorUser as string}
-          creatorName={data.creatorName}
+          creatorName={data.creatorName} creatorUsername={data.creatorUsername}
           creatorAvatarUrl={data.creatorAvatarUrl}
           surface="replay"
           onSent={({ giftType }) => {

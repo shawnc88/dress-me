@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useEffect, useState } from 'react';
 import { ShowPoster } from '@/components/stage/ShowPoster';
+import { personHue } from '@/lib/hue';
 import { useReminder } from '@/hooks/useReminder';
 import { toShow, type Show } from '@/lib/shows';
 import { ApiError, apiFetch } from '@/utils/api';
@@ -98,7 +99,7 @@ export function ShowMessageCard({ show, endedAt, sent }: { show: Show; endedAt: 
           className="absolute inset-x-0 top-0 rounded-t-[22px]"
           style={{ bottom: sent ? 0 : 72 }}
         />
-        {sent && <span className="pointer-events-none absolute bottom-4 right-4 bg-ink-900 pl-3 text-body text-secondary">Sent</span>}
+        {sent && <span data-hue={personHue(show.creator.username)} className="pointer-events-none absolute bottom-4 right-4 bg-hue-field pl-3 text-body text-primary">Sent</span>}
       </div>
       {error && <p role="alert" className="mt-1.5 px-1 text-label font-normal text-live">{error}</p>}
     </div>

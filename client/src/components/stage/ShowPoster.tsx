@@ -3,6 +3,7 @@ import { Bell, BellRing } from 'lucide-react';
 import { Face } from '@/components/ui/Face';
 import { FitText } from '@/components/ui/FitText';
 import { LiveTag } from '@/components/ui/LiveTag';
+import { personHue } from '@/lib/hue';
 import { firstName, formatShow, showState, type Show } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -61,9 +62,11 @@ export function ShowPoster({
   useEffect(() => setMe(getStoredUser()?.id ?? null), []);
   const isOwn = own ?? (!!me && me === show.creator.userId);
 
+  const hue = personHue(show.creator.username);
+
   // Local time is only known on the phone, so the server draws an empty poster of the right shape.
   if (now === null || (!show.scheduledFor && show.status !== 'LIVE')) {
-    return <div className={`${size === 'strip' ? 'h-16' : size === 'card' ? 'h-[230px] rounded-2xl' : 'h-[430px] rounded-b-[28px]'} bg-ink-900 ${className}`} aria-hidden />;
+    return <div data-hue={hue} className={`${size === 'strip' ? 'h-16 bg-ink-900' : size === 'card' ? 'on-deep h-[230px] rounded-2xl' : 'on-deep h-[430px] rounded-b-[28px]'} ${className}`} aria-hidden />;
   }
 
   const state = showState(show, now);
@@ -106,7 +109,7 @@ export function ShowPoster({
   if (size === 'strip') {
     const words = (
       <>
-        <Face name={host} src={show.creator.avatarUrl} size={44} live={live} />
+        <Face name={host} src={show.creator.avatarUrl} hueKey={show.creator.username} size={44} live={live} />
         <span className="min-w-0 flex-1 text-left">
           <span className="t-h2 block truncate">{live ? `${first} is live` : missed ? over : `${when!.distance === 'today' ? 'Today' : when!.weekday} ${when!.time}`}</span>
           <span className="block truncate text-body text-secondary">
@@ -182,11 +185,12 @@ export function ShowPoster({
   return (
     <article
       aria-label={spoken}
-      className={`relative overflow-hidden bg-ink-900 text-primary ${small ? 'rounded-2xl' : 'rounded-b-[28px]'} ${className}`}
+      data-hue={hue}
+      className={`on-field relative overflow-hidden text-primary ${small ? 'rounded-2xl' : 'rounded-b-[28px]'} ${className}`}
     >
       {picture ? (
         // With a picture the clock stands at its foot, on the scrim.
-        <div className={`relative flex flex-col justify-end ${small ? 'h-[200px] p-3' : 'h-[clamp(300px,50dvh,420px)] p-4'}`}>
+        <div className={`on-ground relative flex flex-col justify-end ${small ? 'h-[200px] p-3' : 'h-[clamp(300px,50dvh,420px)] p-4'}`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={picture} alt="" className="absolute inset-0 h-full w-full object-cover" draggable={false} />
           {topGap > 0 && <div className="scrim-top" />}
@@ -201,7 +205,7 @@ export function ShowPoster({
           {words}
         </div>
       )}
-      <div className={`px-4 ${small ? 'pb-4 pt-2' : 'pb-[18px] pt-2.5'}`}>
+      <div className={`px-4 ${small ? 'pb-4' : 'pb-[18px]'} ${picture ? 'pt-3.5' : small ? 'pt-2' : 'pt-2.5'}`}>
         {show.title && <p className="t-name line-clamp-2 break-words">{show.title}</p>}
         <p className="truncate text-body text-secondary">{by}</p>
         {(join || remind || share) && (

@@ -185,7 +185,7 @@ export default function Onboarding() {
                       const what = categoryById(c.category)?.label;
                       return (
                         <li key={c.id} className="flex min-h-[72px] items-center gap-3 border-t border-hairline first:border-t-0">
-                          <Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={52} />
+                          <Face hueKey={c.user?.username} name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={52} />
                           <span className="min-w-0 flex-1">
                             <span className="t-name block truncate">{c.user?.displayName}</span>
                             <span className="block truncate text-body text-secondary">{what || `@${c.user?.username}`}</span>
@@ -212,7 +212,7 @@ export default function Onboarding() {
                 <p className="mt-2 max-w-[36ch] text-chat text-secondary">We&apos;ll tell you when someone you follow goes live, and before a show you asked about.</p>
                 <div className="mt-6 flex -space-x-2">
                   {creators.filter((c) => followedIds[c.id]).slice(0, 6).map((c) => (
-                    <span key={c.id} className="rounded-full border-2 border-[var(--bg-base)]"><Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={52} /></span>
+                    <span key={c.id} className="rounded-full border-2 border-[var(--bg-base)]"><Face hueKey={c.user?.username} name={c.user?.displayName || '?'} src={c.user?.avatarUrl} size={52} /></span>
                   ))}
                 </div>
               </>

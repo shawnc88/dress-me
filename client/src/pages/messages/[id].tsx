@@ -16,6 +16,7 @@ import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import { giftWords } from '@/lib/liveEffects/catalog';
 import { connectSocket } from '@/utils/socket';
 import { startCall, type CallKind } from '@/lib/calls';
+import { personHue, type Hue } from '@/lib/hue';
 import { firstName } from '@/lib/shows';
 
 import { authHeaders, fetchWithTimeout } from '@/utils/api';
@@ -79,6 +80,7 @@ export default function ChatPage() {
   const [otherCreator, setOtherCreator] = useState<{ creatorId: string; live: boolean; liveStreamId?: string } | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing' | 'offline'>('loading');
   const [myUserId, setMyUserId] = useState('');
+  const [myHue, setMyHue] = useState<Hue>('plum');
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const fieldRef = useRef<HTMLTextAreaElement>(null);
@@ -88,7 +90,7 @@ export default function ChatPage() {
 
   useEffect(() => {
     const stored = localStorage.getItem('user');
-    if (stored) try { setMyUserId(JSON.parse(stored).id); } catch {}
+    if (stored) try { const u = JSON.parse(stored); setMyUserId(u.id); setMyHue(personHue(u.username)); } catch {}
   }, []);
 
   // Fetch messages
@@ -265,7 +267,7 @@ export default function ChatPage() {
             </button>
             {otherUser ? (
               <Link href={profileHref} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 transition-opacity duration-[90ms] active:opacity-60">
-                <Face name={name} src={otherUser.avatarUrl} size={36} />
+                <Face hueKey={otherUser.username} name={name} src={otherUser.avatarUrl} size={36} />
                 <h1 className="t-name min-w-0 truncate">{name}</h1>
               </Link>
             ) : <span className="flex-1" />}
@@ -315,6 +317,7 @@ export default function ChatPage() {
                     <Bubble
                       msg={msg}
                       isMe={isMe}
+                      hue={myHue}
                       // Two in a row from one person sit closer together.
                       close={!newDay && prev?.senderId === msg.senderId && prev.type !== 'call'}
                       showTime={timeOf === msg.id}
@@ -417,7 +420,7 @@ export default function ChatPage() {
             onClose={() => setShowGift(false)}
             creatorId={otherCreator.creatorId}
             creatorUserId={otherUser.id}
-            creatorName={otherUser.displayName}
+            creatorName={otherUser.displayName} creatorUsername={otherUser.username}
             creatorAvatarUrl={otherUser.avatarUrl}
             surface="dm"
             conversationId={String(conversationId || '')}
@@ -446,17 +449,17 @@ function CallLine({ msg, isMe }: { msg: Message; isMe: boolean }) {
   );
 }
 
-function Bubble({ msg, isMe, close, showTime, onTap }: { msg: Message; isMe: boolean; close: boolean; showTime: boolean; onTap: () => void }) {
+function Bubble({ msg, isMe, hue, close, showTime, onTap }: { msg: Message; isMe: boolean; /** Your own color: your messages stand on it. */ hue: Hue; close: boolean; showTime: boolean; onTap: () => void }) {
   const link = findShowLink(msg.content);
   const linked = useLinkedShow(link?.id);
   const card = link && linked ? linked : null;
   // While the show loads, or if it can't be drawn, the message is what was sent.
   const words = card ? [link!.before, link!.after].filter(Boolean).join('\n') : msg.content;
   const look = `max-w-[78%] rounded-[22px] px-4 py-[11px] text-left text-[17px] leading-[23px] [overflow-wrap:anywhere] whitespace-pre-line ${
-    isMe ? 'bg-[rgb(var(--fg))] text-ground' : 'bg-ink-800 text-primary'
+    isMe ? 'on-field' : 'bg-ink-800 text-primary'
   }`;
   return (
-    <div className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} ${close ? 'mt-1' : 'mt-2'}`}>
+    <div data-hue={isMe ? hue : undefined} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} ${close ? 'mt-1' : 'mt-2'}`}>
       {link && !card ? (
         <div className={look}>
           {link.before && <>{link.before}{' '}</>}

@@ -8,6 +8,7 @@ import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
 import { NextShowStrip } from '@/components/home/NextShowStrip';
 import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
+import { personHue } from '@/lib/hue';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
 import { previewStart, recordingStill, skipOpening } from '@/lib/recordingStill';
@@ -761,6 +762,8 @@ export default function Home() {
   const people = suggestions(feed ?? [], blocked);
   const recording = (feed ?? []).find((i) => i.kind === 'waslive' && !blocked.has(i.creatorId));
   const solid = scrolled || (items.length === 0 && tab !== 'live');
+  // The next show's poster is under the tabs, in its host's color.
+  const poster = tab === 'live' && !shows?.live.length;
 
   return (
     <>
@@ -855,7 +858,7 @@ export default function Home() {
                         return (
                           <Row
                             key={p.creatorId}
-                            leading={<button type="button" onClick={() => router.push(`/profile/${p.username}`)} aria-label={`${p.displayName}'s profile`} className="active:opacity-60"><Face name={p.displayName} src={p.avatarUrl} /></button>}
+                            leading={<button type="button" onClick={() => router.push(`/profile/${p.username}`)} aria-label={`${p.displayName}'s profile`} className="active:opacity-60"><Face hueKey={p.username} name={p.displayName} src={p.avatarUrl} /></button>}
                             title={p.displayName}
                             detail={`@${p.username}`}
                             trailing={
@@ -884,9 +887,9 @@ export default function Home() {
             {/* The top row, at one height in every state. */}
             <div className={`absolute inset-x-0 top-0 z-50 ${solid ? 'bg-ground' : 'pointer-events-none'}`}>
               <div role="tablist" aria-label="Home" className="pointer-events-auto mx-auto flex h-[58px] max-w-[430px] items-start px-1.5 pt-[7px]" style={{ marginTop: 'env(safe-area-inset-top, 0px)' }}>
-                <TopTab on={tab === 'for_you'} onClick={() => pickTab('for_you')} label="For you" />
-                <TopTab on={tab === 'following'} onClick={() => pickTab('following')} label="Following" />
-                <TopTab on={tab === 'live'} onClick={() => pickTab('live')} label="Live" live={!!shows?.live.length} when={next?.scheduledFor} right />
+                <TopTab on={tab === 'for_you'} onClick={() => pickTab('for_you')} label="For you" onColor={poster} />
+                <TopTab on={tab === 'following'} onClick={() => pickTab('following')} label="Following" onColor={poster} />
+                <TopTab on={tab === 'live'} onClick={() => pickTab('live')} label="Live" onColor={poster} live={!!shows?.live.length} when={next?.scheduledFor} right />
               </div>
             </div>
           </main>
@@ -940,7 +943,7 @@ export default function Home() {
               onClose={close}
               creatorId={sheetItem.creatorId}
               creatorUserId={sheetItem.userId}
-              creatorName={sheetItem.displayName}
+              creatorName={sheetItem.displayName} creatorUsername={sheetItem.username}
               creatorAvatarUrl={sheetItem.avatarUrl}
               surface="reel"
               postId={sheetItem.id}
@@ -973,12 +976,14 @@ function suggestions(feed: FeedItem[], blocked: Set<string>) {
   return (real.length ? real : all).slice(0, 8);
 }
 
-function TopTab({ label, on, onClick, right, live, when }: {
+function TopTab({ label, on, onClick, right, live, when, onColor }: {
   label: string; on: boolean; onClick: () => void; right?: boolean;
   /** Someone is live: a red dot. */
   live?: boolean;
   /** Otherwise the next start, as a second line. */
   when?: string | null;
+  /** Over a poster's flat color, where gray cannot be read: full white, and a line under the one you are on. */
+  onColor?: boolean;
 }) {
   const t = !live && when ? formatShow(when) : null;
   const day = t && when ? (t.distance === 'today' ? 'Today' : new Date(when).toLocaleDateString(undefined, { weekday: 'short' })) : '';
@@ -989,11 +994,11 @@ function TopTab({ label, on, onClick, right, live, when }: {
       aria-selected={on}
       aria-label={live ? `${label}, someone is live now` : t ? `${label}, next show ${t.spokenDay} at ${t.time}` : undefined}
       onClick={onClick}
-      className={`no-select relative h-11 px-2.5 text-[17px] leading-[22px] active:opacity-60 ${right ? 'ml-auto text-right' : ''} ${on ? 'font-bold text-[#fff]' : 'font-semibold text-[rgb(255_255_255/.72)]'}`}
+      className={`no-select relative h-11 px-2.5 text-[17px] leading-[22px] active:opacity-60 ${right ? 'ml-auto text-right' : ''} ${on ? 'font-bold text-[#fff]' : `font-semibold ${onColor ? 'text-[#fff]' : 'text-[rgb(255_255_255/.72)]'}`}`}
     >
       {live && <span aria-hidden className="mr-[7px] inline-block h-2 w-2 rounded-full align-[1px]" style={{ background: 'var(--live-dot)' }} />}
-      {label}
-      {t && <span aria-hidden className="absolute right-2.5 top-[33px] whitespace-nowrap text-[13px] font-medium leading-4 text-[rgb(255_255_255/.72)]">{day} {t.time}</span>}
+      <span className={onColor && on ? 'border-b-2 border-[#fff] pb-px' : ''}>{label}</span>
+      {t && <span aria-hidden className={`absolute right-2.5 top-[35px] whitespace-nowrap text-[13px] font-medium leading-4 ${onColor ? 'text-[#fff]' : 'text-[rgb(255_255_255/.72)]'}`}>{day} {t.time}</span>}
     </button>
   );
 }
@@ -1132,6 +1137,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
   return (
     <Stage
       mode="watch"
+      hue={personHue(item.username)}
       tabBar
       contain={wide}
       media={media}

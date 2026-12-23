@@ -9,6 +9,7 @@ import { findShowLink } from '@/components/messages/ShowMessageCard';
 import { ShowPoster } from '@/components/stage/ShowPoster';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { NotificationBell } from '@/components/ui/NotificationBell';
+import { personHue } from '@/lib/hue';
 import { useReminder } from '@/hooks/useReminder';
 import { fetchShows, showState, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
@@ -233,11 +234,12 @@ function SayHello({ people }: { people: Person[] }) {
 /** A person's own picture, upright; the first letter of their name without one. */
 function Photo({ person, className }: { person: Person; className: string }) {
   const [broken, setBroken] = useState(false);
+  const photo = !!person.avatarUrl && !broken;
   return (
-    <span aria-hidden className={`flex flex-none items-center justify-center overflow-hidden bg-ink-800 font-[650] text-primary ${className}`}>
-      {person.avatarUrl && !broken ? (
+    <span aria-hidden data-hue={photo ? undefined : personHue(person.username)} className={`flex flex-none items-center justify-center overflow-hidden ${photo ? 'bg-ink-800' : 'bg-hue-field'} font-[650] text-primary ${className}`}>
+      {photo ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={person.avatarUrl} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover object-[50%_30%]" />
+        <img src={person.avatarUrl!} alt="" loading="lazy" draggable={false} onError={() => setBroken(true)} className="h-full w-full object-cover object-[50%_30%]" />
       ) : (Array.from(person.displayName.trim())[0] || '?').toUpperCase()}
     </span>
   );

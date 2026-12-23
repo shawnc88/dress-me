@@ -49,7 +49,7 @@ export function SupporterLeaderboard({ creatorId, compact }: Props) {
       {leaders.slice(0, compact ? 5 : 10).map((l) => (
         <Row
           key={l.user.username}
-          leading={<Face name={l.user.displayName} src={l.user.avatarUrl} size={44} />}
+          leading={<Face hueKey={l.user.username} name={l.user.displayName} src={l.user.avatarUrl} size={44} />}
           title={<>{l.user.displayName}{l.tier && <span className="ml-2 align-middle"><VipBadge tier={l.tier.toLowerCase()} size="sm" /></span>}</>}
           value={currencyAmount(l.totalThreads)}
         />

@@ -43,7 +43,7 @@ export function PeopleEdge({ people, total, onPerson, onInvite }: PeopleEdgeProp
       <div className="flex h-[45px] items-end px-4">
         <div className="flex h-9 items-center overflow-hidden rounded-full bg-[rgb(7_6_14/.58)] pr-3.5 text-[#fff]">
           {people.slice(0, 6).map((p, i) => (
-            <Face key={p.id} name={p.displayName} src={p.avatarUrl} size={36} className={i ? '-ml-2.5' : ''} />
+            <Face hueKey={p.username} key={p.id} name={p.displayName} src={p.avatarUrl} size={36} className={i ? '-ml-2.5' : ''} />
           ))}
           <span className="ml-2.5 text-[15px] font-semibold tabular-nums">{total.toLocaleString()} people here</span>
         </div>
@@ -59,7 +59,7 @@ export function PeopleEdge({ people, total, onPerson, onInvite }: PeopleEdgeProp
           <>
             <span className="flex h-[45px] w-[52px] items-start overflow-hidden">
               <span className={p.going ? 'face-fall block' : seen.current.has(p.id) ? 'block' : 'face-rise block'}>
-                <Face name={p.displayName} src={p.avatarUrl} size={52} />
+                <Face hueKey={p.username} name={p.displayName} src={p.avatarUrl} size={52} />
               </span>
             </span>
             <span className="mt-1.5 block w-full truncate text-center text-label font-medium text-secondary">{name}</span>

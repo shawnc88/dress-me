@@ -55,6 +55,8 @@ const config: Config = {
         ground: 'var(--bg-base)',
         raised: 'var(--bg-raised)',
         sunken: 'var(--bg-sunken)',
+        // Color: whatever `data-hue` is set here or above. See globals.css.
+        hue: { field: 'var(--hue-field)', deep: 'var(--hue-deep)', tint: 'var(--hue-tint)' },
         // Layer-3 tier tokens (supporter/vip/inner are the ONLY tier colors)
         tier: {
           supporter: 'var(--tier-supporter)',

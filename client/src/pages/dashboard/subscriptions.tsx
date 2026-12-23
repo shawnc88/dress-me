@@ -113,7 +113,7 @@ export default function SubscriptionDashboard() {
               : members === undefined ? <p role="status" className="py-3 text-body text-secondary">Loading</p>
                 : members.length === 0 ? <p className="py-3 text-body text-secondary">Nobody yet. People can join from your page or while you are live.</p>
                   : members.map((m) => (
-                    <Row key={m.id} leading={<Face name={m.user?.displayName || '?'} src={m.user?.avatarUrl} />} title={m.user?.displayName}
+                    <Row key={m.id} leading={<Face hueKey={m.user?.username} name={m.user?.displayName || '?'} src={m.user?.avatarUrl} />} title={m.user?.displayName}
                       detail={nameOf(m.tier?.name)} href={m.user?.username ? `/profile/${m.user.username}` : undefined} />
                   ))}
           </>

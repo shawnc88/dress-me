@@ -14,6 +14,7 @@ import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Row } from '@/components/ui/Row';
+import { giftHue } from '@/lib/hue';
 import { ROOM_FOOT } from '@/components/room/GiftMoment';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { firstName } from '@/lib/shows';
@@ -519,7 +520,11 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
             {/* ─── The one they picked, to turn or throw. Send stays at the foot. Its room is
                 kept from the start: if picking moved the grid, a second tap would land on another gift. ─── */}
             {stageRef && !tight && (
-              <div className="flex items-center pb-1" style={{ height: 84 }}>
+              <div
+                data-hue={selectedGift ? giftHue(selectedGift.id) : undefined}
+                className={`mb-1 flex items-center rounded-2xl ${selectedGift ? 'on-deep px-2' : ''}`}
+                style={{ height: 84 }}
+              >
                 {selectedGift ? <ThrowToSend
                   bare
                   size={80}
@@ -550,12 +555,13 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                     onClick={() => tapGift(gift)}
                     onContextMenu={(e) => e.preventDefault()}
                     aria-pressed={isSelected}
+                    data-hue={giftHue(gift.id)}
                     aria-label={
                       locked
                         ? `${gift.label}, for Plus members`
                         : `${gift.label}, ${currencyAmount(gift.cost)}, ${about(gift.cost)}`
                     }
-                    className={`flex w-full min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'bg-ink-800' : ''}`}
+                    className={`flex w-full min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'on-field' : ''}`}
                     style={{ boxShadow: isSelected ? 'inset 0 0 0 2px #F5C044' : undefined, touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
                   >
                     <span className="block" style={{ opacity: turns ? 0 : 1 }}><GiftArt id={gift.id} size={56} /></span>

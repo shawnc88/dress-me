@@ -541,7 +541,7 @@ export default function GiftMembershipPage() {
                 <label htmlFor="gift-to" className="t-h2 mb-2 block">Who is it for?</label>
                 {recipient ? (
                   <div className="flex min-h-[64px] items-center gap-3">
-                    <Face name={recipient.displayName || recipient.username || '?'} src={recipient.avatarUrl} size={44} />
+                    <Face hueKey={recipient.username} name={recipient.displayName || recipient.username || '?'} src={recipient.avatarUrl} size={44} />
                     <span className="min-w-0 flex-1">
                       <span className="t-name block truncate">{recipient.displayName || recipient.username}</span>
                       {recipient.username && <span className="block truncate text-body text-secondary">@{recipient.username}</span>}
@@ -575,7 +575,7 @@ export default function GiftMembershipPage() {
                             onClick={() => { setRecipient(r); setQuery(''); setResults(null); haptic('light'); }}
                             className="flex w-[68px] shrink-0 flex-col items-center gap-1.5 transition-opacity duration-[90ms] active:opacity-60"
                           >
-                            <Face name={r.displayName || r.username || '?'} src={r.avatarUrl} size={52} />
+                            <Face hueKey={r.username} name={r.displayName || r.username || '?'} src={r.avatarUrl} size={52} />
                             <span className="w-full truncate text-center text-label text-primary">{firstName(r.displayName || r.username) || 'Friend'}</span>
                           </button>
                         ))}

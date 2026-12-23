@@ -10,6 +10,7 @@ import { ShowPoster } from '@/components/stage/ShowPoster';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
 import { RoomSentence } from '@/components/room/RoomSentence';
 import { RoomMoreSheet } from '@/components/room/RoomMoreSheet';
+import { personHue } from '@/lib/hue';
 import { GiftMoment, ROOM_FOOT, ROOM_FOOT_KEYBOARD } from '@/components/room/GiftMoment';
 import { RoomChat } from '@/components/chat/RoomChat';
 import { RoomComposer } from '@/components/chat/RoomComposer';
@@ -462,6 +463,8 @@ export default function StreamPage() {
 
   const user = stream?.creator.user;
   const name = user?.displayName || '';
+  // Nobody's color until we know whose room it is.
+  const hue = user ? personHue(user.username) : undefined;
   const liveFor = isLive ? minutes(stream!.startedAt, Date.now()) : '';
   const crowd = room.total >= 10;
   const edge = watching && !keyboard && !gifts && (room.people.length > 0 || crowd);
@@ -472,7 +475,7 @@ export default function StreamPage() {
         {stream && (
           <>
             <button type="button" onClick={() => setMore(true)} aria-label={`About ${name}'s show`} className="flex min-h-[44px] min-w-0 items-center gap-2.5 text-left active:opacity-60">
-              <Face name={name} src={user!.avatarUrl} size={36} />
+              <Face hueKey={user!.username} name={name} src={user!.avatarUrl} size={36} />
               <span className="min-w-0">
                 <span className="t-name block truncate">{name}</span>
                 <span className="flex items-center gap-1.5 text-label">
@@ -535,6 +538,7 @@ export default function StreamPage() {
         <Head><title>{`${stream.title || name} - Be With Me`}</title></Head>
         <Stage
           mode="room"
+          hue={hue}
           media={still
             // eslint-disable-next-line @next/next/no-img-element
             ? <img src={still} alt="" draggable={false} onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />
@@ -611,6 +615,7 @@ export default function StreamPage() {
       <Head><title>{stream ? `${stream.title || name} - Be With Me` : 'Be With Me'}</title></Head>
       <Stage
         mode={mode}
+        hue={hue}
         largest="room"
         focusY={0.35}
         media={

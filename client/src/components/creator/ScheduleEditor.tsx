@@ -5,6 +5,7 @@ import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { CATEGORIES } from '@/lib/categories';
 import { formatShow, toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
+import { personHue } from '@/lib/hue';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
 
@@ -72,7 +73,7 @@ export function TitleField({ value, onChange, placeholder, sizes = [54, 44, 36, 
         aria-describedby={errorId}
         onChange={(e) => onChange(e.target.value.replace(/\s*\n\s*/g, ' '))}
         onKeyDown={(e: KeyboardEvent<HTMLTextAreaElement>) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } }}
-        className="t-title-input block w-full resize-none overflow-hidden bg-transparent p-0 pb-1 text-[#fff] caret-gold-400 outline-none placeholder:text-[#fff] placeholder:opacity-70"
+        className="t-title-input block w-full resize-none overflow-hidden bg-transparent p-0 pb-1 text-[#fff] caret-gold-400 outline-none placeholder:text-[#fff] placeholder:opacity-80"
       />
     </div>
   );
@@ -199,7 +200,7 @@ export function ScheduleEditor({ heading = 'Your next show', leading, startAsCla
     return () => clearInterval(t);
   }, []);
 
-  if (!at) return <div className="h-[430px] rounded-b-[28px] bg-ink-900" aria-hidden />;
+  if (!at) return <div data-hue={personHue(getStoredUser()?.username)} className="on-deep h-[430px] rounded-b-[28px]" aria-hidden />;
 
   const today = new Date(now);
   const when = formatShow(at.toISOString(), today);
@@ -274,7 +275,8 @@ export function ScheduleEditor({ heading = 'Your next show', leading, startAsCla
   return (
     <section aria-label={heading}>
       <div
-        className="relative flex flex-col justify-between overflow-hidden rounded-b-[28px] bg-ink-900 px-4 pb-4"
+        data-hue={personHue(getStoredUser()?.username)}
+        className="on-field relative flex flex-col justify-between overflow-hidden rounded-b-[28px] px-4 pb-4"
         style={{ minHeight: 'clamp(330px, 51vh, 430px)', paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}
       >
         <div className="flex min-h-[44px] items-center gap-1">

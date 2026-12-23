@@ -67,7 +67,7 @@ export function ClubPoolStrip({
       <div role="status" className="flex min-h-[44px] items-center gap-3">
         <span className="flex -space-x-2" aria-hidden>
           {fired.contributors.slice(0, 3).map((c) => (
-            <Face key={c.userId} name={c.displayName || c.username || '?'} src={c.avatarUrl} size={28} />
+            <Face hueKey={c.username} key={c.userId} name={c.displayName || c.username || '?'} src={c.avatarUrl} size={28} />
           ))}
         </span>
         <span className="min-w-0 flex-1 truncate text-chat font-[650] text-primary">{club(fired)} sent {giftWords(fired.giftType, 1)}</span>

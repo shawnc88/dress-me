@@ -1,3 +1,4 @@
+import { personHue } from '@/lib/hue';
 import { SetupPill } from '@/components/guide/SetupPill';
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import { PastLivesGrid, type PastLive } from '@/components/creator/PastLivesGrid';
@@ -285,7 +286,7 @@ export default function Profile() {
                   ) : user.avatarUrl ? (
                     <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                   ) : (
-                    <span className="text-3xl font-extrabold text-white">
+                    <span data-hue={personHue(user.username)} className="flex h-full w-full items-center justify-center bg-hue-field text-3xl font-extrabold text-white">
                       {user.displayName.charAt(0).toUpperCase()}
                     </span>
                   )}

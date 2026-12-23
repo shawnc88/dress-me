@@ -37,6 +37,8 @@ export const GRAVITY = 0.0022; // px/ms^2
 export const RESTITUTION = 0.3;
 export const FLOOR_TAU = 320; // ms: rolling slows down
 export const LANDED_MAX = 8;
+export const TABLE_MAX = 16; // gifts on the studio table at once
+export const TABLE_HIT = 56; // px, touch area of one
 export const LANDED_BOX = 48; // px, touch area and picture maths share it
 export const SLEEP_MS = 300;
 export const SLEEP_PX = 1.5; // less movement than this for SLEEP_MS = at rest

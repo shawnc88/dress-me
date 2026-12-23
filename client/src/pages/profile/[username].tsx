@@ -1,3 +1,4 @@
+import { personHue } from '@/lib/hue';
 import { ImageLightbox } from '@/components/ui/ImageLightbox';
 import { goSignIn } from '@/lib/signIn';
 import { goBack } from '@/lib/back';
@@ -308,7 +309,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
                       <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                     </button>
                   ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-[#FF6A3D]/25 to-[#7C5CFF]/25 flex items-center justify-center">
+                    <div data-hue={personHue(user.username)} className="w-full h-full bg-hue-field flex items-center justify-center">
                       <span className="text-4xl font-extrabold text-white">{user.displayName.charAt(0)}</span>
                     </div>
                   )}
@@ -764,7 +765,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
           onClose={() => setShowGift(false)}
           creatorId={user.creatorProfile.id}
           creatorUserId={user.id}
-          creatorName={user.displayName}
+          creatorName={user.displayName} creatorUsername={user.username}
           creatorAvatarUrl={user.avatarUrl}
           surface="profile"
           isLive={!!liveStream}

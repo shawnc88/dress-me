@@ -102,7 +102,7 @@ export function NotesRow({ refreshKey = 0 }: { refreshKey?: number }) {
         </form>
       ) : mine ? (
         <div className={row}>
-          <Face name={mine.user.displayName} src={mine.user.avatarUrl} size={44} />
+          <Face hueKey={mine.user.username} name={mine.user.displayName} src={mine.user.avatarUrl} size={44} />
           <span className="min-w-0 flex-1">
             <span className="t-name block">You</span>
             <span className="block break-words text-body text-secondary">{mine.text}</span>
@@ -119,7 +119,7 @@ export function NotesRow({ refreshKey = 0 }: { refreshKey?: number }) {
 
       {notes.filter((n) => !n.mine).map((n) => (
         <button key={n.id} type="button" onClick={() => open(n.user.id)} className={`${row} transition-opacity duration-[90ms] active:opacity-60`}>
-          <Face name={n.user.displayName} src={n.user.avatarUrl} size={44} />
+          <Face hueKey={n.user.username} name={n.user.displayName} src={n.user.avatarUrl} size={44} />
           <span className="min-w-0 flex-1">
             <span className="t-name block truncate">{n.user.displayName}</span>
             <span className="block break-words text-body text-secondary">{n.text}</span>

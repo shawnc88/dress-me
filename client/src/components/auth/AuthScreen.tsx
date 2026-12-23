@@ -5,18 +5,23 @@ import { goBack } from '@/lib/back';
 /** Frame for signing in and up: Back in a 52px bar, one-line title, the form. */
 export function AuthScreen({ title, lead, children, back = '/' }: { title: string; lead?: ReactNode; children: ReactNode; back?: string }) {
   return (
-    <div className="min-h-[100dvh] bg-ground text-primary" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 28px)' }}>
-      <header className="sticky top-0 z-20 bg-ground">
+    <div className="under-notch min-h-[100dvh] bg-ground text-primary" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 28px)' }}>
+      <header data-hue="plum" className="on-field sticky top-0 z-20 safe-area-pt">
         <div className="mx-auto flex h-[52px] max-w-[460px] items-center pl-1">
           <button type="button" onClick={() => goBack(back)} aria-label="Back" className="top-action">
             <ChevronLeft className="h-[26px] w-[26px]" strokeWidth={1.9} />
           </button>
         </div>
       </header>
-      <main className="mx-auto max-w-[460px] px-4 pt-2">
-        <h1 className="t-h1">{title}</h1>
-        {lead && <p className="mt-2 text-chat text-secondary">{lead}</p>}
-        <div className="mt-6">{children}</div>
+      <main>
+        {/* Overlaps the bar by a pixel, so no line shows between them. */}
+        <div data-hue="plum" className="on-field -mt-px rounded-b-[28px] pb-7 pt-2">
+          <div className="mx-auto max-w-[460px] px-4">
+            <h1 className="t-h1">{title}</h1>
+            {lead && <p className="mt-2 text-chat">{lead}</p>}
+          </div>
+        </div>
+        <div className="mx-auto max-w-[460px] px-4 pt-6">{children}</div>
       </main>
     </div>
   );

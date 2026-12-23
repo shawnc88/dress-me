@@ -54,7 +54,7 @@ export interface Ball { id: string; x: number; y: number; vx: number; vy: number
 /** Call when something disturbs the pile, or it may still count as settled. */
 export const rouse = (balls: Ball[]) => balls.forEach((b) => { b.still = 0; b.age = 0; });
 
-/** At most 8 circles in a box. x,y are centres. Returns true while anything moves. */
+/** Circles in a box: 8 at most in the room, 16 on the studio table. x,y are centres. Returns true while anything moves. */
 export function stepBalls(balls: Ball[], w: number, floor: number, dtRaw: number): boolean {
   const dt = clampDt(dtRaw);
   const steps = Math.max(1, Math.ceil(dt / 8));

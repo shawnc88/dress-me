@@ -28,13 +28,14 @@ export function BottomTabBar(_props: { floating?: boolean }) {
         <Tab
           href="/"
           label="Home"
+          tint="#FF9468"
           active={onHome}
           // Already home: snap the pager back to the feed.
           onPress={() => { if (path === '/') window.dispatchEvent(new Event('bwm:home-feed')); }}
         >
           <path d="M3.8 10.4 12 3.6l8.2 6.8v8.1a1.9 1.9 0 0 1-1.9 1.9H5.7a1.9 1.9 0 0 1-1.9-1.9z" />
         </Tab>
-        <Tab href="/search" label="Search" active={path === '/search'} hollow>
+        <Tab href="/search" label="Search" tint="#86B4FF" active={path === '/search'} hollow>
           <circle cx="10.8" cy="10.8" r="6.9" />
           <path d="m16 16 4.6 4.6" />
         </Tab>
@@ -53,12 +54,13 @@ export function BottomTabBar(_props: { floating?: boolean }) {
         <Tab
           href="/messages"
           label="Messages"
+          tint="#45DDD2"
           active={path.startsWith('/messages')}
           badge={unread}
         >
           <path d="M12 4c4.9 0 8.6 3.3 8.6 7.6s-3.7 7.6-8.6 7.6c-1 0-2-.1-2.9-.4L4.6 20.4l1-3.8a7.2 7.2 0 0 1-2.2-5C3.4 7.3 7.1 4 12 4z" />
         </Tab>
-        <Tab href={user ? '/profile' : '/auth/login'} label="You" active={path === '/profile'} guide="tab-profile">
+        <Tab href={user ? '/profile' : '/auth/login'} label="You" tint="#FF8DBB" active={path === '/profile'} guide="tab-profile">
           <circle cx="12" cy="8" r="4.1" />
           <path d="M4.6 20.4c.5-4 3.5-6.1 7.4-6.1s6.9 2.1 7.4 6.1z" />
         </Tab>
@@ -94,10 +96,12 @@ function Icon({ children, filled }: { children: ReactNode; filled?: boolean }) {
 }
 
 function Tab({
-  href, label, active, onPress, guide, badge = 0, hollow, children,
+  href, label, tint, active, onPress, guide, badge = 0, hollow, children,
 }: {
   href: string;
   label: string;
+  /** The icon and word take this color while you are here. The filled icon says it too. */
+  tint: string;
   active: boolean;
   onPress?: () => void;
   guide?: string;
@@ -113,8 +117,9 @@ function Tab({
       data-guide={guide}
       onClick={() => { haptic('light'); onPress?.(); }}
       className={`no-select flex min-w-0 flex-col items-center gap-[3px] pt-[5px] transition-opacity duration-[90ms] active:opacity-60 ${
-        active ? 'text-primary' : 'text-tertiary'
+        active ? '' : 'text-tertiary'
       }`}
+      style={active ? { color: tint } : undefined}
     >
       <span className="relative">
         <Icon filled={active && !hollow}>{children}</Icon>

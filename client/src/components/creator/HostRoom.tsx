@@ -7,6 +7,7 @@ import { MoneyMomentPrompts } from '@/components/creator/MoneyMomentPrompts';
 import { SwitchRow } from '@/components/creator/ScheduleEditor';
 import { useShare, useYes } from '@/components/creator/YesPlaces';
 import { MoneyMomentLayer } from '@/components/live-effects/MoneyMomentLayer';
+import { personHue } from '@/lib/hue';
 import { GiftMoment } from '@/components/room/GiftMoment';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
 import { RoomSentence } from '@/components/room/RoomSentence';
@@ -154,6 +155,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
     <>
       <Stage
         mode={typing ? 'keyboard' : 'room'}
+        hue={personHue(show.creator.username)}
         largest="room"
         focusY={0.3}
         media={
@@ -212,7 +214,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
                   <ul aria-label="Said yes, not here yet" className="mt-4 flex gap-3">
                     {notYet.slice(0, 5).map((p) => (
                       <li key={p.id} className="w-[56px]">
-                        <span className="flex justify-center opacity-45"><Face name={p.displayName} src={p.avatarUrl} size={52} /></span>
+                        <span className="flex justify-center opacity-45"><Face hueKey={p.username} name={p.displayName} src={p.avatarUrl} size={52} /></span>
                         <span className="mt-1.5 block truncate text-center text-label font-medium text-secondary">{firstName(p.displayName)}</span>
                         <span className="block text-center text-label text-tertiary">not yet</span>
                       </li>

@@ -10,6 +10,7 @@ import { Row } from '@/components/ui/Row';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
 import { goSignIn } from '@/lib/signIn';
 import { currencyAmount } from '@/lib/currency';
+import { personHue } from '@/lib/hue';
 import { getStoredUser } from '@/utils/authUser';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
@@ -275,6 +276,7 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
       <div className="absolute inset-0" style={{ transform: 'translateZ(0)' }}>
       <Stage
         mode="watch"
+        hue={personHue(username)}
         tabBar
         contain={wide}
         top={<span />}
@@ -405,7 +407,7 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
           onClose={() => setSheet(null)}
           creatorId={reel.creatorId}
           creatorUserId={reel.creator.id}
-          creatorName={reel.creator.displayName}
+          creatorName={reel.creator.displayName} creatorUsername={reel.creator.username}
           creatorAvatarUrl={reel.creator.avatarUrl}
           surface="reel"
           postId={reel.id}

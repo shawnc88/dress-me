@@ -35,7 +35,7 @@ export function GiftLeaderboard({ streamId }: { streamId: string }) {
       {leaders.slice(0, 5).map((l) => (
         <Row
           key={l.rank}
-          leading={<Face name={l.user.displayName} src={l.user.avatarUrl} size={44} />}
+          leading={<Face hueKey={l.user.username} name={l.user.displayName} src={l.user.avatarUrl} size={44} />}
           title={<>{l.plus && <PlusBadge size="sm" className="mr-1.5" />}{l.user.displayName}</>}
           value={currencyAmount(l.score ?? l.totalThreads)}
         />

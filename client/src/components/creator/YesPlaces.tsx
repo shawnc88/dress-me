@@ -76,7 +76,7 @@ export function YesPlaces({ showId }: { showId: string }) {
               <li key={p?.id ?? i} aria-hidden={!taken || undefined} className="flex min-h-[104px] flex-col items-center justify-center gap-2 rounded-2xl bg-ink-900 px-2">
                 {taken ? (
                   <>
-                    <Face name={p?.displayName ?? '?'} src={p?.avatarUrl} size={52} />
+                    <Face hueKey={p?.username} name={p?.displayName ?? '?'} src={p?.avatarUrl} size={52} />
                     <span className="w-full truncate text-center text-label font-medium">{p ? firstName(p.displayName) : 'Said yes'}</span>
                   </>
                 ) : (
@@ -93,7 +93,7 @@ export function YesPlaces({ showId }: { showId: string }) {
         <ul className="mt-4 flex flex-wrap gap-x-3 gap-y-3">
           {people.slice(0, 4).map((p) => (
             <li key={p.id} className="w-[60px]">
-              <span className="flex justify-center"><Face name={p.displayName} src={p.avatarUrl} size={52} /></span>
+              <span className="flex justify-center"><Face hueKey={p.username} name={p.displayName} src={p.avatarUrl} size={52} /></span>
               <span className="mt-1.5 block truncate text-center text-label font-medium text-secondary">{firstName(p.displayName)}</span>
             </li>
           ))}

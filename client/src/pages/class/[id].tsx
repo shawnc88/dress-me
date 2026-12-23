@@ -187,7 +187,7 @@ export default function ShowPage({ og }: { og: OgClass | null }) {
           {gated && <p className="pt-3 text-body text-secondary">For {name}&apos;s members.{!hasAccess && !over ? ' Become a member to come in.' : ''}</p>}
           <div className="pt-2">
             {username && (
-              <Row leading={<Face name={name} src={host?.avatarUrl || show.creator.avatarUrl} />} title={name} detail={host ? followers : ' '} href={`/profile/${username}`} />
+              <Row leading={<Face hueKey={username} name={name} src={host?.avatarUrl || show.creator.avatarUrl} />} title={name} detail={host ? followers : ' '} href={`/profile/${username}`} />
             )}
             {canAdd && <Row title="Add to calendar" onClick={() => downloadIcs(show.title, name, show.scheduledFor!, showUrl(show.id))} />}
           </div>

@@ -152,10 +152,10 @@ function Line({ msg, host, haloed, onHold }: { msg: ChatMessage; host: boolean; 
       onPointerCancel={clear}
       onContextMenu={onHold && ((e) => e.preventDefault())}
     >
-      <Face name={msg.displayName} src={msg.avatarUrl} size={28} className={`-mt-[3px] ${haloed ? 'ring-2 ring-gold-400' : ''}`} />
+      <Face name={msg.displayName} src={msg.avatarUrl} hueKey={msg.username} size={28} className={`-mt-[3px] ${haloed ? 'ring-2 ring-gold-400' : ''}`} />
       <p className="min-w-0 flex-1 break-words text-secondary">
         {msg.plus && <PlusBadge size="sm" className="mr-1" />}
-        <span className="font-[650] text-primary">{msg.displayName}</span>
+        <span className={`font-[650] ${host ? 'text-[color:var(--hue-tint,var(--text-primary))]' : 'text-primary'}`}>{msg.displayName}</span>
         {host && <span className="ml-1.5 text-label text-tertiary">Host</span>}{' '}
         {isGift ? (
           <>

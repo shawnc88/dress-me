@@ -52,7 +52,7 @@ export default function AwayGiftsCard({ data }: { data: AwayGifts }) {
       <ul className="mt-3">
         {data.items.map((it) => (
           <li key={it.id} className="flex min-h-[64px] items-center gap-3 border-t border-hairline py-2">
-            <Face name={it.sender?.displayName || it.sender?.username || '?'} src={it.sender?.avatarUrl} />
+            <Face hueKey={it.sender?.username} name={it.sender?.displayName || it.sender?.username || '?'} src={it.sender?.avatarUrl} />
             <span className="min-w-0 flex-1">
               <span className="t-name block truncate">{it.sender?.displayName || it.sender?.username || 'Someone'}</span>
               <span className="flex items-center gap-1.5 text-body text-secondary">

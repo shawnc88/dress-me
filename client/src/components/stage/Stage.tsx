@@ -1,4 +1,5 @@
 import { ReactNode, Ref, useEffect, useState } from 'react';
+import type { Hue } from '@/lib/hue';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 
 export type StageMode = 'watch' | 'preview' | 'room' | 'gifts' | 'camera' | 'poster' | 'keyboard';
@@ -34,6 +35,8 @@ interface StageProps {
   /** Picture state. `still` stays visible until the video plays. */
   state?: 'loading' | 'playing' | 'stalled' | 'failed';
   still?: string | null;
+  /** The color of the strip under the picture, and behind the picture's round corners: the creator's own. */
+  hue?: Hue | 'green';
 }
 
 const EASE = 'cubic-bezier(.2,.8,.2,1)';
@@ -60,7 +63,7 @@ function heightOf(mode: StageMode, H: string, visible: string, tabBar: boolean):
  */
 export function Stage({
   mode, largest, media, contain, focusY = 0.35, top, onPicture, bottomScrim, pictureRef, edge, apron, tabBar = false,
-  state = 'playing', still,
+  state = 'playing', still, hue,
 }: StageProps) {
   const v = useVisibleHeight();
   const H = v.full ? `${v.full}px` : '100dvh';
@@ -89,7 +92,8 @@ export function Stage({
 
   return (
     <section
-      className="fixed inset-x-0 z-10 mx-auto overflow-hidden bg-ground text-primary"
+      data-hue={hue}
+      className={`fixed inset-x-0 z-10 mx-auto overflow-hidden text-primary ${hue ? 'on-deep' : 'bg-ground'}`}
       style={{
         ['--stage-w' as string]: 'min(100vw, 430px)',
         ['--stage-h' as string]: h,
@@ -102,7 +106,7 @@ export function Stage({
     >
       {/* The frame is always as tall as it will ever be; only the clip moves. */}
       <div
-        className="absolute inset-x-0 top-0"
+        className="on-ground absolute inset-x-0 top-0"
         style={{
           height: 'var(--stage-max)',
           clipPath: 'inset(0 0 var(--stage-cut) 0 round 0 0 28px 28px)',
@@ -136,12 +140,12 @@ export function Stage({
         style={{ transform: 'translateY(var(--stage-h))', transition: move('transform') }}
       >
         {bottomScrim && <div className="scrim-bottom rounded-b-[28px]" />}
-        {onPicture && <div className="absolute inset-x-4 bottom-4 [&>*]:pointer-events-auto">{onPicture}</div>}
+        {onPicture && <div className="on-ground absolute inset-x-4 bottom-4 [&>*]:pointer-events-auto">{onPicture}</div>}
         {edge && <div className="pointer-events-auto absolute inset-x-0 -top-[45px] z-10">{edge}</div>}
       </div>
 
       {top && (
-        <div className="absolute inset-x-4 z-20" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>{top}</div>
+        <div className="on-ground absolute inset-x-4 z-20" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>{top}</div>
       )}
 
       <div

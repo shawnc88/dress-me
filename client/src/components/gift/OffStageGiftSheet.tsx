@@ -43,6 +43,7 @@ export interface OffStageGiftSheetProps {
   creatorUserId: string;
   creatorName: string;
   creatorAvatarUrl?: string | null;
+  creatorUsername?: string | null;
   surface: GiftSurface;
   postId?: string;
   conversationId?: string;
@@ -68,6 +69,7 @@ export default function OffStageGiftSheet({
   creatorUserId,
   creatorName,
   creatorAvatarUrl,
+  creatorUsername,
   surface,
   postId,
   conversationId,
@@ -227,7 +229,7 @@ export default function OffStageGiftSheet({
             {isLive ? (
               <>
                 <div className="flex items-center gap-3 pb-1 pt-1">
-                  <Face name={creatorName} src={creatorAvatarUrl} size={52} live />
+                  <Face hueKey={creatorUsername} name={creatorName} src={creatorAvatarUrl} size={52} live />
                   <p className="min-w-0 flex-1 text-body text-secondary">Send it in the room, where {first} sees it right away.</p>
                 </div>
                 <button type="button" onClick={() => { close(); router.push(liveStreamId ? `/stream/${liveStreamId}` : '/'); }} className="q-btn q-btn-lg q-btn-gold mt-4 w-full">

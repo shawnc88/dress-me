@@ -38,7 +38,7 @@ export function EarningsBreakdown({ streamId, creatorId }: { streamId: string; c
           <ul>
             {data.topSupporters.map((p) => (
               <li key={p.userId} className={line}>
-                <Face name={p.displayName} src={p.avatarUrl} />
+                <Face hueKey={p.username} name={p.displayName} src={p.avatarUrl} />
                 <span className="t-name min-w-0 flex-1 truncate">{p.displayName}</span>
                 <span className="text-body tabular-nums text-secondary">{creatorUsd(p.totalThreads)}</span>
               </li>

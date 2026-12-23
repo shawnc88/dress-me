@@ -25,7 +25,7 @@ function ClassRow({ s }: { s: ClassStream }) {
   const when = !live && s.scheduledFor ? formatShow(s.scheduledFor) : null;
   return (
     <Row
-      leading={<Face name={name} src={s.creator.avatarUrl} live={live} />}
+      leading={<Face hueKey={s.creator.username} name={name} src={s.creator.avatarUrl} live={live} />}
       title={s.title}
       detail={when ? `${name}, ${when.distance === 'today' ? 'today' : when.day} at ${when.time}` : name}
       value={live ? <LiveTag /> : undefined}

@@ -15,6 +15,7 @@ import { Row } from '@/components/ui/Row';
 import { StreakBanner } from '@/components/ui/StreakBanner';
 import { goSignIn } from '@/lib/signIn';
 import { apiFetch, fetchWithTimeout } from '@/utils/api';
+import { categoryHue } from '@/lib/hue';
 import { CATEGORIES } from '@/lib/categories';
 import { isHouseAccount } from '@/lib/shows';
 
@@ -301,15 +302,16 @@ export default function SearchRoute() {
             </div>
           </form>
           {!query && categories.length > 0 && (
-            <div role="group" aria-label="Category" className="scrollbar-hide mx-auto flex max-w-[630px] gap-5 overflow-x-auto px-4">
+            <div role="group" aria-label="Category" className="scrollbar-hide mx-auto flex max-w-[630px] gap-1 overflow-x-auto px-4 pb-1.5 pt-2.5">
               {[{ id: '', label: 'All' }, ...categories].map((c) => (
                 <button
                   key={c.id || 'all'}
                   type="button"
                   onClick={() => setCategory(category === c.id ? '' : c.id)}
                   aria-pressed={category === c.id}
-                  className={`h-12 min-w-[44px] flex-none whitespace-nowrap text-left text-chat transition-opacity duration-[90ms] active:opacity-60 ${
-                    category === c.id ? 'font-[650] text-primary' : 'text-tertiary'
+                  data-hue={categoryHue(c.id)}
+                  className={`h-11 min-w-[44px] flex-none whitespace-nowrap rounded-full px-3.5 text-chat transition-opacity duration-[90ms] active:opacity-60 ${
+                    category === c.id ? 'on-field font-[650]' : 'text-tertiary first:-ml-3.5'
                   }`}
                 >
                   {c.label}
@@ -342,7 +344,7 @@ export default function SearchRoute() {
                   return (
                     <div key={u.id} className="w-[88px] flex-none text-center">
                       <Link href={placeOf(u)} className="block transition-opacity duration-[90ms] active:opacity-60">
-                        <span className="flex h-[76px] justify-center"><RingAvatar name={u.displayName} avatarUrl={u.avatarUrl} size={76} live={!!u.liveStreamId} /></span>
+                        <span className="flex h-[76px] justify-center"><RingAvatar name={u.displayName} avatarUrl={u.avatarUrl} hueKey={u.username} size={76} live={!!u.liveStreamId} /></span>
                         <span className="mt-1.5 block truncate text-label text-primary">{u.displayName}</span>
                       </Link>
                       {/* One height for both, so a live person stands level with the rest. */}
@@ -374,7 +376,7 @@ export default function SearchRoute() {
                 return (
                   <li key={u.id} className="flex min-h-[64px] items-center gap-3 border-t border-hairline first:border-t-0">
                     <Link href={placeOf(u)} className="flex min-w-0 flex-1 items-center gap-3 py-2.5 transition-opacity duration-[90ms] active:opacity-60">
-                      <Face name={u.displayName} src={u.avatarUrl} size={44} live={!!u.liveStreamId} />
+                      <Face hueKey={u.username} name={u.displayName} src={u.avatarUrl} size={44} live={!!u.liveStreamId} />
                       <span className="min-w-0 flex-1">
                         <span className="t-name block truncate">{u.displayName}</span>
                         <span className="block truncate text-body text-secondary">@{u.username}</span>

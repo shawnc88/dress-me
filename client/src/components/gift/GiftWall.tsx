@@ -99,7 +99,7 @@ export default function GiftWall({
             const isTop = g === gifters[0];
             return (
               <li key={g.userId} className="flex w-[88px] flex-col items-center text-center">
-                <Face name={g.displayName || g.username} src={g.avatarUrl} size={isTop ? 52 : 44} />
+                <Face hueKey={g.username} name={g.displayName || g.username} src={g.avatarUrl} size={isTop ? 52 : 44} />
                 <span className="mt-1.5 max-w-full truncate text-label font-[650] text-primary">{g.displayName || g.username}</span>
                 <span className="text-label tabular-nums text-secondary">{g.threads.toLocaleString()}</span>
               </li>

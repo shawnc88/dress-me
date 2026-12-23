@@ -89,7 +89,7 @@ export function SuiteCandidateList({ streamId, maxGuests, onInvitesSent }: Suite
               return (
                 <button key={c.userId} type="button" aria-pressed={on} disabled={mode !== 'manual'} onClick={() => toggle(c.userId)}
                   className="flex min-h-[64px] w-full items-center gap-3 border-t border-hairline py-2 text-left first:border-t-0 active:opacity-60">
-                  <Face name={c.user?.displayName || '?'} src={c.user?.avatarUrl} />
+                  <Face hueKey={c.user?.username} name={c.user?.displayName || '?'} src={c.user?.avatarUrl} />
                   <span className="min-w-0 flex-1">
                     <span className="t-name block truncate">{c.user?.displayName}</span>
                     <span className="block truncate text-body text-secondary">{TIER[c.tierName] ?? 'Member'}</span>
@@ -164,7 +164,7 @@ function InviteByName({ streamId }: { streamId: string }) {
       {results && results.length === 0 && <p className="pt-3 text-body text-secondary">Nobody by that name.</p>}
       {results?.map((p) => (
         <div key={p.id} className="flex min-h-[64px] items-center gap-3 border-b border-hairline py-2">
-          <Face name={p.displayName} src={p.avatarUrl} />
+          <Face hueKey={p.username} name={p.displayName} src={p.avatarUrl} />
           <span className="min-w-0 flex-1">
             <span className="t-name block truncate">{p.displayName}</span>
             <span className="block truncate text-body text-secondary">{p.username}</span>

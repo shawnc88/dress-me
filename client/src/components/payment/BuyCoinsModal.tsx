@@ -9,6 +9,8 @@ import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { GiftArt } from '@/components/gift/GiftArt';
+import { GIFTS } from '@/lib/liveEffects/catalog';
 import { Row } from '@/components/ui/Row';
 import { pageRoot } from '@/components/gift/primitives';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
@@ -39,6 +41,12 @@ interface BuyCoinsModalProps {
   beforeLeave?: (checkout?: string) => void;
   /** Open with this pack chosen. */
   packId?: string;
+}
+
+/** The dearest gift anyone can send that this many buys, and how many of it. */
+function enoughFor(coins: number) {
+  const gift = GIFTS.filter((g) => !g.plusOnly && g.cost <= coins).sort((a, b) => b.cost - a.cost)[0] ?? GIFTS[0];
+  return { gift, times: Math.max(1, Math.floor(coins / gift.cost)) };
 }
 
 export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, beforeLeave, packId }: BuyCoinsModalProps) {
@@ -164,9 +172,10 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, befo
       <GlassBottomSheet open={open} onClose={onClose} title={`Add ${CURRENCY.many}`} maxHeight="92vh" locked={purchasing}>
         <p className="text-body tabular-nums text-secondary">You have {currencyAmount(currentBalance)}</p>
 
-        <div role="radiogroup" aria-label={`How many ${CURRENCY.many}`} className="mt-2">
+        <div role="radiogroup" aria-label={`How many ${CURRENCY.many}`} className="-mx-1 mt-2">
           {PACKAGES.map((p, i) => {
             const on = selected === i;
+            const enough = enoughFor(coinsOf(p));
             return (
               <button
                 key={p.id}
@@ -174,12 +183,17 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, befo
                 role="radio"
                 aria-checked={on}
                 onClick={() => { setSelected(i); haptic('light'); track('coin_package_click', { packageId: p.id, threads: coinsOf(p) }); }}
-                className="flex min-h-[60px] w-full items-center gap-3 border-t border-hairline text-left first:border-t-0 active:opacity-60"
+                data-hue="blue"
+                className={`flex min-h-[68px] w-full items-center gap-3 rounded-2xl px-3 text-left active:opacity-60 ${on ? 'on-field' : ''}`}
               >
                 <span aria-hidden className={`flex h-6 w-6 flex-none items-center justify-center rounded-full ${on ? 'bg-gold-400 text-[color:var(--on-gold)]' : 'border-2 border-[rgb(var(--fg)/.4)]'}`}>
                   {on && <Check className="h-4 w-4" strokeWidth={3} />}
                 </span>
-                <span className="t-name min-w-0 flex-1 tabular-nums text-primary">{currencyAmount(coinsOf(p))}</span>
+                <GiftArt id={enough.gift.id} size={44} />
+                <span className="min-w-0 flex-1">
+                  <span className="t-name block tabular-nums text-primary">{currencyAmount(coinsOf(p))}</span>
+                  <span className="block text-body text-secondary">Enough for {enough.times} {enough.times > 1 && !/s$/.test(enough.gift.label) ? `${enough.gift.label}s` : enough.gift.label}</span>
+                </span>
                 <span className="t-name flex-none tabular-nums text-primary">{priceOf(p)}</span>
               </button>
             );
