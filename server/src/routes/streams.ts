@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { bookOnce } from '../middleware/bookOnce';
 import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, type LatencyMode } from '../services/streaming/mux';
 import { egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, startRtmpEgress, stopEgress, verifyPublisherTracks } from '../services/streaming/livekit';
 import { closeSuite } from '../services/suite/guests';
@@ -419,6 +420,7 @@ streamRouter.post(
   '/',
   authenticate,
   requireRole('CREATOR', 'ADMIN'),
+  bookOnce,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const data = createStreamSchema.parse(req.body);
@@ -434,7 +436,7 @@ streamRouter.post(
       }
 
       // Create Mux live stream
-      logger.info(`Creating Mux live stream for "${data.title}"`);
+      logger.info('Creating Mux live stream');
       const muxStream = await createMuxLiveStream(data.title, data.latencyMode as LatencyMode, data.reconnectWindow);
       logger.info(`Mux stream created: id=${muxStream.muxStreamId}, playbackId=${muxStream.playbackId}, hasKey=${!!muxStream.streamKey}`);
 

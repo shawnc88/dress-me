@@ -50,6 +50,7 @@ import { fanClubRouter } from './routes/fanClub';
 import { playbookRouter } from './routes/playbook';
 import { callRouter } from './routes/calls';
 import { ageRouter } from './routes/age';
+import { helperRouter } from './routes/helper';
 import { sweepWelcomes } from './services/welcome';
 import { sweepHouseChannels } from './services/houseChannels';
 import { setupChatSocket } from './services/streaming/chat';
@@ -201,6 +202,7 @@ app.use('/api/fan-club', fanClubRouter);
 app.use('/api/creators/playbook', playbookRouter);
 app.use('/api/calls', callRouter);
 app.use('/api/age', ageRouter);
+app.use('/api/helper', helperRouter);
 
 // Rate-limited subscription endpoints
 const checkoutLimiter = rateLimit({
