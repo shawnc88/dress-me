@@ -9,7 +9,7 @@ import { logger } from '../utils/logger';
 import { assertAppleTransactionAllowed, verifyAppleTransaction } from '../services/appleIap';
 import { creditCoinPurchase } from '../services/coinPurchases';
 import { heldThreadsFor } from '../services/creatorMoney';
-import { countGifts } from '../services/giftCounts';
+import { countGifts, giftCountsByStream } from '../services/giftCounts';
 import {
   applePaymentKey,
   buyerLock,
@@ -689,6 +689,31 @@ threadRouter.get('/away', authenticate, async (req: Request, res: Response, next
         };
       }),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── GET /api/threads/received?streamId= — what one of the creator's own shows brought in ───
+// A read and nothing else: it marks nothing seen. The creator comes from the token.
+threadRouter.get('/received', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { streamId } = z.object({ streamId: z.string().min(1).max(64) }).parse(req.query);
+    const creator = await prisma.creatorProfile.findUnique({ where: { userId: req.user!.userId }, select: { id: true } });
+    if (!creator) throw new AppError(403, 'Creator profile required');
+    const where = { creatorId: creator.id, streamId };
+    const [gifts, counts] = await Promise.all([
+      prisma.gift.findMany({
+        where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 300,
+        select: { id: true, giftType: true, threads: true, quantity: true, poolId: true, createdAt: true, sender: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
+      }),
+      giftCountsByStream(where),
+    ]);
+    // A club gift is one gift, however many people paid for it.
+    const seen = new Set<string>();
+    const items = gifts.filter((g) => !g.poolId || (!seen.has(g.poolId) && !!seen.add(g.poolId))).slice(0, 60)
+      .map(({ poolId, ...g }) => (poolId ? { ...g, id: poolId, quantity: 1, sender: null, club: true } : { ...g, club: false }));
+    res.set('Cache-Control', 'private, no-store').json({ items, total: counts.get(streamId)?.count ?? 0 });
   } catch (err) {
     next(err);
   }

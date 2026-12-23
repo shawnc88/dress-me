@@ -101,7 +101,7 @@ export default function TouchDemo() {
           {(['sheet', 'photo', 'float', 'stickers'] as const).map((s) => <button key={s} type="button" className={chip} onClick={() => setShow(show === s ? '' : s)}>Show {s}</button>)}
           {PRIZES.map(([n], i) => <button key={n} type="button" className={chip} onClick={() => setPrize(i)}>Inspect {n}</button>)}
         </div>
-        <h2 className="mt-8 font-display text-[28px] font-extrabold">Turn it</h2>
+        <h2 className="mt-8 font-display text-[28px] font-extrabold">One gift</h2>
         <div data-testid="turn" className="grid place-items-center py-4"><GiftTurntable giftId={gift} label={g.label} size={240} buttons /></div>
         <h2 className="mb-2 font-display text-[28px] font-extrabold">Inside a pager</h2>
         <PagerCheck />

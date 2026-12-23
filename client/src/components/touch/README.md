@@ -22,7 +22,7 @@ What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, 
 ## What a throw needs
 - The gift must sit at least 24 px below the line, which is 72 px above the picture's bottom edge. If the tray lies over the picture and the gift is above that, it only turns and the button sends.
 - `recipientId` is the stream id in a room. `stageRef` is the picture. If the picture moves or changes size during a throw, the throw is cancelled.
-- It sends only after "Let go to send" has been on screen for 150 ms in steady frames. Let go sooner and it says "Not sent. Hold past the line until it turns gold."
+- It sends only after "Let go to send" has been on screen for 150 ms in steady frames. Let go sooner and it says "Not sent."
 - A fast flick does not send, on purpose: it looks the same as scrolling the tray.
 - Keep the row's room from the moment the panel opens. If picking a gift moves the grid, a second tap lands on another gift.
 - Under 620 px of height `GiftPanel` has no throw; the picked gift turns inside its own tile.

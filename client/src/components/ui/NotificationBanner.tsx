@@ -6,6 +6,8 @@ import { LiveTag } from '@/components/ui/LiveTag';
 import { ApiError, apiFetch } from '@/utils/api';
 import { connectSocket, disconnectSocket } from '@/utils/socket';
 import { armNotifySound, playMessageChime } from '@/lib/notifySound';
+import { giftOf } from '@/lib/giftNote';
+import { openReplay } from '@/lib/spectacle/replay';
 import { useAuthStore } from '@/store/authStore';
 import {
   BannerQueue, hideAfter, hidesLiveCard, liveCardOf, userIdOf,
@@ -85,7 +87,11 @@ export function NotificationBanner() {
     if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
     else if ((n.type === 'stream_live' || n.type === 'suite_invite') && d.streamId) router.push(`/stream/${d.streamId}`);
     else if ((n.type === 'new_message' || n.type === 'missed_call') && d.conversationId) router.push(`/messages/${d.conversationId}`);
-    else if (n.type === 'new_follower') router.push('/profile');
+    else if (n.type === 'gift_received') {
+      const gift = giftOf(d, n.body);
+      void apiFetch(`/api/notifications/${n.id}/read`, { method: 'PATCH' }).catch(() => {});
+      if (gift) openReplay(gift); else router.push('/profile');
+    } else if (n.type === 'new_follower') router.push('/profile');
   }
 
   const above = shown?.live ? -480 : -160;

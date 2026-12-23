@@ -187,7 +187,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
               </button>
               <button type="button" onClick={() => setSheet('end')} className="q-btn q-btn-sm q-btn-video ml-1.5">End</button>
             </div>
-            {live && <GiftMoment streamId={id} compact={typing} onActive={setBigGift} originFor={(u) => 42 + 64 * Math.max(0, room.people.findIndex((p) => p.username === u))} />}
+            {live && <GiftMoment streamId={id} hostName={show.creator.displayName} isHost strip={faces && !typing && room.total < 10} compact={typing} onActive={setBigGift} originFor={(u) => 42 + 64 * Math.max(0, room.people.findIndex((p) => p.username === u))} />}
           </>
         }
         onPicture={(alert || status) && (

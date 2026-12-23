@@ -10,12 +10,14 @@ import { isIOS } from '@/components/live-effects/glb/capability';
 import { useStageStore, selectStageActive } from '@/components/live-effects/glb/stageStore';
 import { getGift } from '@/lib/liveEffects/catalog';
 import { poseFor, type GiftPose } from '@/lib/touch/giftPose';
+import type { Quat } from '@/lib/touch/spin';
 
-/** Degrees away from the view in the gift's picture. */
-export interface TurnPose { yaw: number; pitch: number }
 interface Props {
   giftId: string;
-  pose: MutableRefObject<TurnPose>;
+  /** Turned this far, around the screen's axes, from the view in the gift's picture. */
+  pose: MutableRefObject<Quat>;
+  /** 0 as the picture, 1 lit up for a celebration. */
+  shine?: number;
   /** Filled with a function that draws one frame at the current pose. */
   draw: MutableRefObject<(() => void) | null>;
   onReady: () => void;
@@ -35,7 +37,7 @@ function remember(id: string) {
   }
 }
 
-function Room({ look, onLost }: { look: GiftPose; onLost: () => void }) {
+function Room({ look, shine, onLost }: { look: GiftPose; shine: number; onLost: () => void }) {
   const { gl, scene, invalidate } = useThree();
   useEffect(() => {
     const el = gl.domElement;
@@ -54,10 +56,10 @@ function Room({ look, onLost }: { look: GiftPose; onLost: () => void }) {
   }, [gl, scene]);
   useEffect(() => {
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = look.exposure;
+    gl.toneMappingExposure = look.exposure * (1 + 0.3 * shine);
     scene.environmentIntensity = look.env;
     invalidate();
-  }, [gl, scene, look, invalidate]);
+  }, [gl, scene, look, shine, invalidate]);
   return null;
 }
 
@@ -66,26 +68,27 @@ function Room({ look, onLost }: { look: GiftPose; onLost: () => void }) {
  * are shared through the loader cache, and each keeps a link to every renderer that drew it, which would hold
  * on to dead canvases. Disposing cuts those links; the shared copy stays usable and is uploaded again if needed.
  */
-function dress(asset: GiftAssetData, look: GiftPose) {
+function dress(asset: GiftAssetData, look: GiftPose, shine: number) {
   const made = new Set<{ dispose: () => void }>();
   asset.object.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     made.add(mesh.geometry);
     const mats = (Array.isArray(mesh.material) ? mesh.material : [mesh.material]) as THREE.MeshPhysicalMaterial[];
-    mats.forEach((m) => { m.metalness = look.metal; m.emissiveIntensity = look.paint; made.add(m); if (m.map) made.add(m.map); });
+    mats.forEach((m) => { m.metalness = look.metal; m.emissiveIntensity = look.paint + 0.25 * shine; made.add(m); if (m.map) made.add(m.map); });
   });
   return () => made.forEach((m) => m.dispose());
 }
 
-function Model({ asset, look, pose, draw, onReady, onLost }: Props & { asset: GiftAssetData; look: GiftPose }) {
+function Model({ asset, look, pose, draw, shine = 0, onReady, onLost }: Props & { asset: GiftAssetData; look: GiftPose }) {
   const g = useRef<THREE.Group>(null);
   const { invalidate } = useThree();
-  useEffect(() => dress(asset, look), [asset, look]);
+  useEffect(() => dress(asset, look, shine), [asset, look, shine]);
   useEffect(() => {
     if (asset.source !== 'glb') { onLost(); return; } // never show a stand-in shape as the gift
+    const own = new THREE.Quaternion().setFromEuler(new THREE.Euler(look.pitch * RAD, look.yaw * RAD, look.roll * RAD));
     draw.current = () => {
-      g.current?.rotation.set((look.pitch + pose.current.pitch) * RAD, (look.yaw + pose.current.yaw) * RAD, look.roll * RAD);
+      g.current?.quaternion.fromArray(pose.current).multiply(own);
       invalidate();
     };
     draw.current();
@@ -102,13 +105,14 @@ export default function TouchCanvas(p: Props) {
     <Canvas
       frameloop="demand"
       dpr={[1, isIOS() ? 1.5 : 1.75]}
-      resize={{ scroll: false, debounce: { scroll: 0, resize: 0 } }}
+      // Its real size, not the size it happens to be drawn at: a gift flies in small, and nothing measures again.
+      resize={{ scroll: false, offsetSize: true, debounce: { scroll: 0, resize: 0 } }}
       camera={{ position: [0, 0, 3.1], fov: 24, near: 0.1, far: 10 }}
       gl={{ alpha: true, antialias: true, stencil: false }}
       style={{ background: 'transparent', pointerEvents: 'none' }}
     >
-      <Room look={look} onLost={p.onLost} />
-      <directionalLight position={[2, 3, 4]} intensity={look.key} color={look.keyRgb} />
+      <Room look={look} shine={p.shine ?? 0} onLost={p.onLost} />
+      <directionalLight position={[2, 3, 4]} intensity={look.key * (1 + 0.25 * (p.shine ?? 0))} color={look.keyRgb} />
       <ambientLight intensity={look.fill} color={look.fillRgb} />
       <GiftAsset id={p.giftId} fallbackTint={getGift(p.giftId).color}>
         {(asset) => <Model {...p} look={look} asset={asset} />}

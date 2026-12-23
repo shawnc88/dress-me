@@ -1,29 +1,54 @@
 import dynamic from 'next/dynamic';
+import { RotateCcw, RotateCw } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { CANVAS_IDLE, FLAT_TILT_MAX, PITCH_MAX, TURN_GAIN, V_MAX } from '@/lib/touch/constants';
-import { decay, rubber, clamp } from '@/lib/touch/physics';
+import { CANVAS_IDLE, FLAT_TILT_MAX } from '@/lib/touch/constants';
 import { run } from '@/lib/touch/frameLoop';
+import { drag as turnTo, facing, goHome, grab as take, kick, letGo as release, mul, slerp, step, still, turnBy, type Quat } from '@/lib/touch/spin';
 import { useTouchDrag } from '@/lib/touch/useTouchDrag';
 import { useReducedMotionSafe } from '@/lib/touch/useReducedMotionSafe';
 import { MODELLESS, loadManifest, thumbUrl } from '@/components/live-effects/glb/manifest';
 import { detectCapability } from '@/components/live-effects/glb/capability';
 import { useStageStore, selectStageActive } from '@/components/live-effects/glb/stageStore';
-import type { TurnPose } from './TouchCanvas';
 
 const TouchCanvas = dynamic(() => import('./TouchCanvas'), { ssr: false });
 
-/** One canvas in the app: the newest turntable to ask gets it, the last one goes back to its image. */
-let dropOwner: (() => void) | null = null;
+/** Who may have the one 3D canvas in the app. A finger on a gift always wins. */
+export const RANK = { small: 1, picked: 2, replay: 3, big: 4, finger: 5 };
+interface Claim { rank: () => number; drop: () => void; want: () => void }
+let owner: Claim | null = null;
+const waiting = new Set<Claim>();
+/** The highest rank gets it, the newest among equals. Whoever loses it goes back to its picture and may get it later. */
+function claim(c: Claim) {
+  if (owner === c) return true;
+  if (owner && owner.rank() > c.rank()) { waiting.add(c); return false; }
+  const old = owner;
+  owner = c;
+  waiting.delete(c);
+  if (old) { old.drop(); waiting.add(old); }
+  return true;
+}
+function free(c: Claim) {
+  if (owner !== c) return;
+  owner = null;
+  const next = [...waiting].sort((a, b) => b.rank() - a.rank())[0];
+  if (next) { waiting.delete(next); setTimeout(next.want, 0); }
+}
+
 const FADE = 120; // ms, picture to model and back
-/** A flat picture has no back, so it only leans; the lean fades out past the limit. */
-const lean = (n: number) => FLAT_TILT_MAX * Math.sin(clamp(n, -90, 90) * (Math.PI / 180));
+const SWAY_IDLE = 30_000; // ms without a finger before the model hands back to its picture
+/** A flat picture has no back, so it only leans, the way the model would face. */
+const leanOf = (q: Quat) => { const f = facing(q); return { yaw: FLAT_TILT_MAX * f.x, pitch: -FLAT_TILT_MAX * f.y }; };
 
 export interface TurntableHandle {
   grab: () => void;
   turn: (dx: number, dy: number) => void;
-  letGo: (vx: number) => void;
+  letGo: (vx: number, vy?: number) => void;
+  /** A small push. */
+  tap: (speed?: number) => void;
   /** Ease back to the picture's angle, for example while the gift is lifted. The model stays ready. */
   rest: () => void;
+  /** Which way it faces, -1 left to 1 right. */
+  facing: () => number;
 }
 export interface GiftTurntableProps {
   giftId: string;
@@ -31,6 +56,16 @@ export interface GiftTurntableProps {
   size?: number;
   /** False when a parent (ThrowToSend) owns the finger and drives the handle. */
   interactive?: boolean;
+  /** Turns gently back and forth by itself until a finger takes over. Loads the model at once. */
+  sway?: boolean;
+  /** Stay a picture until someone touches it. */
+  flat?: boolean;
+  /** Do not swap picture for model yet: it is in flight. */
+  hold?: boolean;
+  /** 0 to 1: lit up for a celebration. */
+  shine?: number;
+  /** See RANK. */
+  rank?: number;
   poster?: string;
   /** Visible turn buttons, for the inspector. */
   buttons?: boolean;
@@ -39,148 +74,141 @@ export interface GiftTurntableProps {
 const saveData = () => !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
 
 const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function GiftTurntable(
-  { giftId, label, size = 160, interactive = true, poster, buttons, onReady }, handle) {
+  { giftId, label, size = 160, interactive = true, sway = false, flat: stayFlat = false, hold = false, shine = 0, rank = RANK.picked, poster, buttons, onReady }, handle) {
   const reduced = useReducedMotionSafe();
+  const moves = sway && !reduced;
   const stageBusy = useStageStore(selectStageActive);
   const [live, setLive] = useState(false);
   const [ready, setReady] = useState(false);
   const [broken, setBroken] = useState(false);
-  const pose = useRef<TurnPose>({ yaw: 0, pitch: 0 });
-  const view = useRef<TurnPose>({ yaw: 0, pitch: 0 }); // what the model shows: the picture's lean, blending into pose
+  const spin = useRef(still());
+  const view = useRef<Quat>([0, 0, 0, 1]); // what the model shows: the picture's lean, blending into the real angle
   const blend = useRef(0);
+  const swap = useRef<'' | 'in' | 'out'>(''); // waiting for the sway to pass the middle, where picture and model agree
+  const swapFor = useRef(0);
+  const readyNow = useRef(false);
   const draw = useRef<(() => void) | null>(null);
   const img = useRef<HTMLImageElement>(null);
   const box = useRef<HTMLElement | null>(null);
-  const spin = useRef({ v: 0, held: false, from: { yaw: 0, pitch: 0 }, stop: () => {} });
+  const stop = useRef(() => {});
   const idle = useRef<ReturnType<typeof setTimeout>>();
   const wish = useRef(0); // a drop cancels a wake that is still waiting for the manifest
-  const flat = MODELLESS.has(giftId) || broken;
+  const now = useRef({ moves, hold, rank, held: false }); Object.assign(now.current, { moves, hold, rank });
+  const flat = MODELLESS.has(giftId) || broken, wheel = MODELLESS.has(giftId);
+  /** Fireworks is round and has no back: it spins on its face like a pinwheel. Degrees so far, and the last angle seen. */
+  const roll = useRef({ deg: 0, q: [0, 0, 0, 1] as Quat });
 
   const paint = useCallback(() => {
-    const p = pose.current, k = blend.current, flatYaw = lean(p.yaw), flatPitch = lean(p.pitch);
-    view.current.yaw = flatYaw + (p.yaw - flatYaw) * k;
-    view.current.pitch = flatPitch + (p.pitch - flatPitch) * k;
+    const q = spin.current.q, l = leanOf(q);
+    view.current = blend.current >= 1 ? q : slerp(turnBy([0, 0, 0, 1], l.pitch, l.yaw), q, blend.current);
     draw.current?.();
-    if (img.current) img.current.style.transform = `perspective(600px) rotateX(${-flatPitch}deg) rotateY(${flatYaw}deg)`;
-  }, []);
+    const w = roll.current;
+    if (wheel) { // side to side and up and down both turn it; left alone it finds its way upright again
+      const d = mul(q, [-w.q[0], -w.q[1], -w.q[2], w.q[3]]), s = d[3] < 0 ? -1 : 1, m = spin.current.mode;
+      w.deg += (2 * s * (d[0] + d[1]) * 180) / Math.PI;
+      if (m === 'home' || m === 'sway' || m === 'still') w.deg -= (((w.deg % 360) + 540) % 360 - 180) * 0.05;
+    }
+    w.q = q;
+    if (img.current) img.current.style.transform = `perspective(600px) rotateX(${-l.pitch}deg) rotateY(${l.yaw}deg)${wheel ? ` rotateZ(${w.deg}deg)` : ''}`;
+  }, [wheel]);
+  const show = useCallback((on: boolean) => { swap.current = ''; readyNow.current = on; setReady(on); if (!on) blend.current = 0; }, []);
 
+  const me = useRef<Claim>();
   /** Now, without ceremony: nobody can see it, or something else needs the graphics memory. */
   const drop = useCallback(() => {
     clearTimeout(idle.current);
     wish.current++;
-    spin.current.stop();
-    setLive(false); setReady(false);
-    pose.current = { yaw: 0, pitch: 0 };
-    blend.current = 0;
-    spin.current.v = 0;
+    setLive(false); show(false);
     paint();
-    if (dropOwner === drop) dropOwner = null;
-  }, [paint]);
+    if (me.current) free(me.current);
+  }, [paint, show]);
   const lost = useCallback(() => { setBroken(true); drop(); }, [drop]);
 
-  /** Turn home the short way, then call back. */
-  const goHome = useCallback((then?: () => void) => {
-    const s = spin.current, p = pose.current;
-    s.stop(); s.v = 0;
-    p.yaw = ((((p.yaw + 180) % 360) + 360) % 360) - 180;
-    if (reduced) { p.yaw = p.pitch = 0; paint(); then?.(); return; }
-    s.stop = run((dt) => {
-      const k = Math.exp(-dt / 90);
-      p.yaw *= k; p.pitch *= k;
-      const done = Math.abs(p.yaw) < 0.2 && Math.abs(p.pitch) < 0.2;
-      if (done) p.yaw = p.pitch = 0;
+  /** The one loop: turn, blend, and swap picture and model when they look the same. */
+  const loop = useCallback(() => {
+    stop.current();
+    stop.current = run((dt) => {
+      const more = step(spin.current, dt, now.current.moves);
+      if (readyNow.current && blend.current < 1) blend.current = Math.min(1, blend.current + dt / 180);
+      if (swap.current && !(swap.current === 'in' && now.current.hold)) {
+        swapFor.current += dt;
+        if (now.current.held || Math.abs(facing(spin.current.q).x) < 0.04 || swapFor.current > 2600) {
+          const on = swap.current === 'in';
+          show(on);
+          if (!on) idle.current = setTimeout(drop, FADE * 2 + 40);
+        }
+      }
       paint();
-      if (done) then?.();
-      return !done;
+      return more || !!swap.current || (readyNow.current && blend.current < 1);
     });
-  }, [reduced, paint]);
+  }, [paint, show, drop]);
+  const ask = useCallback((dir: 'in' | 'out') => { swap.current = dir; swapFor.current = 0; loop(); }, [loop]);
 
   // Starts whenever the finger is gone, never while it holds the gift.
   const countIdle = useCallback(() => {
     clearTimeout(idle.current);
-    idle.current = setTimeout(() => goHome(() => {
-      setReady(false); // the picture fades in over the same view, then the canvas goes
-      idle.current = setTimeout(drop, FADE * 2 + 40);
-    }), CANVAS_IDLE);
-  }, [goHome, drop]);
+    idle.current = setTimeout(() => {
+      if (!now.current.moves) { goHome(spin.current); if (reduced) spin.current = still(); }
+      ask('out'); // the picture fades in over the same view, then the canvas goes
+    }, now.current.moves ? SWAY_IDLE : CANVAS_IDLE);
+  }, [ask, reduced]);
 
   const wake = useCallback(() => {
     clearTimeout(idle.current);
-    if (live) { if (draw.current) setReady(true); return; }
-    if (flat || saveData() || selectStageActive(useStageStore.getState()) || detectCapability() !== 'glb') return;
+    if (live) { if (draw.current && !readyNow.current) ask('in'); return; }
+    if (flat || saveData() || document.hidden || selectStageActive(useStageStore.getState()) || detectCapability() !== 'glb') return;
     const mine = ++wish.current;
     void loadManifest().then(() => {
       if (mine !== wish.current || !box.current?.isConnected || selectStageActive(useStageStore.getState())) return;
-      if (dropOwner !== drop) { dropOwner?.(); dropOwner = drop; }
-      setLive(true);
+      if (me.current && claim(me.current)) setLive(true);
     });
-  }, [flat, live, drop]);
+  }, [flat, live, ask]);
+  const wakeRef = useRef(wake); wakeRef.current = wake;
+  if (!me.current) me.current = { rank: () => (now.current.held ? RANK.finger : now.current.rank), drop, want: () => { wakeRef.current(); } };
+  me.current.drop = drop;
 
   useEffect(() => { if (stageBusy) drop(); }, [stageBusy, drop]);
-  useEffect(() => { setBroken(false); return drop; }, [giftId, drop]);
+  useEffect(() => { const c = me.current!; setBroken(false); return () => { drop(); waiting.delete(c); }; }, [giftId, drop]);
+  useEffect(() => () => stop.current(), []);
+  // Picked, or flying in: it moves from the first frame. Setting up 3D can cost a few frames, so never in mid-flight.
   useEffect(() => {
-    if (!ready) return;
-    // The model appears leaning exactly as the picture did, then catches up with the finger.
-    if (reduced) { blend.current = 1; paint(); return; }
-    return run((dt) => { blend.current = Math.min(1, blend.current + dt / 180); paint(); return blend.current < 1; });
-  }, [ready, reduced, paint]);
+    if (!moves) return;
+    loop();
+    if (!stayFlat && !hold) { wakeRef.current(); countIdle(); }
+  }, [moves, stayFlat, hold, giftId, loop, countIdle]);
   useEffect(() => {
     if (!box.current) return;
-    const io = new IntersectionObserver(([e]) => { if (!e.isIntersecting) drop(); });
+    let away = false;
+    const go = (seen: boolean) => {
+      if (!seen) { away = true; stop.current(); drop(); } else if (away) { away = false; if (now.current.moves) loop(); }
+    };
+    const io = new IntersectionObserver(([e]) => go(e.isIntersecting));
     io.observe(box.current);
     const hide = () => { if (document.hidden) drop(); };
     document.addEventListener('visibilitychange', hide);
     return () => { io.disconnect(); document.removeEventListener('visibilitychange', hide); };
-  }, [drop]);
+  }, [drop, loop]);
 
-  const grab = useCallback(() => {
-    const s = spin.current;
-    s.stop(); s.v = 0; s.held = true; s.from = { ...pose.current };
-    wake();
-  }, [wake]);
-  const turn = useCallback((dx: number, dy: number) => {
-    const f = spin.current.from;
-    const yaw = f.yaw + dx * TURN_GAIN;
-    pose.current = {
-      yaw: flat ? rubber(yaw, -90, 90) : yaw,
-      pitch: clamp(rubber(f.pitch + dy * TURN_GAIN, -PITCH_MAX, PITCH_MAX), -PITCH_MAX - 6, PITCH_MAX + 6),
-    };
-    paint();
-  }, [flat, paint]);
-  const letGo = useCallback((vx: number) => {
-    const s = spin.current;
-    s.held = false;
-    countIdle();
-    s.v = reduced ? 0 : clamp(vx, -V_MAX, V_MAX) * TURN_GAIN;
-    if (reduced) return;
-    s.stop();
-    s.stop = run((dt) => {
-      const r = decay(s.v, dt);
-      s.v = r.v;
-      const p = pose.current;
-      p.yaw += r.moved;
-      if (flat) p.yaw *= Math.exp(-dt / 220);
-      p.pitch *= Math.exp(-dt / 260);
-      paint();
-      return s.v !== 0 || Math.abs(p.pitch) > 0.1 || (flat && Math.abs(p.yaw) > 0.1);
-    });
-  }, [reduced, flat, paint, countIdle]);
-  const rest = useCallback(() => { spin.current.held = false; countIdle(); goHome(); }, [countIdle, goHome]);
-  useImperativeHandle(handle, () => ({ grab, turn, letGo, rest }), [grab, turn, letGo, rest]);
+  const grab = useCallback(() => { now.current.held = true; take(spin.current); wake(); loop(); }, [wake, loop]);
+  const turn = useCallback((dx: number, dy: number) => { turnTo(spin.current, dx, dy); paint(); }, [paint]);
+  const letGo = useCallback((vx: number, vy = 0) => { now.current.held = false; countIdle(); release(spin.current, vx, vy, !reduced); loop(); }, [reduced, countIdle, loop]);
+  const tap = useCallback((speed?: number) => { if (reduced) return; kick(spin.current, speed); loop(); }, [reduced, loop]);
+  const rest = useCallback(() => { now.current.held = false; countIdle(); if (reduced) { spin.current = still(); paint(); } else { goHome(spin.current); loop(); } }, [reduced, countIdle, loop, paint]);
+  useImperativeHandle(handle, () => ({ grab, turn, letGo, tap, rest, facing: () => facing(spin.current.q).x }), [grab, turn, letGo, tap, rest]);
 
-  const step = (deg: number) => { grab(); spin.current.held = false; countIdle(); pose.current.yaw += deg; paint(); };
-  const drag = useTouchDrag({
+  const nudge = (dx: number) => { wake(); countIdle(); const s = spin.current; s.q = turnBy(s.q, 0, dx); s.wx = s.wy = 0; if (now.current.moves) release(s, 0, 0); else s.mode = 'still'; paint(); loop(); };
+  const finger = useTouchDrag({
     disabled: !interactive,
-    accept: (dx, dy) => Math.abs(dx) >= Math.abs(dy),
+    accept: () => true, // every direction turns it
     onPress: grab,
-    onStart: grab,
     onMove: (i) => turn(i.dx, i.dy),
-    onEnd: (i) => letGo(i.vx),
-    onCancel: () => letGo(0),
+    onEnd: (i) => letGo(i.vx, i.vy),
+    onCancel: () => letGo(0, 0),
+    onTap: () => tap(),
   });
-  const setBox = useCallback((el: HTMLDivElement | null) => { box.current = el; drag.ref(el); }, [drag.ref]);
+  const setBox = useCallback((el: HTMLDivElement | null) => { box.current = el; finger.ref(el); }, [finger.ref]);
   const told = useRef(onReady); told.current = onReady;
-  const shown = useCallback(() => { setReady(true); told.current?.(); }, []);
+  const shown = useCallback(() => { ask('in'); told.current?.(); }, [ask]);
   const src = poster ?? thumbUrl(giftId) ?? `/gifts/thumbs/${giftId}.png`;
 
   return (
@@ -192,30 +220,30 @@ const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function G
         tabIndex={interactive ? 0 : -1}
         onKeyDown={(e) => {
           if (!interactive) return;
-          if (e.key === 'ArrowLeft') step(-15);
-          else if (e.key === 'ArrowRight') step(15);
-          else if (e.key === 'Home') goHome();
+          if (e.key === 'ArrowLeft') nudge(-15);
+          else if (e.key === 'ArrowRight') nudge(15);
+          else if (e.key === 'Home') rest();
           else return;
           e.preventDefault();
         }}
         className="relative select-none rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
-        style={{ width: size, height: size, touchAction: interactive ? 'pan-y' : undefined, WebkitTouchCallout: 'none', cursor: 'grab' }}
+        style={{ width: size, height: size, touchAction: interactive ? 'none' : undefined, WebkitTouchCallout: 'none', cursor: 'grab' }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img ref={img} src={src} alt="" draggable={false} width={size} height={size}
           className="absolute inset-0 h-full w-full object-contain"
-          style={{ opacity: ready ? 0 : 1, transition: `opacity ${FADE}ms linear ${ready ? FADE : 0}ms` }} />
+          style={{ opacity: ready ? 0 : 1, transition: `opacity ${FADE}ms linear ${ready ? FADE : 0}ms`, filter: shine ? `brightness(${1 + 0.3 * shine}) saturate(${1 + 0.15 * shine})` : undefined }} />
         {live && (
           // One covers the other before that one goes, so the gift never turns see-through.
           <div className="absolute inset-0" style={{ opacity: ready ? 1 : 0, transition: `opacity ${FADE}ms linear ${ready ? 0 : FADE}ms` }}>
-            <TouchCanvas giftId={giftId} pose={view} draw={draw} onLost={lost} onReady={shown} />
+            <TouchCanvas giftId={giftId} pose={view} draw={draw} shine={shine} onLost={lost} onReady={shown} />
           </div>
         )}
       </div>
       {buttons && (
         <div className="flex gap-2">
-          <button type="button" className="h-11 rounded-full bg-[#1E1B2E] px-4 text-[14px] font-semibold text-white" onClick={() => step(-30)}>Turn left</button>
-          <button type="button" className="h-11 rounded-full bg-[#1E1B2E] px-4 text-[14px] font-semibold text-white" onClick={() => step(30)}>Turn right</button>
+          <button type="button" aria-label="Turn left" className="grid h-11 w-11 place-items-center rounded-full bg-[#1E1B2E] text-white" onClick={() => nudge(-30)}><RotateCcw aria-hidden className="h-5 w-5" strokeWidth={1.9} /></button>
+          <button type="button" aria-label="Turn right" className="grid h-11 w-11 place-items-center rounded-full bg-[#1E1B2E] text-white" onClick={() => nudge(30)}><RotateCw aria-hidden className="h-5 w-5" strokeWidth={1.9} /></button>
         </div>
       )}
     </div>

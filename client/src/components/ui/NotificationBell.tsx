@@ -5,6 +5,8 @@ import { useRouter } from 'next/router';
 import { currencyAmount } from '@/lib/currency';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { apiFetch } from '@/utils/api';
+import { giftOf } from '@/lib/giftNote';
+import { openReplay } from '@/lib/spectacle/replay';
 import { ThreadGlyph } from '@/components/gift/primitives';
 
 interface Notification {
@@ -187,6 +189,8 @@ export function NotificationBell() {
                     key={n.id}
                     onClick={() => {
                       if (!n.isRead) markRead(n.id);
+                      const gift = n.type === 'gift_received' ? giftOf(n.data, n.body) : null;
+                      if (gift) { setOpen(false); openReplay(gift); return; }
                       const href = hrefFor(n);
                       if (href) { setOpen(false); router.push(href); }
                     }}

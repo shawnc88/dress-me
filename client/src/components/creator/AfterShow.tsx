@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { ReactNode, useEffect, useState } from 'react';
 import { duration, readCame, type Came } from '@/components/creator/HostRoom';
 import { shareLink, useShare } from '@/components/creator/YesPlaces';
+import { ShowGifts } from '@/components/creator/ShowGifts';
 import { Row } from '@/components/ui/Row';
 import { creatorUsd } from '@/lib/money';
 import { recordingStill } from '@/lib/recordingStill';
@@ -117,6 +118,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext, compact =
             <button type="button" onClick={share} className="q-btn q-btn-quiet flex-1">{note || 'Share'}</button>
           </div>
         )}
+        {show && !never && <ShowGifts streamId={streamId} />}
         {!!sum?.giftValueThreads && <div className="pt-1"><Row title="Earned" value={creatorUsd(sum.giftValueThreads)} {...(onEarned ? { onClick: onEarned } : { href: '/dashboard/earnings' })} /></div>}
       </section>
     );
@@ -158,6 +160,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext, compact =
       </div>
       <div className="px-4 pt-4">
         {setNext}
+        {show && !never && <ShowGifts streamId={streamId} />}
         {show && (recorded || !!sum?.giftValueThreads) && (
           <div className="pt-3">
             {recorded && <Row title="Watch the recording" href={`/replay/${streamId}`} />}

@@ -128,7 +128,7 @@ function Inner({ onClose, item, facts = [], action }: PrizeInspectorProps) {
           </div>
           <div ref={body} className="min-h-0 flex-1 overflow-y-auto px-5 pb-10 pt-4">
             <div className="flex justify-center">
-              {item.kind === 'gift' && <GiftTurntable giftId={item.giftId} label={title} size={264} buttons />}
+              {item.kind === 'gift' && <GiftTurntable giftId={item.giftId} label={title} size={264} buttons sway />}
               {item.kind === 'badge' && <TwoSided spoken={spoken} front={
                 item.badge === 'plus' ? <><PlusBadge size="xl" title="" className="h-24 w-24" /><span className={big}>{title}</span></>
                 : TIERS.has(item.badge) ? <span className="m-auto" style={{ transform: 'scale(1.6)' }}><VipBadge tier={item.badge} size="md" /></span>

@@ -15,6 +15,7 @@ import { registerServiceWorker } from '@/utils/pwa';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { useAuthStore } from '@/store/authStore';
 import { captureFirstTouch } from '@/lib/analytics';
+import { GiftReplayHost } from '@/components/spectacle/GiftReplayHost';
 import { useBackNavigation } from '@/lib/back';
 import { useStoredReminder } from '@/hooks/useReminder';
 import { useReturnAfterSignIn } from '@/lib/signIn';
@@ -175,6 +176,7 @@ function WholeApp({ Component, pageProps }: AppProps) {
               iOS/Capacitor), never on Home, and stays off immersive surfaces. */}
           {router.pathname !== '/' && !TAB_BAR_HIDDEN.has(router.pathname) && <InstallPrompt />}
           {/* First-steps checklist and the arrow that walks people through each one. */}
+          <GiftReplayHost />
           <GetStarted />
           <GuidePointer />
         </ErrorBoundary>

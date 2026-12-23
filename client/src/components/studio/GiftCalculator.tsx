@@ -57,7 +57,7 @@ export default function GiftCalculator({ open, onClose, hue, gifts = [], rate }:
             <span className="t-show">{usd ?? threads.toLocaleString('en-US')}</span>
           </FitText>
           <p className="t-name mt-4 tabular-nums">{usd ? currencyAmount(threads) : CURRENCY.many}</p>
-          <p className="line-clamp-2 min-h-[20px] text-body text-white/75">{words || 'Tap a gift, or drag it up here.'}</p>
+          <p className="line-clamp-2 min-h-[20px] text-body text-white/75">{words || 'Nothing added yet'}</p>
         </div>
         <p className="pt-2.5 text-body">An estimate. This is not your balance.{usd ? '' : ' Dollars show when we can reach the server.'}</p>
         <p className="sr-only" aria-live="polite">{told}</p>

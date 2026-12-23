@@ -1,96 +1,61 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, useReducedMotion } from 'framer-motion';
-import { GiftFlood, type FloodGift } from '@/components/room/GiftFlood';
-import { useVisibleHeight } from '@/hooks/useVisibleHeight';
+import { useEffect, useRef } from 'react';
+import { AWAY, GiftShow, type ShowHandle } from '@/components/spectacle/GiftShow';
 import { thumbUrl } from '@/components/live-effects/glb/manifest';
 import { GIFTS } from '@/lib/liveEffects/catalog';
 import { firstName } from '@/lib/shows';
-import { haptic } from '@/utils/native';
+import type { ShowGift } from '@/lib/spectacle/director';
+import { BIG } from '@/lib/spectacle/looks';
+import { getStoredUser } from '@/utils/authUser';
 import { connectSocket, getSocket } from '@/utils/socket';
 
-/** Total value that earns the moment. Ten Stars count the same as one Crown. */
-export const BIG_GIFT = 300;
-
-/** Height of the pinned row at the foot of the room: composer, or Send. The moment never covers it. */
+/** Height of the pinned row at the foot of the room: composer, or Send. Nothing here covers it. */
 export const ROOM_FOOT = 'calc(60px + max(12px, env(safe-area-inset-bottom, 0px)))';
 export const ROOM_FOOT_KEYBOARD = '68px';
 
-const HOLD = 2500;
-const MAX_HOLD = 6000; // a run of repeats may keep it up this long, no longer
-
-interface Moment extends FloodGift {
-  key: number;
-  username: string;
-}
-
-let nextKey = 0;
-
 interface GiftMomentProps {
   streamId: string;
-  /** Where the giver stands, px from the left of the room: the color spreads from there. */
+  hostName?: string;
+  /** This is the host's own screen. */
+  isHost?: boolean;
+  /** Names and the room sentence stand under the picture, so the banner may lie over them. */
+  strip?: boolean;
+  /** Where the giver stands, px from the left of the room: the gift flies in from there. */
   originFor?: (username: string) => number;
   /** Small room for words: the keyboard is up. */
   compact?: boolean;
-  /** Told while a gift is showing, so nothing else sits where it lands. */
+  /** Told while a gift worth 300 or more is showing, so nothing else sits where it lands. */
   onActive?: (active: boolean) => void;
 }
 
 /**
- * A gift worth 300 or more: the strip under the picture fills with color for
- * 2.5 s and says who sent it. Never covers the picture's face or the pinned row.
- *
- * Put it inside <Stage top={...}>: it needs that slot's position and the
- * Stage's height variables. One per screen. One gift at a time, in order;
- * the same gift from the same person adds up instead of queueing.
+ * Every gift the server says was paid for, celebrated on this screen: the same moment for the sender, the host and
+ * everyone watching. Put it inside <Stage top={...}>: below that slot's own buttons, above the picture.
  */
-export function GiftMoment({ streamId, originFor, compact = false, onActive }: GiftMomentProps) {
-  const v = useVisibleHeight();
-  const still = useReducedMotion();
-  const [now, setNow] = useState<Moment | null>(null);
-  const current = useRef<Moment | null>(null);
-  const queue = useRef<Moment[]>([]);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const started = useRef(0);
-
-  const show = useCallback((m: Moment | null) => {
-    if (timer.current) clearTimeout(timer.current);
-    const same = !!m && m.key === current.current?.key;
-    current.current = m;
-    setNow(m);
-    if (!m) return;
-    if (!same) { started.current = Date.now(); haptic('medium'); }
-    const left = Math.min(HOLD, Math.max(0, MAX_HOLD - (Date.now() - started.current)));
-    timer.current = setTimeout(() => show(queue.current.shift() ?? null), left);
-  }, []);
-
+export function GiftMoment({ streamId, hostName = '', isHost = false, strip = false, originFor, compact = false, onActive }: GiftMomentProps) {
+  const show = useRef<ShowHandle>(null);
   useEffect(() => {
     const token = localStorage.getItem('token');
     if (!streamId || !token) return;
     const socket = getSocket() ?? connectSocket(token);
+    let missed: { at: number; g: ShowGift }[] = [];
     const onGift = (d: any) => {
-      if (!d || (d.streamId && d.streamId !== streamId) || !(Number(d.threads) >= BIG_GIFT)) return;
-      const count = Math.max(1, Number(d.quantity) || 1);
-      const giver = d.pool ? d.pool.clubName || 'The club' : firstName(d.sender || 'Someone');
-      const username = d.senderUsername || giver;
-      const same = (m: Moment | null | undefined) => !!m && m.username === username && m.giftType === d.giftType && m.giver === giver;
-
-      const cur = current.current;
-      if (same(cur)) { show({ ...cur!, count: cur!.count + count }); return; }
-      const waiting = queue.current.find(same);
-      if (waiting) { waiting.count += count; return; }
-      const m = { key: ++nextKey, username, giver, giftType: d.giftType, count };
-      if (cur) queue.current.push(m);
-      else show(m);
+      if (!d?.giftType || (d.streamId && d.streamId !== streamId)) return;
+      const count = Math.max(1, Number(d.quantity) || 1), giver = d.pool ? d.pool.clubName || 'The club' : firstName(d.sender || 'Someone');
+      const names = d.pool ? (d.pool.contributors ?? []).map((c: any) => firstName(c?.displayName || c?.username || '')).filter(Boolean) : undefined;
+      const me = getStoredUser() as { username?: string } | null;
+      const g: ShowGift = {
+        id: String(d.id ?? `${Date.now()}${Math.random()}`), type: d.giftType, count, total: Number(d.threads) || 0, giver, names,
+        who: d.pool ? `club ${giver}` : d.senderUsername || giver, avatar: d.pool ? null : d.senderAvatar, you: !d.pool && !!me?.username && me.username === d.senderUsername,
+      };
+      if (!document.hidden) show.current?.push(g);
+      else if (g.total >= BIG) missed = [...missed.slice(-49), { at: Date.now(), g }];
     };
+    // Back in the app: the big ones of the last minute still play. The chat has the rest.
+    const back = () => { if (document.hidden) return; const m = missed; missed = []; m.filter((x) => Date.now() - x.at < AWAY).forEach((x) => show.current?.push(x.g)); };
     socket.on('gift-received', onGift);
-    return () => {
-      socket.off('gift-received', onGift);
-      if (timer.current) clearTimeout(timer.current);
-      queue.current = [];
-      current.current = null;
-      setNow(null);
-    };
-  }, [streamId, show]);
+    document.addEventListener('visibilitychange', back);
+    return () => { socket.off('gift-received', onGift); document.removeEventListener('visibilitychange', back); };
+  }, [streamId]);
 
   // The art has to be there the instant a gift lands, so fetch it once the room has settled.
   useEffect(() => {
@@ -98,21 +63,10 @@ export function GiftMoment({ streamId, originFor, compact = false, onActive }: G
     return () => clearTimeout(t);
   }, []);
 
-  const active = !!now;
-  useEffect(() => { onActive?.(active); }, [active, onActive]);
-
   return (
-    <div
-      className="pointer-events-none absolute -inset-x-4"
-      style={{
-        // This slot starts 7px under the notch; the strip starts where the picture ends.
-        top: 'calc(var(--stage-h) - env(safe-area-inset-top, 0px) - 7px)',
-        height: `calc(${v.height ? `${v.height}px` : '100dvh'} - var(--stage-h) - ${compact ? ROOM_FOOT_KEYBOARD : ROOM_FOOT})`,
-      }}
-    >
-      <AnimatePresence>
-        {now && <GiftFlood key={now.key} m={now} x={originFor?.(now.username) ?? 42} still={!!still} compact={compact} onSkip={() => show(queue.current.shift() ?? null)} />}
-      </AnimatePresence>
+    // This slot starts 7px under the notch; the show starts at the picture's top left, below the buttons beside it.
+    <div className="pointer-events-none absolute -inset-x-4" style={{ top: 'calc(-7px - env(safe-area-inset-top, 0px))', height: 'calc(var(--stage-h) + 72px)', zIndex: -1 }}>
+      <GiftShow ref={show} host={isHost ? 'you' : firstName(hostName) || 'them'} strip={strip && !compact} faces={strip} originFor={originFor} onActive={onActive} />
     </div>
   );
 }

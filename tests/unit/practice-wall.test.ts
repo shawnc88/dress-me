@@ -29,7 +29,7 @@ describe('practice cannot send a gift', () => {
   const files = walk(START);
   it('follows the imports for real', () => {
     const names = [...files.keys()].map((f) => relative(SRC, f));
-    expect(names).toContain('components/room/GiftFlood.tsx');
+    expect(names).toContain('components/spectacle/GiftShow.tsx');
     expect(names).toContain('components/live-effects/glb/stageStore.ts');
     // The same walk does find the way out from the real thing.
     expect(bad(walk(['components/touch/ThrowToSend.tsx']).keys())).not.toEqual([]);
@@ -39,8 +39,20 @@ describe('practice cannot send a gift', () => {
   it('asks the network only for the pictures, and never plays in the shared room queue', () => {
     for (const [file, code] of files) {
       const where = relative(SRC, file);
-      if (where !== 'components/live-effects/glb/manifest.ts') expect(/\bfetch\(|XMLHttpRequest|sendBeacon|new WebSocket/.test(code), where).toBe(false);
+      const asks = code.replace(/\bfetch\((?=`\/gifts\/models\/)/g, ''); // a gift's own 3D file, from our own site
+      if (where !== 'components/live-effects/glb/manifest.ts') expect(/\bfetch\(|XMLHttpRequest|sendBeacon|new WebSocket/.test(asks), where).toBe(false);
       if (where.startsWith('components/studio')) expect(/playGift|giftSounds|localStorage/.test(code), where).toBe(false);
     }
   });
+});
+
+it('no gift surface tells people how to move their fingers; only screen readers get it in words', () => {
+  const files = walk(['pages/stream/[id].tsx', 'pages/dashboard/index.tsx', 'pages/dashboard/go-live.tsx', 'pages/giveaways.tsx', 'pages/replay/[id].tsx', 'components/studio/PracticeTray.tsx', 'components/studio/GiftCalculator.tsx', 'components/studio/GiftTable.tsx', 'components/touch/ThrowToSend.tsx', 'components/touch/PrizeInspector.tsx', 'components/gift/OffStageGiftSheet.tsx']);
+  const told: string[] = [];
+  for (const [file, code] of files) {
+    const seen = code.replace(/\s\/\/ .*$/gm, '').replace(/aria-label=(\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*")/g, '').replace(/<p className="sr-only"[\s\S]*?<\/p>/g, '');
+    for (const m of seen.matchAll(/\b(swipe|(turn|spin|drag|flick|throw) it|with (your|a) finger|you can turn)\b/gi)) told.push(`${relative(SRC, file)}: ${m[0]}`);
+  }
+  expect(files.size).toBeGreaterThan(60);
+  expect(told).toEqual([]);
 });

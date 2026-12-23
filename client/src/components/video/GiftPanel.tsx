@@ -462,6 +462,21 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   const topUp = short > 0 && !!selectedGift && !!fusedPack;
   const what = selectedGift ? `${selectedGift.label}${quantity > 1 ? ` ×${quantity}` : ''}` : '';
   const poolShown = poolsAvailable === true && (club?.member || (pool && (club?.eligible || (club?.giftCount ?? 0) > 0)));
+  /** The picked gift, to turn or throw: in its own row, or on its tile when the screen is too short for one. */
+  const thrown = (size: number) => selectedGift && stageRef ? (
+    <ThrowToSend
+      bare
+      wordless={tight}
+      size={size}
+      gift={{ id: selectedGift.id, label: selectedGift.label, unitCost: selectedGift.cost, quantity }}
+      currency={CURRENCY.many}
+      balance={balance ?? 0}
+      recipientId={streamId}
+      stageRef={stageRef}
+      enabled={canThrow && !(selectedGift.plusOnly && !plus)}
+      onSend={performSend}
+    />
+  ) : null;
   const toClub = club ? club.threshold - club.giftCount : 0;
 
   return (
@@ -490,7 +505,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
               <ChevronLeft aria-hidden className="-ml-1.5 h-5 w-5" strokeWidth={1.9} /> All gifts
             </button>
             <div className="flex items-center gap-3 pb-1">
-              <GiftTurntable giftId={selectedGift!.id} label={selectedGift!.label} size={56} />
+              <GiftTurntable giftId={selectedGift!.id} label={selectedGift!.label} size={56} sway />
               <p className="t-name min-w-0 flex-1 text-primary">You need {currencyAmount(short)} more for {quantity > 1 ? what : `a ${selectedGift!.label}`}.</p>
             </div>
             <div role="radiogroup" aria-label={`Add ${CURRENCY.many}`}>
@@ -525,17 +540,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                 className={`mb-1 flex items-center rounded-2xl ${selectedGift ? 'on-deep px-2' : ''}`}
                 style={{ height: 84 }}
               >
-                {selectedGift ? <ThrowToSend
-                  bare
-                  size={80}
-                  gift={{ id: selectedGift.id, label: selectedGift.label, unitCost: selectedGift.cost, quantity }}
-                  currency={CURRENCY.many}
-                  balance={balance ?? 0}
-                  recipientId={streamId}
-                  stageRef={stageRef}
-                  enabled={canThrow && !(selectedGift.plusOnly && !plus)}
-                  onSend={performSend}
-                /> : <p className="text-body text-secondary">Pick a gift. You can turn it here.</p>}
+                {thrown(80) ?? <p className="w-full text-center text-body text-secondary">Pick a gift</p>}
               </div>
             )}
             {/* ─── The eight gifts, price ascending ─── */}
@@ -561,14 +566,14 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                         ? `${gift.label}, for Plus members`
                         : `${gift.label}, ${currencyAmount(gift.cost)}, ${about(gift.cost)}`
                     }
-                    className={`flex w-full min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'on-field' : ''}`}
+                    className={`flex w-full min-w-0 select-none flex-col items-center rounded-2xl ${tight ? 'px-0' : 'px-1'} pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'on-field' : ''}`}
                     style={{ boxShadow: isSelected ? 'inset 0 0 0 2px #F5C044' : undefined, touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
                   >
                     <span className="block" style={{ opacity: turns ? 0 : 1 }}><GiftArt id={gift.id} size={56} /></span>
-                    <span className="mt-1 block max-w-full truncate text-body font-[650] text-primary">{gift.label}</span>
+                    <span className={`mt-1 block max-w-full truncate font-[650] text-primary ${tight ? 'text-[13px] leading-5' : 'text-body'}`}>{gift.label}</span>
                     <span className="block text-label tabular-nums text-secondary">{gift.plusOnly && locked ? 'Plus' : gift.cost.toLocaleString()}</span>
                   </button>
-                  {turns && <div className="absolute inset-x-0 top-1.5 flex justify-center"><GiftTurntable giftId={gift.id} label={gift.label} size={56} /></div>}
+                  {turns && <div className="absolute inset-x-0 top-1.5 flex justify-center">{thrown(56)}</div>}
                   </div>
                 );
               })}

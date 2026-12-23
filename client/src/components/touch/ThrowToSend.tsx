@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { LIFT_CONE, LINE_FROM_BOTTOM } from '@/lib/touch/constants';
+import { LINE_FROM_BOTTOM } from '@/lib/touch/constants';
 import { run } from '@/lib/touch/frameLoop';
+import { lifts } from '@/lib/touch/lift';
 import { stepSpring, springDone } from '@/lib/touch/physics';
 import { RESTING, canLiftFrom, reduce, sameQuote, throwAllowed, type Quote, type ThrowEvent, type ThrowState } from '@/lib/touch/sendMachine';
 import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
-import { useTouchDrag } from '@/lib/touch/useTouchDrag';
+import { useTouchDrag, type DragInfo } from '@/lib/touch/useTouchDrag';
 import { useReducedMotionSafe } from '@/lib/touch/useReducedMotionSafe';
 import { haptic } from '@/utils/native';
 import GiftTurntable, { type TurntableHandle } from './GiftTurntable';
+import { GiftHalo, ThrowCue, setCues } from './ThrowCue';
 import { portalRoot } from './portalRoot';
 
 export interface ThrowToSendProps {
@@ -31,10 +33,11 @@ export interface ThrowToSendProps {
    * That Send must run through the same guard: `guardFor(recipientId)`.
    */
   bare?: boolean;
+  /** No room for words beside it: they are only read out. */
+  wordless?: boolean;
   /** Called after an unknown result so the balance can be fetched again. */
   onRefreshBalance?: () => void;
 }
-const HINT = 'bwm_throw_hint';
 const quoteOf = ({ gift: g }: ThrowToSendProps): Quote => ({ giftId: g.id, label: g.label, quantity: g.quantity, total: g.unitCost * g.quantity });
 const nameOf = (q: Quote) => (q.quantity > 1 ? `${q.quantity} ${q.label}s` : q.label);
 
@@ -52,11 +55,9 @@ export default function ThrowToSend(p: ThrowToSendProps) {
   const geo = useRef({ lineY: 0, left: 0, top: 0, stage: { left: 0, top: 0, width: 0, height: 0 } });
   const g = useRef({ mode: '' as '' | 'turn' | 'lift', y: 0, ox: 0, oy: 0, stop: () => {} });
   const [flying, setFlying] = useState(false);
-  const [hint, setHint] = useState(false);
   const canThrow = enabled && !reduced && throwAllowed(quote, balance);
   const latest = useRef({ p, canThrow }); latest.current = { p, canThrow };
 
-  useEffect(() => { try { setHint(!localStorage.getItem(HINT)); } catch { /* private mode */ } }, []);
 
   const dispatch = useCallback((e: ThrowEvent) => {
     const before = st.current;
@@ -107,44 +108,46 @@ export default function ThrowToSend(p: ThrowToSendProps) {
   };
   const lineOf = (s: DOMRect) => s.bottom - LINE_FROM_BOTTOM;
 
+  /** From turning to carrying, in the same touch. Where the finger first came down decides if it may be thrown. */
+  const lift = (i: DragInfo) => {
+    const s = stageRef.current?.getBoundingClientRect(), b = spot.current?.getBoundingClientRect(), y0 = i.y - i.dy;
+    if (guard.get().locked || !s || !b || !canLiftFrom(y0, lineOf(s))) { table.current?.turn(i.dx, i.dy); return; }
+    geo.current = { lineY: lineOf(s), left: b.left, top: b.top, stage: { left: s.left, top: s.top, width: s.width, height: s.height } };
+    g.current.stop();
+    Object.assign(g.current, { mode: 'lift', ox: i.dx, oy: i.dy, y: i.y });
+    table.current?.rest();
+    setFlying(true);
+    setCues(3);
+    dispatch({ type: 'lift', quote, y: y0, lineY: geo.current.lineY });
+    haptic('light');
+    const lag = { x: i.dx, y: i.dy }; // it was still on the table: catch up with the finger, don't jump to it
+    g.current.stop = run((dt, now) => {
+      if (g.current.mode !== 'lift') return false;
+      if (stageMoved()) { stopThrow(); return false; }
+      dispatch({ type: 'frame', y: g.current.y, lineY: geo.current.lineY, t: now });
+      lag.x *= Math.exp(-dt / 60); lag.y *= Math.exp(-dt / 60);
+      place(g.current.ox - lag.x, g.current.oy - lag.y);
+      return true;
+    });
+  };
+
   const drag = useTouchDrag({
     onPress: () => { guard.clearResult(); dispatch({ type: 'rest' }); table.current?.grab(); },
-    // Down belongs to the page or the sheet around us. Up is ours only when it could be a throw.
-    accept: (dx, dy) => Math.abs(dx) >= Math.abs(dy) || (dy < 0 && canThrow),
-    holdScroll: (dx, dy) => canThrow && dy < 0 && -dy > Math.abs(dx),
-    onStart: (i) => {
-      const angle = (Math.atan2(Math.abs(i.dx), -i.dy) * 180) / Math.PI;
-      const s = stageRef.current?.getBoundingClientRect(), b = spot.current?.getBoundingClientRect();
-      if (!(canThrow && !guard.get().locked && s && b && angle <= LIFT_CONE && canLiftFrom(i.y - i.dy, lineOf(s)))) {
-        g.current.mode = 'turn';
+    accept: () => true,
+    onStart: () => { g.current.mode = 'turn'; },
+    onMove: (i) => {
+      if (g.current.mode === 'turn') {
+        if (canThrow && lifts(i.dx, i.dy)) lift(i);
+        else table.current?.turn(i.dx, i.dy);
         return;
       }
-      geo.current = { lineY: lineOf(s), left: b.left, top: b.top, stage: { left: s.left, top: s.top, width: s.width, height: s.height } };
-      g.current.stop();
-      Object.assign(g.current, { mode: 'lift', ox: i.dx, oy: i.dy, y: i.y });
-      table.current?.rest();
-      setFlying(true);
-      setHint(false);
-      try { localStorage.setItem(HINT, '1'); } catch { /* private mode */ }
-      dispatch({ type: 'lift', quote, y: i.y - i.dy, lineY: geo.current.lineY });
-      haptic('light');
-      g.current.stop = run((_dt, now) => {
-        if (g.current.mode !== 'lift') return false;
-        if (stageMoved()) { stopThrow(); return false; }
-        dispatch({ type: 'frame', y: g.current.y, lineY: geo.current.lineY, t: now });
-        place(g.current.ox, g.current.oy);
-        return true;
-      });
-    },
-    onMove: (i) => {
-      if (g.current.mode === 'turn') table.current?.turn(i.dx, i.dy);
       if (g.current.mode === 'lift') {
         Object.assign(g.current, { ox: i.dx, oy: i.dy, y: i.y });
         dispatch({ type: 'move', y: i.y, lineY: geo.current.lineY });
       }
     },
     onEnd: (i) => {
-      if (g.current.mode === 'turn') { g.current.mode = ''; table.current?.letGo(i.vx); return; }
+      if (g.current.mode === 'turn') { g.current.mode = ''; table.current?.letGo(i.vx, i.vy); return; }
       if (g.current.mode !== 'lift') return;
       const now = latest.current, frozen = st.current.quote;
       // Last look at everything the offer depended on. A frame may not have run since it changed.
@@ -152,7 +155,7 @@ export default function ThrowToSend(p: ThrowToSendProps) {
       g.current.mode = '';
       if (dispatch({ type: 'release', vy: i.vy, y: i.y, lineY: geo.current.lineY }) && send(frozen)) {
         const { stage: s, left, top } = geo.current;
-        glide(s.left + s.width / 2 - left - size / 2, s.top + s.height * 0.62 - top - size / 2, i.vx, i.vy, true);
+        glide(s.left + s.width - 64 - left - size / 2, s.top + s.height - 124 - top - size / 2, i.vx, i.vy, true); // where it will arrive
       } else glide(0, 0, i.vx, i.vy, false);
     },
     onCancel: () => { if (g.current.mode) cancel(); else table.current?.letGo(0); },
@@ -196,24 +199,24 @@ export default function ThrowToSend(p: ThrowToSendProps) {
   const steps = phase === 'lifted' || phase === 'armed' || phase === 'missed' ? status : '';
 
   return (
-    <div className={p.bare ? 'flex items-center gap-3' : 'flex flex-col items-center gap-2'}>
-      <div ref={spot} style={{ width: size, height: size }}>
-        <div ref={drag.ref} style={{ touchAction: 'pan-y', opacity: flying ? 0 : 1, transition: flying ? 'opacity 140ms linear' : undefined, WebkitTouchCallout: 'none' }}>
-          <GiftTurntable ref={table} giftId={gift.id} label={gift.label} size={size} interactive={false} />
+    <div className={p.bare ? 'relative flex w-full items-center justify-center' : 'flex flex-col items-center gap-2'}>
+      <div ref={spot} className="relative" style={{ width: size, height: size }}>
+        <GiftHalo id={gift.id} />
+        <ThrowCue key={gift.id} id={gift.id} size={size} on={canThrow && !flying} stageRef={stageRef} spotRef={spot} />
+        <div ref={drag.ref} style={{ touchAction: 'none', opacity: flying ? 0 : 1, transition: flying ? 'opacity 140ms linear' : undefined, WebkitTouchCallout: 'none' }}>
+          <GiftTurntable ref={table} giftId={gift.id} label={gift.label} size={size} interactive={false} sway />
         </div>
       </div>
       {p.bare ? (
-        <div className="min-w-0 flex-1">
-          <p aria-hidden className="text-body text-secondary">
-            {steps || (canThrow ? 'Turn it, or drag it up onto the picture. Let go when the line turns gold.' : reduced ? '' : 'Turn it with your finger.')}
-          </p>
+        <div className="absolute inset-y-0 right-0 flex items-center" style={{ left: `calc(50% + ${size / 2 + 12}px)` }}>
+          <p aria-hidden className="text-label text-secondary">{phase === 'missed' && !p.wordless ? 'Not sent.' : ''}</p>
           <p className="sr-only" aria-live="polite">{steps}</p>
         </div>
       ) : (<>
       {/* Always this tall, so no message can move the button that spends coins. */}
       <div className="flex w-full items-center justify-center gap-2" style={{ height: 44 }}>
         <p aria-hidden className="text-center text-[14px] leading-5 text-white/75">
-          {(status !== 'Sending' && status !== 'Sent' && status) || (hint && canThrow && !status ? 'Drag up to send' : '')}
+          {!held && status !== 'Sending' && status !== 'Sent' && status}
         </p>
         {doubt && <button type="button" onClick={() => guard.dismiss()} aria-label="OK, hide this message" className="h-11 shrink-0 rounded-full px-3 text-[14px] font-semibold text-white">OK</button>}
       </div>
