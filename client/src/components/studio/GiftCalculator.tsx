@@ -47,7 +47,7 @@ export default function GiftCalculator({ open, onClose, hue, gifts = [], rate }:
   useEffect(() => { const t = setTimeout(() => setTold(spoken), 600); return () => clearTimeout(t); }, [spoken]);
 
   return (
-    <GlassBottomSheet open={open} onClose={onClose} title="Add it up" hue={hue} maxHeight="94vh" keepsText>
+    <GlassBottomSheet open={open} onClose={onClose} title="Gift calculator" hue={hue} maxHeight="94vh" keepsText>
       {/* As tall as it gets from the start, so adding a line never moves a key from under the finger. */}
       <div style={{ minHeight: 'calc(94vh - 104px)' }}>
       {/* Stays in sight: it is also where a gift is dropped. */}
@@ -108,12 +108,13 @@ function Small({ label, onClick, children }: { label: string; onClick: () => voi
 function CountField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
-    <input type="text" inputMode="numeric" aria-label={label} value={draft ?? String(value)} maxLength={4}
+    <input type="text" inputMode="numeric" aria-label={label} value={draft ?? String(value)} maxLength={7}
       onFocus={(e) => { setDraft(String(value)); e.currentTarget.select(); }}
       onChange={(e) => { const d = e.target.value.replace(/\D/g, ''); setDraft(d); if (Number(d) > 0) onChange(clampCount(Math.min(MAX_EACH, Number(d)))); }}
       onBlur={() => { if (draft !== null && !Number(draft)) onChange(0); setDraft(null); }}
       onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
-      className="h-12 w-[54px] rounded-xl border-0 bg-[#07060E] p-0 text-center text-[17px] font-bold tabular-nums text-primary" />
+      style={{ width: Math.max(54, (draft ?? String(value)).length * 10.5 + 14) }}
+      className="h-12 rounded-xl border-0 bg-[#07060E] p-0 text-center text-[17px] font-bold tabular-nums text-primary" />
   );
 }
 

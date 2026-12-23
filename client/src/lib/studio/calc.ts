@@ -3,7 +3,8 @@ import type { GiftCount } from './pieces';
 
 /** How many of each gift have been tapped in. */
 export type Tally = Record<string, number>;
-export const MAX_EACH = 9999;
+/** Far above what anyone has been sent, so real gifts always go in whole. */
+export const MAX_EACH = 9_999_999;
 export const clampCount = (n: number) => (Number.isFinite(n) ? Math.min(MAX_EACH, Math.max(0, Math.trunc(n))) : 0);
 
 /** Zero takes the gift out of the list. */

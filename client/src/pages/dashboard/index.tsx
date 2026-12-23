@@ -13,6 +13,7 @@ import { GiftArt } from '@/components/gift/GiftArt';
 import AwayGiftsCard, { awayTotal, useAwayGifts } from '@/components/gift/AwayGiftsCard';
 import DoubleImpactSetting, { primeHourLabel, primeHourOf, type PrimeHour } from '@/components/gift/DoubleImpactSetting';
 import ThankYouCard, { useGiftWeek } from '@/components/gift/ThankYouCard';
+import { PlayKeys } from '@/components/studio/PlayKeys';
 import { ToolKeys, type ToolKey } from '@/components/studio/ToolKeys';
 import { useGiftTable } from '@/components/studio/useGiftTable';
 import { EmptyLine } from '@/components/ui/EmptyLine';
@@ -22,6 +23,7 @@ import { LiveStreamMetrics } from '@/components/ui/LiveStreamMetrics';
 import { Row } from '@/components/ui/Row';
 import { goBack } from '@/lib/back';
 import { moneyOf, type MoneyIn } from '@/lib/creatorMoney';
+import { dollars } from '@/lib/money';
 import { giftHue, personHue } from '@/lib/hue';
 import { showState, toShow, wasLiveLabel, type Show } from '@/lib/shows';
 import { countWords } from '@/lib/studio/pieces';
@@ -134,7 +136,7 @@ export default function Dashboard() {
     try {
       await apiFetch(`/api/streams/${live.id}/end`, { method: 'POST' });
       setSheet(null);
-      await load();
+      await Promise.all([load(), table.load()]); // the gifts and the money come from the table
     } catch {
       setEndError("Your show didn't end. Try again.");
     }
@@ -143,11 +145,11 @@ export default function Dashboard() {
 
   // One next step, by what is most pressing.
   const next = live ? (
-    <section aria-label="Your show is live" className="rounded-b-[28px] bg-ink-900 px-4 pb-5" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+    <section aria-label="Your show is live" data-hue={personHue(me.username)} className="on-deep rounded-b-[28px] px-4 pb-5" style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
       {back}
-      <LiveTag className="mt-8" />
+      <LiveTag className="mt-4" />
       <h1 className="t-h1 mt-3 break-words">{live.title || 'Your show is live'}</h1>
-      <div className="mt-3"><LiveStreamMetrics streamId={live.id} /></div>
+      <div className="mt-3"><LiveStreamMetrics streamId={live.id} onGifts={table.load} /></div>
       <div className="mt-4 flex flex-wrap gap-3">
         <button type="button" onClick={() => setSheet('end')} className="q-btn q-btn-quiet q-btn-lg flex-1">End show</button>
         <button type="button" onClick={() => router.push(`/stream/${live.id}`)} className="q-btn q-btn-gold q-btn-lg flex-1">See your room</button>
@@ -180,13 +182,14 @@ export default function Dashboard() {
 
   const studio = (
     <section aria-label="Your gifts">
-      <div data-hue={held ? giftHue(held) : hue} className={`on-field rounded-b-[28px] transition-colors duration-200 ${first ? 'mt-6 rounded-t-[28px] pt-2' : ''}`} style={first ? undefined : { paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
+      <div data-hue={held ? giftHue(held) : hue} className={`on-field rounded-b-[28px] transition-colors duration-200 ${first ? 'mt-3 rounded-t-[28px] pt-2' : ''}`} style={first ? undefined : { paddingTop: 'calc(env(safe-area-inset-top, 0px) + 7px)' }}>
         <div className="flex min-h-[44px] items-center gap-1 px-4">
           {!first && back}
           {first ? <h2 className="t-h2 flex-1">Your studio</h2> : <h1 className="t-h2 flex-1">Your studio</h1>}
           {!live && !due && <Link href="/dashboard/go-live" className="q-btn q-btn-quiet">Go live</Link>}
         </div>
-        {money && gifts && !gifts.length && !money.available && !money.held ? <div className="h-5" /> : money ? (          <Link href="/dashboard/earnings" aria-label={`Available $${money.availableUsd}.${money.held > 0 ? ` On hold $${money.heldUsd}.` : ''} Open Earnings.`} className="flex min-h-[84px] flex-wrap items-end gap-x-7 gap-y-3 px-4 pt-4 active:opacity-85">
+        {money && gifts && !gifts.length && !money.available && !money.held ? <div className="h-5" /> : money ? (
+          <Link href="/dashboard/earnings" aria-label={`Available $${money.availableUsd}.${money.held > 0 ? ` On hold $${money.heldUsd}.` : ''} Open Earnings.`} className="flex min-h-[84px] flex-wrap items-end gap-x-7 gap-y-3 px-4 pt-4 active:opacity-85">
             <Figure value={money.availableUsd} label="Available" green />
             {money.held > 0 && <Figure value={money.heldUsd} label="On hold" />}
           </Link>
@@ -215,26 +218,22 @@ export default function Dashboard() {
           ))}
         </div>
       )}
-      <div className="flex flex-wrap gap-2 px-4 pb-6 pt-3">
-        {!!gifts?.length && <button type="button" onClick={() => play('count')} className="q-btn q-btn-quiet q-btn-lg flex-1 !px-3">Count it up</button>}
-        <button type="button" onClick={() => play('practice')} className={`q-btn q-btn-quiet q-btn-lg !px-3 ${gifts && !gifts.length ? 'flex-[2]' : 'order-last flex-1'}`}>{gifts && !gifts.length ? 'Try the practice gifts' : 'Practice'}</button>
-        <button type="button" onClick={() => play('calc')} className="q-btn q-btn-quiet q-btn-lg flex-1 !px-3">Add it up</button>
-      </div>
+      <PlayKeys hue={hue} onCount={gifts?.length ? () => play('count') : undefined} onCalculator={() => play('calc')} onPractice={() => play('practice')} />
     </section>
   );
 
   const cant = "Can't load right now";
   const keys: ToolKey[] = [
-    ...(away ? [{ id: 'away', name: 'Gifts while you were away', hue: 'plum', value: awayTotal(away), onClick: () => setSheet('away'), wide: true } as ToolKey] : []),
-    { id: 'earnings', name: 'Earnings', hue: 'green', value: money ? `$${money.availableUsd} available` : source === 'failed' ? cant : undefined, href: '/dashboard/earnings' },
-    ...(!live && !due ? [{ id: 'live', name: 'Go live now', hue: 'ember', href: '/dashboard/go-live' } as ToolKey] : []),
+    ...(away ? [{ id: 'away', name: 'Gifts while you were away', hue: 'plum', value: awayTotal(away), onClick: () => setSheet('away'), wide: true, art: 'heart' } as ToolKey] : []),
+    { id: 'earnings', name: 'Earnings', hue: 'green', value: money ? `${dollars(money.availableUsd)} available` : source === 'failed' ? cant : undefined, href: '/dashboard/earnings' },
+    ...(!live && !due ? [{ id: 'live', name: 'Go live now', hue: 'ember', href: '/dashboard/go-live', art: 'spotlight' } as ToolKey] : []),
     { id: 'recordings', name: 'Recordings', hue: 'blue', value: past === 'failed' ? cant : past?.length || undefined, onClick: () => setSheet('recordings') },
-    ...(week ? [{ id: 'thanks', name: 'Say thank you', hue: 'pink', value: "This week's names", onClick: () => setSheet('thanks') } as ToolKey] : []),
+    ...(week ? [{ id: 'thanks', name: 'Say thank you', hue: 'pink', value: "This week's names", onClick: () => setSheet('thanks'), art: 'rose' } as ToolKey] : []),
     { id: 'tell', name: 'Tell your followers', hue: 'teal', onClick: () => setSheet('announce') },
     { id: 'members', name: 'Members', hue: 'plum', href: '/dashboard/subscriptions' },
     { id: 'playbook', name: 'Playbook', hue: 'ember', href: '/dashboard/playbook' },
     { id: 'analytics', name: 'Analytics', hue: 'blue', href: '/dashboard/analytics' },
-    { id: 'impact', name: 'Double Impact', hue: 'pink', value: prime === 'failed' ? cant : prime ? primeHourLabel(prime) : undefined, onClick: prime && prime !== 'failed' ? () => setSheet('impact') : undefined },
+    { id: 'impact', name: 'Double Impact', hue: 'pink', value: prime === 'failed' ? cant : prime ? primeHourLabel(prime) : undefined, onClick: prime && prime !== 'failed' ? () => setSheet('impact') : undefined, art: 'fireworks' },
   ];
 
   return frame(
@@ -288,7 +287,7 @@ export default function Dashboard() {
 function Figure({ value, label, green }: { value: string; label: string; green?: boolean }) {
   return (
     <span className="min-w-0">
-      <span className={`t-show block ${green ? 'text-[54px] text-[#3DE07A]' : 'text-[48px]'}`}>${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span>
+      <span className={`t-show block ${green ? 'text-[54px] text-[#3DE07A]' : 'text-[48px]'}`}>{dollars(value)}</span>
       <span className="mt-2 block text-body">{label}</span>
     </span>
   );

@@ -180,7 +180,7 @@ function NextShow({ show }: { show: Show }) {
   const router = useRouter();
   const { mine, busy, error, toggle } = useReminder(show.id);
   return (
-    <section aria-label="Next show" className="border-b border-hairline pb-3 pt-1">
+    <section aria-label="Next show" data-hue={personHue(show.creator.username)} className="on-field -mx-2 mb-2 rounded-2xl px-2.5 py-2">
       <ShowPoster show={show} size="strip" mine={mine} remindBusy={busy} onRemind={toggle} onOpen={() => router.push(`/class/${show.id}`)} className="[&_.q-btn]:!px-3" />
       {error && <p role="alert" className="pb-1.5 text-label font-normal text-live">{error}</p>}
     </section>

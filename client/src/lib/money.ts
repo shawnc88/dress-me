@@ -15,9 +15,13 @@ export function threadsToCreatorCents(threads: number): number {
   return Math.round((threads * 100) / CREATOR_PAYOUT_RATE);
 }
 
+/** "$1,240.00": every dollar figure on a creator's own screens. */
+export const dollars = (n: number | string): string =>
+  `$${Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 /** "$2.38" — what the creator receives for `threads`. */
 export function creatorUsd(threads: number): string {
-  return `$${(threadsToCreatorCents(threads) / 100).toFixed(2)}`;
+  return dollars(threadsToCreatorCents(threads) / 100);
 }
 
 /** "≈$4.16" (or "≈1¢" below a dollar) — what a fan roughly pays for `threads`. */

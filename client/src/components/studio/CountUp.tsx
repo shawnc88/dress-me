@@ -7,6 +7,7 @@ import { FitText } from '@/components/ui/FitText';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { currencyAmount } from '@/lib/currency';
 import type { Hue } from '@/lib/hue';
+import { dollars } from '@/lib/money';
 import { countUp, usdOf, type GiftTableData, type Step } from '@/lib/studio/countUp';
 import { countWords } from '@/lib/studio/pieces';
 import { useReducedMotionSafe } from '@/lib/touch/useReducedMotionSafe';
@@ -27,9 +28,9 @@ interface CountUpProps {
 /** Their real money, counted with their real gifts. It looks; it can never start a payout. */
 export default function CountUp({ open, onClose, hue, table, onRetry, onEarnings }: CountUpProps) {
   return (
-    <GlassBottomSheet open={open} onClose={onClose} title="Count it up" maxHeight="94vh">
+    <GlassBottomSheet open={open} onClose={onClose} title="Count my money" maxHeight="94vh">
       {!table ? <p role="status" className="py-6 text-body text-secondary">Loading</p>
-        : table === 'failed' ? <EmptyLine title="Can't count it right now" detail="Your money is safe." action={onRetry && { label: 'Try again', onClick: onRetry }} />
+        : table === 'failed' ? <EmptyLine title="Can't count your money right now" detail="Your money is safe." action={onRetry && { label: 'Try again', onClick: onRetry }} />
           : <Count table={table} hue={hue} onDone={onEarnings ? onClose : undefined} />}
     </GlassBottomSheet>
   );
@@ -38,11 +39,13 @@ export default function CountUp({ open, onClose, hue, table, onRetry, onEarnings
 function Count({ table, hue, onDone }: { table: GiftTableData; hue: Hue; onDone?: () => void }) {
   const reduced = useReducedMotionSafe();
   // What was there when it opened: a refresh in the middle must not move the numbers under the eye.
-  const [d] = useState(table);
+  const [d, setD] = useState(table);
   const c = useMemo(() => countUp(d), [d]);
   const last = c.steps.length + 1; // each kind lands, then what already left comes off
   const [at, setAt] = useState(() => (reduced || !c.steps.length ? last : 0));
   const done = at >= last;
+  // Once it has been counted, it follows the page it sits on.
+  useEffect(() => { if (done) { setAt(Infinity); setD(table); } }, [done, table]);
   const each = Math.min(620, 4600 / Math.max(1, c.steps.length));
   useEffect(() => {
     if (done) return;
@@ -79,7 +82,7 @@ function Count({ table, hue, onDone }: { table: GiftTableData; hue: Hue; onDone?
             ))}
             <div className="t-name flex justify-between gap-4 border-t border-hairline py-2.5">
               <dt>Available</dt>
-              <dd>{c.money.available.toLocaleString('en-US')} = ${c.money.availableUsd}</dd>
+              <dd>{c.money.available.toLocaleString('en-US')} = {dollars(c.money.availableUsd)}</dd>
             </div>
           </dl>
           {nextClearAt && balance > 0 && <p className="pb-1 text-body text-secondary">The next gifts clear {day(nextClearAt)}.</p>}
@@ -102,9 +105,9 @@ function Tray({ hue, title, figure, landed, now, rate, settled }: { hue: Hue | '
     <section data-hue={hue} aria-label={title} className="on-deep overflow-hidden rounded-[20px] px-4 pb-3 pt-3.5">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="t-name">{title}</h3>
-        <p aria-hidden className="truncate text-body tabular-nums">{mine ? `${countWords(mine.type, mine.count)}, $${usdOf(mine.threads, rate)}` : ''}</p>
+        <p aria-hidden className="truncate text-body tabular-nums">{mine ? `${countWords(mine.type, mine.count)}, ${dollars(usdOf(mine.threads, rate))}` : ''}</p>
       </div>
-      <FitText max={64} min={36} className="pt-3"><span className={`t-show ${hue === 'green' ? 'text-hue-tint' : ''}`}>${Number(figure).toLocaleString('en-US', { minimumFractionDigits: 2 })}</span></FitText>
+      <FitText max={64} min={36} className="pt-3"><span className={`t-show ${hue === 'green' ? 'text-hue-tint' : ''}`}>{dollars(figure)}</span></FitText>
       <ul className="mt-2 flex flex-wrap gap-x-1.5" style={{ minHeight: settled && !landed.length ? 0 : 52 }}>
         {landed.map((s) => (
           <motion.li key={s.type} aria-label={countWords(s.type, s.count)} initial={{ y: -90, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ type: 'spring', stiffness: 420, damping: 22 }}

@@ -66,7 +66,7 @@ export function ShowPoster({
 
   // Local time is only known on the phone, so the server draws an empty poster of the right shape.
   if (now === null || (!show.scheduledFor && show.status !== 'LIVE')) {
-    return <div data-hue={hue} className={`${size === 'strip' ? 'h-16 bg-ink-900' : size === 'card' ? 'on-deep h-[230px] rounded-2xl' : 'on-deep h-[430px] rounded-b-[28px]'} ${className}`} aria-hidden />;
+    return <div data-hue={hue} className={`${size === 'strip' ? 'h-16' : size === 'card' ? 'on-deep h-[230px] rounded-2xl' : 'on-deep h-[430px] rounded-b-[28px]'} ${className}`} aria-hidden />;
   }
 
   const state = showState(show, now);

@@ -5,7 +5,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { threadsToCents } from '../utils/revenue';
-import { giftCountsByStream, giftCountsByType } from '../services/giftCounts';
+import { countGifts, giftCountsByStream, giftCountsByType } from '../services/giftCounts';
 import { getViewerFlair } from '../services/viewerFlair';
 import { AppError } from '../middleware/error';
 import { getBlockedUserIds } from '../utils/moderation';
@@ -321,18 +321,14 @@ engagementRouter.get('/:streamId/metrics', async (req: Request, res: Response, n
       select: { peakViewers: true, creator: { select: { userId: true } } },
     });
     if (!stream) throw new AppError(404, 'Stream not found');
-    const [viewerCount, events, giftAgg] = await Promise.all([
+    const [viewerCount, events, byType] = await Promise.all([
       countWatching(streamId, stream.creator.userId),
       prisma.feedEvent.groupBy({
         by: ['event'],
         where: { streamId },
         _count: true,
       }),
-      prisma.gift.aggregate({
-        where: { streamId },
-        _sum: { threads: true },
-        _count: true,
-      }),
+      giftCountsByType({ streamId }),
     ]);
 
     const eventMap = new Map(events.map((e) => [e.event, e._count]));
@@ -343,8 +339,8 @@ engagementRouter.get('/:streamId/metrics', async (req: Request, res: Response, n
     const follows = eventMap.get('follow_creator') || 0;
     const tierClicks = eventMap.get('tier_click') || 0;
     const tierSubs = eventMap.get('tier_subscribe') || 0;
-    const giftCount = giftAgg._count || 0;
-    const giftThreads = giftAgg._sum.threads || 0;
+    const giftCount = byType.reduce((n, g) => n + g.count, 0);
+    const giftThreads = byType.reduce((n, g) => n + g.threads, 0);
 
     const engagementScore =
       (viewerCount * 1) +
@@ -398,7 +394,7 @@ engagementRouter.get('/earnings/:streamId', authenticate, async (req: Request, r
     // Get gift revenue
     const gifts = await prisma.gift.findMany({
       where: { streamId },
-      select: { id: true, giftType: true, threads: true, createdAt: true },
+      select: { giftType: true, threads: true, quantity: true, poolId: true },
     });
 
     const giftCents = threadsToCents(gifts.reduce((sum, g) => sum + g.threads, 0));
@@ -438,7 +434,7 @@ engagementRouter.get('/earnings/:streamId', authenticate, async (req: Request, r
         feeCents: totalFee,
         netCents: totalNet,
         giftCents,
-        giftCount: gifts.length,
+        giftCount: countGifts(gifts),
         grossUsd: (totalGross / 100).toFixed(2),
         netUsd: (totalNet / 100).toFixed(2),
       },

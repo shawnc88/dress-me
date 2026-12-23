@@ -9,6 +9,7 @@ import { logger } from '../utils/logger';
 import { assertAppleTransactionAllowed, verifyAppleTransaction } from '../services/appleIap';
 import { creditCoinPurchase } from '../services/coinPurchases';
 import { heldThreadsFor } from '../services/creatorMoney';
+import { countGifts } from '../services/giftCounts';
 import {
   applePaymentKey,
   buyerLock,
@@ -664,7 +665,7 @@ threadRouter.get('/away', authenticate, async (req: Request, res: Response, next
       since: since.toISOString(),
       totalThreads,
       totalCents: threadsToCents(totalThreads),
-      giftCount: gifts.length,
+      giftCount: countGifts(gifts),
       fanCount: new Set(gifts.map(g => g.senderId)).size,
       heldThreads,
       nextClearAt,

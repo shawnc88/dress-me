@@ -26,9 +26,13 @@ describe('gift calculator', () => {
     expect(addUp({}, 210).usd).toBe('$0.00');
     expect(addUp({ diamond: 9999 }, 210).usd).toBe('$47,614.29');
   });
-  it('keeps each count between 0 and 9,999', () => {
-    expect([-4, 2.9, 12000, NaN].map(clampCount)).toEqual([0, 2, 9999, 0]);
+  it('keeps each count between 0 and 9,999,999', () => {
+    expect([-4, 2.9, 12_000_000, NaN].map(clampCount)).toEqual([0, 2, 9_999_999, 0]);
     expect(setCount({ rose: 1 }, 'rose', 0)).toEqual({});
+  });
+  it('takes thousands of real gifts in whole', () => {
+    const { tally } = fromGifts([{ type: 'heart', count: 12000, threads: 12000 }, { type: 'rose', count: 10, threads: 100 }, { type: 'crown', count: 1, threads: 500 }]);
+    expect(addUp(tally, 210)).toEqual({ threads: 12600, usd: '$60.00' });
   });
   it('uses real gifts and leaves out kinds with no price', () => {
     expect(fromGifts([{ type: 'rose', count: 20, threads: 200 }, { type: 'sparkle', count: 1, threads: 10 }])).toEqual({ tally: { rose: 20 }, older: 1 });

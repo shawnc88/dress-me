@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Face } from '@/components/ui/Face';
 import { getGift } from '@/lib/liveEffects/catalog';
-import { creatorUsd } from '@/lib/money';
+import { creatorUsd, dollars } from '@/lib/money';
 import { apiFetch } from '@/utils/api';
 
 interface AwayItem {
@@ -23,7 +23,7 @@ export interface AwayGifts {
 }
 
 const usd = (cents?: number, threads?: number) =>
-  typeof cents === 'number' && Number.isFinite(cents) ? `$${(cents / 100).toFixed(2)}` : creatorUsd(threads || 0);
+  typeof cents === 'number' && Number.isFinite(cents) ? dollars(cents / 100) : creatorUsd(threads || 0);
 export const awayTotal = (d: AwayGifts) => usd(d.totalCents, d.totalThreads);
 
 /** Gifts that came in while the creator was not live. Null when there are none, or before we know. */
@@ -46,7 +46,7 @@ export default function AwayGiftsCard({ data }: { data: AwayGifts }) {
     <div>
       <p className="t-h1 tabular-nums">{awayTotal(data)}</p>
       <p className="mt-1 text-body text-secondary">
-        {data.giftCount === 1 ? '1 gift' : `${data.giftCount} gifts`} from {data.fanCount === 1 ? '1 person' : `${data.fanCount} people`}, on your page, clips and messages.
+        {data.giftCount === 1 ? '1 gift' : `${data.giftCount.toLocaleString('en-US')} gifts`} from {data.fanCount === 1 ? '1 person' : `${data.fanCount} people`}, on your page, clips and messages.
         {clears ? ` The next part is ready to pay out on ${clears}.` : ''}
       </p>
       <ul className="mt-3">

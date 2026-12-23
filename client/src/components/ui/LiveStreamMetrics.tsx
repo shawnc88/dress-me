@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { ReactNode, useEffect, useRef, useState } from 'react';
 import { Row } from '@/components/ui/Row';
 import { apiFetch } from '@/utils/api';
 
@@ -30,14 +30,21 @@ interface Metrics {
 }
 
 /** The true counts for a live show. `here` is the number the room itself shows, when the caller knows it. Who is here is always told; the rest only once it is more than zero. */
-export function LiveStreamMetrics({ streamId, here }: { streamId: string; here?: number }) {
+export function LiveStreamMetrics({ streamId, here, onGifts }: { streamId: string; here?: number; /** A gift came in since the last look. */ onGifts?: () => void }) {
+  const gifts = useRef<number | null>(null);
+  const told = useRef(onGifts);
+  told.current = onGifts;
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     const read = () => {
       apiFetch<{ metrics: Metrics }>(`/api/engagement/${streamId}/metrics`)
-        .then((d) => { setMetrics(d.metrics); setFailed(false); })
+        .then((d) => {
+          setMetrics(d.metrics); setFailed(false);
+          if (gifts.current !== null && d.metrics.gifts !== gifts.current) told.current?.();
+          gifts.current = d.metrics.gifts;
+        })
         .catch(() => setFailed(true)); // keep the last true answer
     };
     read();

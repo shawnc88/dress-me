@@ -12,7 +12,7 @@ import { Row } from '@/components/ui/Row';
 import { currencyAmount } from '@/lib/currency';
 import { moneyOf } from '@/lib/creatorMoney';
 import { personHue } from '@/lib/hue';
-import { CREATOR_PAYOUT_RATE, GIFT_HOLD_DAYS } from '@/lib/money';
+import { CREATOR_PAYOUT_RATE, GIFT_HOLD_DAYS, dollars } from '@/lib/money';
 import { apiFetch } from '@/utils/api';
 import { getStoredUser } from '@/utils/authUser';
 
@@ -49,7 +49,7 @@ const METHODS = [
 ] as const;
 
 const day = (iso: string) => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(new Date(iso));
-const usd = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+const usd = (cents: number) => dollars(cents / 100);
 
 export default function EarningsPage() {
   const router = useRouter();
@@ -63,7 +63,7 @@ export default function EarningsPage() {
   const [requesting, setRequesting] = useState(false);
   const [payoutError, setPayoutError] = useState('');
   const [payoutOk, setPayoutOk] = useState(false);
-  const table = useGiftTable(true);
+  const table = useGiftTable(true, false);
   const [counting, setCounting] = useState<'never' | 'open' | 'shut'>('never');
 
   const loadPayouts = useCallback(() => apiFetch<Payouts>('/api/threads/payouts')
@@ -73,6 +73,15 @@ export default function EarningsPage() {
       if (d.savedHandle) setHandle(d.savedHandle);
     })
     .catch(() => setPayouts('failed')), []);
+
+  // Back in the app: the page reads again together with its gift table. What is typed in the form stays.
+  useEffect(() => {
+    const back = () => {
+      if (!document.hidden && localStorage.getItem('token')) apiFetch<Payouts>('/api/threads/payouts').then(setPayouts).catch(() => {});
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, []);
 
   const load = useCallback(() => {
     if (!localStorage.getItem('token')) { router.push('/auth/login'); return; }
@@ -86,9 +95,11 @@ export default function EarningsPage() {
   useEffect(() => { load(); }, [load]);
 
   const p = payouts && payouts !== 'failed' ? payouts : null;
+  // The gift table's money when there is any, so this page and Count my money can never differ.
+  const now = table.data && table.data !== 'failed' ? table.data.money : p;
   // The server caps a payout at balance − held, so "Available" shows the same
   // number the button will actually honour.
-  const money = moneyOf({ balance: p?.balance ?? 0, heldThreads: p?.heldThreads, payoutRate: p?.payoutRate || CREATOR_PAYOUT_RATE });
+  const money = moneyOf({ balance: now?.balance ?? 0, heldThreads: now?.heldThreads, payoutRate: now?.payoutRate || CREATOR_PAYOUT_RATE });
   const holdDays = p?.holdDays ?? GIFT_HOLD_DAYS;
   const available = money.available / money.rate;
   const pending = p?.requests.find((r) => r.status === 'PENDING');
@@ -109,7 +120,7 @@ export default function EarningsPage() {
   }
 
   const stats: Stat[] = [
-    ...(earned && earned !== 'failed' ? [{ label: 'Earned', value: `$${earned.total.toFixed(2)}` }] : []),
+    ...(earned && earned !== 'failed' ? [{ label: 'Earned', value: dollars(earned.total) }] : []),
     ...(paidCents > 0 ? [{ label: 'Paid out', value: usd(paidCents) }] : []),
   ];
   const paidShows = earned && earned !== 'failed' ? earned.shows.filter((s) => s.netCents > 0) : [];
@@ -136,7 +147,7 @@ export default function EarningsPage() {
             <div role="status" aria-label="Loading" className="h-[104px]" />
           ) : (
             <>
-              <p className="t-show break-words text-[clamp(64px,21vw,92px)] tabular-nums">${Number(money.availableUsd).toLocaleString('en-US', { minimumFractionDigits: 2 })}</p>
+              <p className="t-show break-words text-[clamp(64px,21vw,92px)] tabular-nums">{dollars(money.availableUsd)}</p>
               <p className="mt-4 t-h2">Available</p>
               {!enough && (
                 <>
@@ -148,9 +159,9 @@ export default function EarningsPage() {
                 </>
               )}
               {money.held > 0 && (
-                <p className="mt-2 text-body"><b className="font-semibold">On hold ${money.heldUsd}.</b>{p.nextClearAt ? ` The next gifts clear ${day(p.nextClearAt)}.` : ''}</p>
+                <p className="mt-2 text-body"><b className="font-semibold">On hold {dollars(money.heldUsd)}.</b>{now?.nextClearAt ? ` The next gifts clear ${day(now.nextClearAt)}.` : ''}</p>
               )}
-              <button type="button" onClick={() => setCounting('open')} className="q-btn q-btn-quiet q-btn-lg mt-4 w-full">Count it up</button>
+              <button type="button" onClick={() => setCounting('open')} className="q-btn q-btn-quiet q-btn-lg mt-4 w-full">Count my money</button>
             </>
           )}
         </section>
@@ -178,7 +189,7 @@ export default function EarningsPage() {
             {payoutError && <p id={`${id}-e`} role="alert" className="pt-2 text-body text-live">{payoutError}</p>}
             {payoutOk && !payoutError && <p role="status" className="pt-2 text-body text-secondary">We have your request. It shows below once it&apos;s paid.</p>}
             <button type="button" onClick={requestPayout} aria-busy={requesting || undefined} className="q-btn q-btn-gold q-btn-lg mt-4 w-full">
-              {requesting ? 'Sending your request' : `Pay me $${available.toFixed(2)}`}
+              {requesting ? 'Sending your request' : `Pay me ${dollars(available)}`}
             </button>
           </section>
         )}

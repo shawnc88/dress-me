@@ -29,6 +29,7 @@ interface GiftTableProps {
 }
 type Body = Ball & { type: string; wait: number };
 
+/* The gifts' own box is a little narrower than the table, so a gift against its side is not cut by the screen. */
 /* The box is clipped, not hidden: a hidden one still scrolls when a gift inside takes the focus. */
 /**
  * A table with the creator's own gifts on it. Drag one, throw it, pile them up,
@@ -138,7 +139,7 @@ export default function GiftTable({ gifts, height = 236, onHold, paused = false,
   return (
     <div className="relative overflow-clip rounded-b-[28px]" style={{ height }}>
       <div aria-hidden className="absolute inset-x-0 bottom-0 bg-hue-deep transition-colors duration-200" style={{ height: BAND }} />
-      <div ref={root} role="group" aria-label="Your gifts. Pick one to look at it." className="absolute inset-0">
+      <div ref={root} role="group" aria-label="Your gifts. Pick one to look at it." className="absolute inset-x-2.5 inset-y-0">
         {pieces.map((p) => (
           <Piece key={p.id} type={p.type} first={p.first} still={reduced} body={() => bodies.current.get(p.id)}
             bind={(el) => { if (el) els.current.set(p.id, el); else els.current.delete(p.id); }}

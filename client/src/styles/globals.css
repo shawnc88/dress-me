@@ -603,5 +603,8 @@ a, button, input, select, textarea, [role="button"] {
   font-stretch: 78%; font-variation-settings: 'wdth' 78, 'opsz' 32; letter-spacing: -.015em;
 }
 
+/* "Recordings" in one piece on the smallest phones. */
+@media (max-width: 359px) { .t-key { font-size: 23px; line-height: 24px; } }
+
 /* ─── Walkthrough pointer (components/guide): still, not pulsing ─── */
 .guide-ring { box-shadow: 0 0 0 9999px rgb(0 0 0 / 0.28); }

@@ -113,6 +113,16 @@ describe.skipIf(!isLocal)('the gift table and the money on it (database)', async
     expect(w.body.week.threads).toBe(600);
     expect(b).toMatchObject({ giftTypeBreakdown: want, totalGifts: 11, totalThreads: 600, totalUsd: '2.86' });
     expect(b!.topSupporters.map((p) => p.giftCount).sort()).toEqual([1, 11]);
+    // The live counts and one show's earnings use it too.
+    const [m, one] = await Promise.all([call(star, `/engagement/${s.id}/metrics`), call(star, `/engagement/earnings/${s.id}`)]);
+    expect(m.body.metrics).toMatchObject({ gifts: 11, giftThreads: 600 });
+    expect(one.body.earnings).toMatchObject({ giftCount: 11, netCents: 286 });
+  });
+
+  it('gifts while away: ten Roses in one send are ten gifts from one person', async () => {
+    await give([{ giftType: 'rose', threads: 100, quantity: 10 }]);
+    await prisma.gift.updateMany({ where: { creatorId }, data: { surface: 'profile' } });
+    expect((await call(star, '/threads/away')).body).toMatchObject({ giftCount: 10, fanCount: 1, totalThreads: 100 });
   });
 
   it('agrees to the cent with no gifts, all on hold, part cleared, and through a payout', async () => {

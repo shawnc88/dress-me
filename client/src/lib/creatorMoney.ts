@@ -7,7 +7,7 @@ export interface MoneyIn {
 
 /**
  * What a creator can take out now and what is still on hold. The only place
- * these are worked out: the studio, Count it up and Earnings all read this.
+ * these are worked out: the studio, Count my money and Earnings all read this.
  * Gifts pay the full rate; the membership share never applies here.
  */
 export function moneyOf(p: MoneyIn) {
