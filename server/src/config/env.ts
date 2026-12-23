@@ -58,9 +58,10 @@ const envSchema = z.object({
   LIVEKIT_API_KEY: z.string().optional(),
   LIVEKIT_API_SECRET: z.string().optional(),
   LIVEKIT_WS_URL: z.string().optional(),
-  // How a show's picture is laid out on its way to Mux. Our own /egress page,
-  // which is what lets guests be seen; 'grid' forces LiveKit's built-in layout.
-  BROADCAST_LAYOUT: z.string().default('page'),
+  // How a show's picture is laid out on its way to Mux. 'grid' is LiveKit's
+  // built-in layout. 'page' is our own /egress page, and turns on guests on
+  // camera: set it only after a private show has gone out through it.
+  BROADCAST_LAYOUT: z.string().default('grid'),
 
   // AI Services
   ANTHROPIC_API_KEY: z.string().optional(),

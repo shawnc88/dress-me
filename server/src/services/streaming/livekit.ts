@@ -121,10 +121,16 @@ export async function peopleInRoom(roomName: string): Promise<string[] | null> {
   }
 }
 
-/** Disconnect one person. Already gone counts as done; false means try again. */
+/**
+ * Disconnect one person and end every pass they hold. LiveKit gives each guest
+ * a renewed pass as they join, so the cut-off is this second: without it a pass
+ * under a minute old would still open the door. A later invite makes a newer
+ * pass, which works. LiveKit Cloud only; elsewhere the guest sweep does it.
+ * Already gone counts as done; false means try again.
+ */
 export async function removeFromRoom(roomName: string, identity: string): Promise<boolean> {
   try {
-    await getRoomService().removeParticipant(roomName, identity);
+    await getRoomService().removeParticipant(roomName, identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000)) });
     return true;
   } catch (err: any) {
     if (notThere(err)) return true;
@@ -140,9 +146,12 @@ export async function removeFromRoom(roomName: string, identity: string): Promis
 const LAYOUT_PATH = '/egress';
 const LAYOUT_MARK = 'bwm-broadcast-layout';
 
+/** Whether new shows go out through our page. Only then can guests be seen. */
+export const layoutPageOn = () => env.BROADCAST_LAYOUT.trim().toLowerCase() === 'page';
+
 /** The page's address when it is up and ours; null means use the built-in grid. */
 export async function findLayoutPage(): Promise<string | null> {
-  if (env.BROADCAST_LAYOUT.trim().toLowerCase() === 'grid') return null;
+  if (!layoutPageOn()) return null;
   try {
     const page = new URL(LAYOUT_PATH, env.CLIENT_URL);
     // LiveKit's recorder opens it from outside, so a local address is no use.

@@ -5,7 +5,7 @@ import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
-import { generateGuestToken, isLivekitConfigured, showsGuests } from '../services/streaming/livekit';
+import { generateGuestToken, isLivekitConfigured, layoutPageOn, showsGuests } from '../services/streaming/livekit';
 import {
   buildCandidateList,
   manualSelect,
@@ -336,8 +336,9 @@ suiteRouter.get(
         where: { streamId: req.params.streamId },
         include: { invites: { where: { status: { in: ['PENDING', 'ACCEPTED'] } }, orderBy: { sentAt: 'asc' } } },
       });
-      // Tells the app this server puts guests in the show itself.
-      const guestsOnCamera = isLivekitConfigured();
+      // Tells the app this server puts guests in the show itself, so the host
+      // gets the button. Off while shows go out in the built-in grid.
+      const guestsOnCamera = isLivekitConfigured() && layoutPageOn();
       if (!suite) return res.json({ hasSuite: false, guestsOnCamera });
 
       const isOwner = !!req.user && !!(await prisma.stream.findFirst({

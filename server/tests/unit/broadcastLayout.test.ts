@@ -2,7 +2,7 @@ import { createRequire } from 'module';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../../src/config/env';
 import {
-  egressIsStuck, findLayoutPage, generatePublisherToken, peopleInRoom, removeFromRoom, showsGuests, startRtmpEgress,
+  egressIsStuck, findLayoutPage, generateGuestToken, generatePublisherToken, peopleInRoom, removeFromRoom, showsGuests, startRtmpEgress,
 } from '../../src/services/streaming/livekit';
 
 // The real SDK runs; only the network answers are made up.
@@ -46,8 +46,10 @@ describe('the layout page', () => {
 
   it('is not even asked for when switched off, or on a local address', async () => {
     answer = () => new Response('bwm-broadcast-layout');
-    env.BROADCAST_LAYOUT = ' Grid ';
-    expect(await findLayoutPage()).toBeNull();
+    for (const off of [' Grid ', 'grid', '', 'pgae']) {
+      env.BROADCAST_LAYOUT = off;
+      expect(await findLayoutPage()).toBeNull();
+    }
     env.BROADCAST_LAYOUT = 'page';
     env.CLIENT_URL = 'http://localhost:3000';
     expect(await findLayoutPage()).toBeNull();
@@ -89,6 +91,18 @@ describe('who is in the room', () => {
       { identity: 'EG_old', permission: { recorder: true, hidden: true } }, { identity: 'gone', state: 'DISCONNECTED' },
     ] });
     expect(await peopleInRoom('r')).toEqual(['maya', 'tom']);
+  });
+
+  it('taking someone off ends the passes they hold, and a new invite still works', async () => {
+    answer = () => json({});
+    const old = jwt.decode(await generateGuestToken('r', 'tom', 'Tom'));
+    vi.useFakeTimers({ now: Date.now() + 5000, toFake: ['Date'] });
+    try {
+      expect(await removeFromRoom('r', 'tom')).toBe(true);
+      const { revokeTokenTs } = asked[0].body;
+      expect(old.nbf).toBeLessThan(Number(revokeTokenTs)); // LiveKit refuses passes from before this
+      expect(jwt.decode(await generateGuestToken('r', 'tom', 'Tom')).nbf).toBeGreaterThanOrEqual(Number(revokeTokenTs));
+    } finally { vi.useRealTimers(); }
   });
 
   it('no room is nobody; no answer is unknown', async () => {

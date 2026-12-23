@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 const url = process.env.PAYMENTS_TEST_DATABASE_URL;
 const isLocal = !!url && /@(localhost|127\.0\.0\.1)[:/]/.test(url);
 if (isLocal) process.env.DATABASE_URL = url;
-Object.assign(process.env, { LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 'unit-test-secret-at-least-32-chars-long', LIVEKIT_WS_URL: 'wss://livekit.test' });
+Object.assign(process.env, { LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 'unit-test-secret-at-least-32-chars-long', LIVEKIT_WS_URL: 'wss://livekit.test', BROADCAST_LAYOUT: 'page' });
 
 // LiveKit itself is a stand-in: who is in which room, and what was asked of it.
 const lk = vi.hoisted(() => ({
@@ -99,6 +99,13 @@ describe.skipIf(!isLocal)('guests on camera (database)', async () => {
     await prisma.stream.update({ where: { id: show }, data: { livekitRoomName: show, livekitEgressId: 'eg_live' } });
     Object.assign(lk, { room: new Set([host]), removed: [], deleted: [], stopped: [], started: [], down: false, page: true, stuck: false });
     expect((await suite(host, 'open')).status).toBe(201);
+  });
+
+  it('offers the host guests only while shows go out through our page', async () => {
+    const offered = async () => (await (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/streams/${show}/suite/status`)).json() as any).guestsOnCamera;
+    expect(await offered()).toBe(true);
+    env.BROADCAST_LAYOUT = 'grid';
+    try { expect(await offered()).toBe(false); } finally { env.BROADCAST_LAYOUT = 'page'; }
   });
 
   describe('who gets a place', () => {
