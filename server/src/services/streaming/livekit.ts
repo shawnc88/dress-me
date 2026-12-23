@@ -316,15 +316,46 @@ export async function createCallRoom(roomName: string): Promise<void> {
   await getRoomService().createRoom({ name: roomName, emptyTimeout: 60, maxParticipants: 2 });
 }
 
-/** Token for one side of a call: publish and subscribe, this room only. */
-export async function generateCallToken(roomName: string, identity: string, name: string): Promise<string> {
+/**
+ * Token for one side of a call: publish and subscribe, this room only. Without
+ * `camera` LiveKit itself takes nothing from them but the microphone.
+ */
+export async function generateCallToken(roomName: string, identity: string, name: string, camera = true): Promise<string> {
   const token = new AccessToken(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
     identity,
     name,
     ttl: 4 * 60 * 60,
   });
-  token.addGrant({ room: roomName, roomJoin: true, canPublish: true, canPublishData: true, canSubscribe: true });
+  token.addGrant({
+    room: roomName, roomJoin: true, canPublish: true, canPublishData: true, canSubscribe: true,
+    ...(camera ? {} : { canPublishSources: [TrackSource.MICROPHONE] }),
+  });
   return token.toJwt();
+}
+
+/** Is anything but sound being sent in this call? Null when LiveKit could not say. */
+export async function callHasCamera(roomName: string): Promise<boolean | null> {
+  try {
+    const people = await getRoomService().listParticipants(roomName);
+    return people.some((p) => p.tracks.some((t) => t.type === TrackType.VIDEO));
+  } catch (err: any) {
+    if (notThere(err)) return false;
+    logger.warn(`LiveKit room "${roomName}": could not look for a camera: ${err?.message || err}`);
+    return null;
+  }
+}
+
+/** From now on, only the microphone from someone who is in a call. False when it did not take. */
+export async function allowMicOnly(roomName: string, identity: string): Promise<boolean> {
+  try {
+    await getRoomService().updateParticipant(roomName, identity, {
+      permission: { canPublish: true, canPublishData: true, canSubscribe: true, canPublishSources: [TrackSource.MICROPHONE] },
+    });
+    return true;
+  } catch (err: any) {
+    logger.warn(`LiveKit room "${roomName}": could not keep the camera of ${identity} off: ${err?.message || err}`);
+    return false;
+  }
 }
 
 /** How many people are in the room right now. A missing room counts as zero. */

@@ -10,7 +10,7 @@ import type { AddressInfo } from 'net';
 const h = vi.hoisted(() => {
   const db: Record<string, any[]> = {
     user: [], creatorProfile: [], stream: [], userBlock: [], viewerSession: [],
-    streamRsvp: [], chatMessage: [], fanSubscription: [], fanSubGrant: [], gift: [], streamLike: [],
+    streamRsvp: [], chatMessage: [], fanSubscription: [], fanSubGrant: [], gift: [], streamLike: [], ageCheck: [],
   };
   const link = (table: string, row: any) => {
     if (!row) return row;
@@ -146,6 +146,7 @@ beforeEach(() => {
   ] as const) {
     user(id, extra);
     h.db.creatorProfile.push({ id: `c_${id}`, userId: id, totalEarnings: 5 });
+    h.db.ageCheck.push({ userId: id, birthDate: new Date('1990-05-01'), timeZone: null });
     const show = (kind: string, extra: object) => h.db.stream.push({
       id: `${id}_${kind}`, creatorId: `c_${id}`, title: kind, streamType: 'PUBLIC', viewerCount: 0, peakViewers: 0,
       muxStreamKey: 'SECRET', replayUrl: null, scheduledFor: null, startedAt: null, endedAt: null, ...extra,

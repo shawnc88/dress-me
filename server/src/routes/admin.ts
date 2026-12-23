@@ -6,6 +6,9 @@ import { AppError } from '../middleware/error';
 import { invalidateHiddenCreators } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { openPayoutReview } from '../services/paymentLedger';
+import { ageStatuses } from '../services/ageCheck';
+import { correctBirthDate } from '../services/birthDate';
+import { readBirthDate } from './age';
 
 export const adminRouter = Router();
 
@@ -169,9 +172,15 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
 
     const hasMore = users.length > limit;
     const items = hasMore ? users.slice(0, limit) : users;
+    // Owners only, and only the status: the date itself is never sent anywhere.
+    const ages = req.user!.role === 'ADMIN' ? await ageStatuses(items.map((u) => u.id)) : null;
 
     res.json({
-      users: items.map(({ creatorProfile, ...u }) => ({ ...u, liveStreamId: creatorProfile?.streams[0]?.id ?? null })),
+      users: items.map(({ creatorProfile, ...u }) => ({
+        ...u,
+        liveStreamId: creatorProfile?.streams[0]?.id ?? null,
+        ...(ages ? { ageStatus: ages.get(u.id) } : {}),
+      })),
       nextCursor: hasMore ? items[items.length - 1].id : null,
     });
   } catch (err) {
@@ -200,6 +209,16 @@ adminRouter.patch('/users/:id', async (req: Request, res: Response, next: NextFu
     invalidateHiddenCreators();
 
     res.json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/admin/users/:id/birth-date — put a wrong birth date right (owners only)
+adminRouter.put('/users/:id/birth-date', requireRole('ADMIN'), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { year, month, day } = readBirthDate(req.body);
+    res.json({ ageStatus: await correctBirthDate(req.params.id, { year, month, day }, req.user!.userId) });
   } catch (err) {
     next(err);
   }
@@ -317,6 +336,7 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
         ];
 
     await prisma.$transaction([
+      prisma.ageCheck.deleteMany({ where: { userId } }),
       prisma.postComment.deleteMany({ where: { userId } }),
       prisma.postLike.deleteMany({ where: { userId } }),
       prisma.post.deleteMany({ where: { userId } }),

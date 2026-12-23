@@ -10,6 +10,7 @@ import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
 import { liveAlertData, SAME_LIVE_MS } from '../services/liveAlerts';
+import { admitShow, wasTurnedAway } from '../services/birthDate';
 
 export const muxWebhookRouter = Router();
 
@@ -92,6 +93,10 @@ async function processEvent(event: any) {
       // Broadcast has started — update stream status to LIVE
       const muxStreamId = data?.id;
       if (muxStreamId) {
+        // First, before anything is written: a show that is turned away keeps
+        // its old end, is never live and alerts nobody.
+        const admitted = await admitShow(muxStreamId, data.active_asset_id);
+        if (admitted === 'away') break;
         // Back within the half hour is the same live going on: it has not
         // ended. Left in place, that old end would make a later message about
         // this live look like a new one.
@@ -103,9 +108,14 @@ async function processEvent(event: any) {
           where: { muxStreamId },
           data: {
             status: 'LIVE',
-            startedAt: new Date(),
+            ...(admitted === 'start' ? { startedAt: new Date() } : {}),
           },
         });
+
+        // They may have said they are under 18 while this was being written, too
+        // late for their answer to find a live show. This ends it, and keeps its
+        // recording back.
+        if ((await admitShow(muxStreamId, data.active_asset_id)) === 'away') break;
 
         // Mark creator as live
         const stream = await prisma.stream.findFirst({
@@ -205,6 +215,7 @@ async function processEvent(event: any) {
       const liveStreamId = data?.live_stream_id;
 
       if (liveStreamId && playbackId) {
+        if (await wasTurnedAway(liveStreamId, assetId)) break;
         // Only set replay URL + archive for streams that are ENDED (not LIVE)
         const updated = await prisma.stream.updateMany({
           where: { muxStreamId: liveStreamId, status: 'ENDED' },

@@ -1,0 +1,212 @@
+import { prisma } from '../utils/prisma';
+import { AppError } from '../middleware/error';
+import { logger } from '../utils/logger';
+import { isPossibleBirthDate, isTimeZone, todayIn, type CalendarDate } from '../utils/age';
+import { ageStatus, ageStatuses, type AgeStatus } from './ageCheck';
+import { alertOwners } from './ownerAlerts';
+import { endShow, stopOutput } from './endShow';
+import { createNotification } from './notifications';
+import { rollRecurringShow } from './recurrence';
+import { removeGuest } from './suite/guests';
+import { stopVideoCalls } from '../routes/calls';
+import { enableMuxStream, isMuxConfigured } from './streaming/mux';
+
+// Saving and correcting a birth date, and what follows from it. The date is
+// private: never put it, or an error that quotes it, in a log or a message.
+
+function checked(date: CalendarDate, timeZone: string | null): Date {
+  if (!isPossibleBirthDate(date, todayIn(timeZone))) {
+    throw new AppError(400, "That date doesn't look right. Check it and try again.").withCode('BIRTH_DATE_INVALID');
+  }
+  return new Date(Date.UTC(date.year, date.month - 1, date.day));
+}
+
+/** Prisma quotes the values it was given in some errors, so none of them get out. */
+const notSaved = () => new AppError(503, "That didn't save. Try again in a moment.");
+
+/** Someone's own answer. The first one counts; answering again changes nothing. */
+export async function giveBirthDate(userId: string, date: CalendarDate, zone?: string): Promise<AgeStatus> {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { username: true, displayName: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) throw new AppError(404, 'Account not found');
+
+  const before = await ageStatus(userId);
+  if (before !== 'not_given') return before;
+
+  const timeZone = isTimeZone(zone) ? zone : null;
+  const birthDate = checked(date, timeZone);
+  const { count } = await prisma.ageCheck
+    .createMany({ data: [{ userId, birthDate, timeZone }], skipDuplicates: true })
+    .catch(() => { throw notSaved(); });
+  const status = await ageStatus(userId);
+  if (!count) return status; // two taps at once: the other one was first
+
+  await apply(userId, status);
+  if (status === 'under_18') {
+    void alertOwners({
+      type: 'owner_age',
+      title: `${user.displayName} says they are under 18`,
+      body: `@${user.username} can't go live or get gifts. The rest of their account works as before. If it was a mistake, you can correct it under Users.`,
+      path: `/admin/users?search=${encodeURIComponent(user.username)}`,
+      action: 'Open Users',
+      aboutUserId: userId,
+    });
+  }
+  return status;
+}
+
+/** An owner puts a wrong date right. */
+export async function correctBirthDate(userId: string, date: CalendarDate, ownerId: string): Promise<AgeStatus> {
+  const [user, row] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { deletedAt: true } }),
+    prisma.ageCheck.findUnique({ where: { userId }, select: { timeZone: true, createdAt: true } }),
+  ]);
+  if (!user || user.deletedAt) throw new AppError(404, 'User not found');
+  const before = await ageStatus(userId);
+  const data = { birthDate: checked(date, row?.timeZone ?? null), correctedById: ownerId, correctedAt: new Date() };
+  await prisma.ageCheck
+    .upsert({ where: { userId }, create: { userId, ...data }, update: data })
+    .catch(() => { throw notSaved(); });
+  const status = await ageStatus(userId);
+  logger.info(`Birth date of ${userId} corrected by owner ${ownerId}`);
+  await apply(userId, status);
+  if (row && before === 'under_18' && status === 'adult') await rollSkippedShows(userId, row.createdAt);
+  return status;
+}
+
+/** Weekly shows that ended while their creator counted as under 18 got no next date. Give them one now. */
+async function rollSkippedShows(userId: string, since: Date): Promise<void> {
+  const ended = await prisma.stream.findMany({
+    where: { creator: { userId }, recurrenceRule: 'weekly', status: { in: ['ENDED', 'ARCHIVED'] }, endedAt: { gte: since } },
+    select: { id: true },
+    orderBy: { endedAt: 'desc' },
+  });
+  for (const { id } of ended) await rollRecurringShow(id); // one at a time: it skips a show that already has a next date
+}
+
+async function apply(userId: string, status: AgeStatus): Promise<void> {
+  // The answer is saved; what follows must not turn it into an error.
+  const work = status === 'adult'
+    ? [openShows(userId)]
+    : [takeOffAir(userId), stopVideoCalls(userId)];
+  // An old "add your birth date" notice must not ask someone who has answered.
+  const notices = prisma.notification.deleteMany({ where: { userId, type: 'age_needed' } });
+  // Each on its own: one that fails must not hide or cut short another.
+  for (const done of await Promise.allSettled([...work, notices])) {
+    if (done.status === 'rejected') logger.error(`After age check of ${userId}: ${done.reason?.message || done.reason}`);
+  }
+}
+
+/**
+ * Let Mux take pictures again for shows that were turned away. One that can't be
+ * opened now stays on the list, and is tried again when its creator starts it.
+ */
+export async function openShows(userId: string): Promise<void> {
+  if (!isMuxConfigured()) return;
+  const held = await prisma.heldShow.findMany({ where: { userId, closed: true }, select: { streamId: true } });
+  for (const { streamId } of held) {
+    try {
+      const show = await prisma.stream.findUnique({ where: { id: streamId }, select: { muxStreamId: true } });
+      if (show?.muxStreamId) await enableMuxStream(show.muxStreamId);
+      await prisma.heldShow.updateMany({ where: { streamId }, data: { closed: false } });
+    } catch (err: any) {
+      logger.error(`Stream ${streamId}: Mux not turned back on: ${err?.message || err}`);
+    }
+  }
+}
+
+/** Every few minutes: people who turned 18, and keys Mux would not open the first time. */
+export async function openAllowedShows(): Promise<void> {
+  const held = await prisma.heldShow.findMany({ where: { closed: true }, distinct: ['userId'], select: { userId: true } });
+  const ages = await ageStatuses(held.map((h) => h.userId));
+  for (const { userId } of held) if (ages.get(userId) === 'adult') await openShows(userId);
+}
+
+async function takeOffAir(userId: string): Promise<void> {
+  const [shows, places] = await Promise.all([
+    prisma.stream.findMany({
+      where: { creator: { userId }, OR: [{ status: 'LIVE' }, { status: 'SCHEDULED', livekitEgressId: { not: null } }] },
+    }),
+    prisma.suiteInvite.findMany({
+      where: { userId, status: { in: ['PENDING', 'ACCEPTED'] }, suite: { status: { not: 'ENDED' } } },
+      select: { suite: { select: { streamId: true } } },
+    }),
+  ]);
+  await Promise.all([
+    ...shows.map((s) => (s.status === 'LIVE' ? endShow(s) : hold(s, userId))),
+    ...places.map((p) => removeGuest(p.suite.streamId, userId)),
+  ]);
+}
+
+type Held = Parameters<typeof stopOutput>[0];
+
+/** Put on record that this picture was turned away, so its recording is never published. */
+async function noteTurnedAway(streamId: string, userId: string, assetId?: string): Promise<void> {
+  await prisma.heldShow.upsert({
+    where: { streamId },
+    create: { streamId, userId, assetIds: assetId ? [assetId] : [] },
+    update: { closed: true, ...(assetId ? { assetIds: { push: assetId } } : {}) },
+  });
+}
+
+/** Stop what is going out but keep the show booked. */
+async function hold(show: Held, userId: string, assetId?: string): Promise<void> {
+  await noteTurnedAway(show.id, userId, assetId);
+  await stopOutput(show);
+  await prisma.stream.update({ where: { id: show.id }, data: { livekitEgressId: null } });
+}
+
+/** An interrupted live may come back this long after it dropped. */
+const DROPPED_MS = 10 * 60 * 1000;
+/** No live runs longer than this: after it, coming back is a new start. */
+const LONGEST_SHOW_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * A picture has reached Mux. May its creator be on air?
+ *   start  yes
+ *   same   yes, as the same live as before: its start time stays, so it can't be stretched for ever
+ *   away   no: it has been turned away and must not be marked live
+ * Streaming software only needs a stream key, so this is the one check every way in has to pass.
+ */
+export async function admitShow(muxStreamId: string, assetId?: string): Promise<'start' | 'same' | 'away'> {
+  const show = await prisma.stream.findFirst({ where: { muxStreamId }, include: { creator: { select: { userId: true } } } });
+  if (!show) return 'start';
+  const { userId } = show.creator;
+  const status = await ageStatus(userId);
+  if (status === 'adult') return 'start';
+  // A live from before this check existed carries on, dropped connection included.
+  // It is ARCHIVED instead of ENDED once its recording is ready.
+  const dropped = ['ENDED', 'ARCHIVED'].includes(show.status) && !!show.startedAt && !!show.endedAt
+    && Date.now() - show.endedAt.getTime() < DROPPED_MS && Date.now() - show.startedAt.getTime() < LONGEST_SHOW_MS;
+  if (status === 'not_given' && (show.status === 'LIVE' || dropped)) return show.startedAt ? 'same' : 'start';
+
+  logger.info(`Stream ${show.id}: turned away, age check is ${status}`);
+  if (show.status === 'LIVE') {
+    await noteTurnedAway(show.id, userId, assetId); // first: the recording can be ready while the show is ending
+    await endShow(show);
+    // Ending a show gives up its hold. Without a name for the recording, the hold is all that keeps it back.
+    if (!assetId) await noteTurnedAway(show.id, userId);
+  } else await hold(show, userId, assetId);
+  if (status === 'not_given') {
+    await createNotification({
+      userId,
+      type: 'age_needed',
+      title: "Your show didn't start",
+      body: 'Tap to add your birth date, then start again. If nothing opens, reopen the app soon.',
+      data: { url: '/dashboard/go-live?birthday=1' },
+      url: '/dashboard/go-live?birthday=1',
+    }).catch(() => {});
+  }
+  return 'away';
+}
+
+/** True when a recording is the few seconds before a show was turned away, not the show. */
+export async function wasTurnedAway(muxStreamId: string, assetId: string): Promise<boolean> {
+  const show = await prisma.stream.findFirst({ where: { muxStreamId }, select: { id: true } });
+  const held = show && (await prisma.heldShow.findUnique({ where: { streamId: show.id } }));
+  if (!held) return false;
+  // Mux names the recording as the picture arrives. If it didn't, nothing is published while the key is closed.
+  return held.assetIds.length ? held.assetIds.includes(assetId) : held.closed;
+}

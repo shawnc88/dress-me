@@ -62,6 +62,13 @@ async function main() {
     },
   });
 
+  // So the demo creator can go live without being asked
+  await prisma.ageCheck.upsert({
+    where: { userId: creator.id },
+    update: {},
+    create: { userId: creator.id, birthDate: new Date('1990-05-01') },
+  });
+
   // Create demo viewer
   const viewerPw = randomPassword();
   const viewerHash = await bcrypt.hash(viewerPw, 12);

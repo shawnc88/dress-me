@@ -54,6 +54,7 @@ vi.mock('../../src/utils/prisma', () => {
       findMany: vi.fn(async () => []),
     },
     chatMessage: { create: h.chatCreate },
+    ageCheck: { findMany: vi.fn(async () => []) }, // no birth date given: gifts work as before
     reel: { findMany: vi.fn(async () => []) },
     payoutRequest: { findFirst: vi.fn(async () => null), create: vi.fn(), findMany: vi.fn(async () => []) },
     threadPurchase: { create: vi.fn(), findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },

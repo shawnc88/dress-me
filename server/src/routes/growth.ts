@@ -1,3 +1,4 @@
+import { under18UserIds } from '../services/ageCheck';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
@@ -195,6 +196,7 @@ growthRouter.get('/discovery', optionalAuth, async (req: Request, res: Response,
   try {
     const now = new Date();
     const blocked = [...(await getBlockedCreatorIds(req.user?.userId))];
+    const notSuggested = { notIn: await under18UserIds() };
     const listed = { hiddenFromPublic: false, avatarUrl: { not: null }, username: { not: { startsWith: 'deleted_' } } };
 
     // Clean up expired boosts
@@ -210,7 +212,7 @@ growthRouter.get('/discovery', optionalAuth, async (req: Request, res: Response,
 
     const risingCreators = risingCreatorIds.length > 0
       ? await prisma.creatorProfile.findMany({
-          where: { id: { in: risingCreatorIds, notIn: blocked }, user: listed },
+          where: { id: { in: risingCreatorIds, notIn: blocked }, userId: notSuggested, user: listed },
           select: publicCreatorSelect,
         })
       : [];
@@ -229,7 +231,7 @@ growthRouter.get('/discovery', optionalAuth, async (req: Request, res: Response,
       ? await prisma.creatorProfile.findMany({
           where: {
             id: { in: trendingFollows.map((f) => f.creatorId), notIn: blocked },
-            user: listed,
+            userId: notSuggested, user: listed,
           },
           select: publicCreatorSelect,
         })
@@ -241,7 +243,7 @@ growthRouter.get('/discovery', optionalAuth, async (req: Request, res: Response,
       where: {
         createdAt: { gte: twoWeeksAgo },
         id: { notIn: blocked },
-        user: listed,
+        userId: notSuggested, user: listed,
       },
       select: publicCreatorSelect,
       orderBy: { createdAt: 'desc' },

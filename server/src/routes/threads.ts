@@ -36,6 +36,7 @@ import {
 import { getViewerFlair } from '../services/viewerFlair';
 import { sendModerationAlert } from '../services/email';
 import { OFFLIVE_HOLD_DAYS, isPlus, scoreMultiplierFor } from '../services/plus';
+import { mayGetGifts } from '../services/ageCheck';
 // The iOS gift rail is a CONSUMABLE verified through the coin path below.
 import {
   APPLE_PLUS_GIFT_PRODUCT,
@@ -451,6 +452,10 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
       throw new AppError(400, 'This creator can\u2019t receive gifts yet.').withCode('CREATOR_NOT_READY');
     }
 
+    const notReady = () => new AppError(400, 'This creator can\u2019t receive gifts yet.').withCode('CREATOR_NOT_READY');
+    // The same words as above: the sender is never told why.
+    if (!(await mayGetGifts(creator.userId))) throw notReady();
+
     // Double Impact: 2 only when the sender is Plus AND the creator's window
     // is live. SCORE only — `threads` (the payout number) is never doubled.
     const scoreMultiplier = await scoreMultiplierFor(senderId, creator);
@@ -469,6 +474,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
     const sent = await serializable(async (tx) => {
       // The same attempt may have gone through since the check above.
       if (attemptId && (await giftForAttempt(tx, senderId, attemptId, want))) return null;
+      if (!(await mayGetGifts(creator.userId, tx))) throw notReady(); // answered since the check above
       if (testCoins) await lockKey(tx, buyerLock(senderId));
       const user = await tx.user.findUnique({
         where: { id: senderId },

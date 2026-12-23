@@ -1,3 +1,4 @@
+import { under18UserIds } from '../ageCheck';
 import { prisma } from '../../utils/prisma';
 import { getBlockedCreatorIds } from '../../utils/moderation';
 
@@ -38,6 +39,7 @@ export async function generateFeed(userId: string | null): Promise<FeedResult> {
   const creators = await prisma.creatorProfile.findMany({
     where: {
       id: { notIn: [...(await getBlockedCreatorIds(userId))] },
+      userId: { notIn: await under18UserIds() },
       user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } },
     },
     include: {

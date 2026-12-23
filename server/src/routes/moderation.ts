@@ -164,6 +164,7 @@ moderationRouter.delete('/account', authenticate, async (req: Request, res: Resp
         threadBalance: 0,
       },
     });
+    await prisma.ageCheck.deleteMany({ where: { userId } }); // the birth date goes too
 
     if (creator) {
       await prisma.creatorProfile.update({

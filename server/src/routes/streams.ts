@@ -3,11 +3,13 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
-import { createMuxLiveStream, completeMuxStream, disableMuxStream, getMuxStreamStatus, isMuxConfigured, type LatencyMode } from '../services/streaming/mux';
-import { deleteRoom, egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, startRtmpEgress, stopEgress, verifyPublisherTracks } from '../services/streaming/livekit';
+import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, type LatencyMode } from '../services/streaming/mux';
+import { egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, startRtmpEgress, stopEgress, verifyPublisherTracks } from '../services/streaming/livekit';
 import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
-import { rollRecurringShow } from '../services/recurrence';
+import { assertMayBeOnAir } from '../services/ageCheck';
+import { openShows } from '../services/birthDate';
+import { endShow } from '../services/endShow';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
@@ -424,6 +426,8 @@ streamRouter.post(
         where: { userId: req.user!.userId },
       });
       if (!creator) throw new AppError(403, 'Creator profile required');
+      // Now or booked for later, this hands out a key that can go on air.
+      await assertMayBeOnAir(req.user!.userId);
 
       if (!isMuxConfigured()) {
         throw new AppError(503, 'Mux is not configured — streaming unavailable');
@@ -499,8 +503,12 @@ streamRouter.post(
         throw new AppError(403, 'Not your stream');
       }
 
+      await assertMayBeOnAir(req.user!.userId, { already: existing.status === 'LIVE' });
+
       // Asked again after the first answer was lost: it is on air, leave it there.
       if (existing.status === 'LIVE') return res.json({ stream: existing });
+
+      await openShows(req.user!.userId); // its key may still be closed from before they were 18
 
       const sid = req.params.id;
       // A booked show can be renamed as it starts.
@@ -592,35 +600,7 @@ streamRouter.post(
         return res.json({ stream: existing, alreadyEnded: true });
       }
 
-      // End Mux stream: complete (adds EXT-X-ENDLIST) then disable
-      if (existing.muxStreamId && isMuxConfigured()) {
-        await completeMuxStream(existing.muxStreamId).catch(() => {});
-        await disableMuxStream(existing.muxStreamId).catch(() => {});
-      }
-
-      // Stop LiveKit egress and clean up room. Closing it disconnects any guests.
-      await closeSuite(existing.id, { disconnect: false }).catch((err) => logger.warn(`Stream ${existing.id}: suite not closed: ${err?.message || err}`));
-      if (existing.livekitEgressId && isLivekitConfigured()) {
-        await stopEgress(existing.livekitEgressId).catch(() => {});
-      }
-      if (existing.livekitRoomName && isLivekitConfigured()) {
-        await deleteRoom(existing.livekitRoomName).catch(() => {});
-      }
-
-      const stream = await prisma.stream.update({
-        where: { id: req.params.id },
-        data: { status: 'ENDED', endedAt: new Date() },
-      });
-
-      await prisma.creatorProfile.update({
-        where: { userId: req.user!.userId },
-        data: { isLive: false },
-      });
-
-      // Standing weekly show → schedule next week's instance, RSVPs carried
-      rollRecurringShow(stream.id).catch(() => {});
-
-      logger.info(`Stream ${req.params.id}: ended`);
+      const stream = await endShow(existing);
       res.json({ stream });
     } catch (err) {
       next(err);

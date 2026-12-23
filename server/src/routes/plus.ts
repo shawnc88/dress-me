@@ -27,6 +27,7 @@ import {
 import { issueAppleToken } from '../services/appleEvents';
 import { assertNotPayingOnStripe, createPlusCheckout } from '../services/plusCheckout';
 import { getBlockedUserIds } from '../utils/moderation';
+import { mayGetGifts } from '../services/ageCheck';
 
 export const plusRouter = Router();
 
@@ -321,7 +322,7 @@ plusRouter.post('/gift', authenticate, async (req: Request, res: Response, next:
       // A blocked relation in either direction kills the gift before money
       // moves — a gift is a message, and blocks mean no messages.
       const blocked = await getBlockedUserIds(granterId);
-      if (blocked.has(body.recipientUserId)) {
+      if (blocked.has(body.recipientUserId) || !(await mayGetGifts(body.recipientUserId))) {
         throw new AppError(403, 'You can’t gift this person.').withCode('BLOCKED');
       }
     }
