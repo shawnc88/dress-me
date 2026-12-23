@@ -8,6 +8,7 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { assertAppleTransactionAllowed, verifyAppleTransaction } from '../services/appleIap';
 import { creditCoinPurchase } from '../services/coinPurchases';
+import { heldThreadsFor } from '../services/creatorMoney';
 import {
   applePaymentKey,
   buyerLock,
@@ -75,29 +76,6 @@ const THREAD_PACKAGES: CoinPackage[] = [
 // Legacy alias for backward compatibility with checkout endpoint
 const LEGACY_PACKAGE_MAP: Record<string, CoinPackage> = {};
 THREAD_PACKAGES.forEach(p => { LEGACY_PACKAGE_MAP[p.id] = p; });
-
-/** Threads a creator has received but can't withdraw yet (gift hold). */
-async function heldThreadsFor(
-  creatorId: string,
-  client: { gift: { aggregate: Function; findFirst: Function } } = prisma as any,
-): Promise<{ heldThreads: number; nextClearAt: string | null }> {
-  const now = new Date();
-  const [agg, next] = await Promise.all([
-    client.gift.aggregate({
-      where: { creatorId, holdUntil: { gt: now } },
-      _sum: { threads: true },
-    }),
-    client.gift.findFirst({
-      where: { creatorId, holdUntil: { gt: now } },
-      orderBy: { holdUntil: 'asc' },
-      select: { holdUntil: true },
-    }),
-  ]);
-  return {
-    heldThreads: agg._sum.threads || 0,
-    nextClearAt: next?.holdUntil ? next.holdUntil.toISOString() : null,
-  };
-}
 
 // Get thread packages
 threadRouter.get('/packages', (_req: Request, res: Response) => {

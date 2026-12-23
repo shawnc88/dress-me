@@ -1,5 +1,6 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
+import { countGifts, foldGiftRows } from './giftCounts';
 
 /**
  * Earnings Moment Engine
@@ -107,14 +108,13 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
   // ─── Earnings timeline (3-minute windows) ──────────────────
 
   const WINDOW_MS = 3 * 60 * 1000; // 3 minutes
-  const windows: Map<number, { threads: number; count: number; gifts: typeof gifts }> = new Map();
+  const windows: Map<number, { threads: number; gifts: typeof gifts }> = new Map();
 
   for (const gift of gifts) {
     const minuteMark = Math.floor((gift.createdAt.getTime() - streamStart) / WINDOW_MS);
-    if (!windows.has(minuteMark)) windows.set(minuteMark, { threads: 0, count: 0, gifts: [] });
+    if (!windows.has(minuteMark)) windows.set(minuteMark, { threads: 0, gifts: [] });
     const w = windows.get(minuteMark)!;
     w.threads += gift.threads;
-    w.count += 1;
     w.gifts.push(gift);
   }
 
@@ -135,7 +135,7 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
       minuteMark: windowIdx * 3,
       threads: data.threads,
       usd: (data.threads / 210).toFixed(2),
-      giftCount: data.count,
+      giftCount: countGifts(data.gifts),
       topGiftType,
     };
 
@@ -160,7 +160,7 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
     }
     const s = supporterMap.get(key)!;
     s.threads += gift.threads;
-    s.count += 1;
+    s.count += gift.poolId ? 1 : gift.quantity; // their share of a club gift is one
     s.types[gift.giftType] = (s.types[gift.giftType] || 0) + 1;
   }
 
@@ -179,15 +179,7 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
 
   // ─── Gift type breakdown ───────────────────────────────────
 
-  const typeMap: Record<string, { count: number; threads: number }> = {};
-  for (const gift of gifts) {
-    if (!typeMap[gift.giftType]) typeMap[gift.giftType] = { count: 0, threads: 0 };
-    typeMap[gift.giftType].count += 1;
-    typeMap[gift.giftType].threads += gift.threads;
-  }
-  const giftTypeBreakdown = Object.entries(typeMap)
-    .map(([type, data]) => ({ type, ...data }))
-    .sort((a, b) => b.threads - a.threads);
+  const giftTypeBreakdown = foldGiftRows(gifts);
 
   // ─── Strategy detection ────────────────────────────────────
 
@@ -199,7 +191,7 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
     duration,
     totalThreads,
     totalUsd,
-    totalGifts: gifts.length,
+    totalGifts: countGifts(gifts),
     peakMoment,
     earningsTimeline,
     topSupporters,

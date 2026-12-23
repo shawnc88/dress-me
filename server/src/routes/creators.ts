@@ -10,8 +10,9 @@ import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
-import { getDoubleImpactWindow } from '../services/plus';
-import { threadsToCents } from '../utils/revenue';
+import { OFFLIVE_HOLD_DAYS, getDoubleImpactWindow } from '../services/plus';
+import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue';
+import { giftCountsByStream, giftCountsByType } from '../services/giftCounts';
 import rateLimit from 'express-rate-limit';
 
 export const creatorRouter = Router();
@@ -221,6 +222,47 @@ creatorRouter.get('/me', authenticate, async (req: Request, res: Response, next:
   }
 });
 
+// GET /api/creators/me/gift-table: every gift the caller was sent, which of them
+// are still on hold, and the money they add up to. The creator comes from the
+// token only. Read in one snapshot, with one `now`, so the parts belong together.
+creatorRouter.get('/me/gift-table', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const body = await prisma.$transaction(async (tx) => {
+      const creator = await tx.creatorProfile.findUnique({
+        where: { userId: req.user!.userId },
+        select: { id: true, threadBalance: true },
+      });
+      if (!creator) throw new AppError(403, 'Creator profile required');
+      const mine = { creatorId: creator.id };
+      const onHold = { ...mine, holdUntil: { gt: new Date() } };
+      const received = await giftCountsByType(mine, tx);
+      const held = await giftCountsByType(onHold, tx);
+      const next = await tx.gift.findFirst({ where: onHold, orderBy: { holdUntil: 'asc' }, select: { holdUntil: true } });
+      const payouts = await tx.payoutRequest.groupBy({ by: ['status'], where: mine, _sum: { threads: true, amountCents: true } });
+      const of = (status: string) => payouts.find((p) => p.status === status)?._sum;
+      const sum = (list: { threads: number }[]) => list.reduce((n, g) => n + g.threads, 0);
+      return {
+        received,
+        held,
+        money: {
+          balance: creator.threadBalance,
+          heldThreads: sum(held),
+          nextClearAt: next?.holdUntil?.toISOString() ?? null,
+          holdDays: Math.max(env.LIVE_HOLD_DAYS, OFFLIVE_HOLD_DAYS),
+          payoutRate: CREATOR_PAYOUT_RATE,
+          receivedThreads: sum(received),
+          pendingThreads: of('PENDING')?.threads ?? 0,
+          paidThreads: of('PAID')?.threads ?? 0,
+          paidOutCents: of('PAID')?.amountCents ?? 0,
+        },
+      };
+    }, { isolationLevel: 'RepeatableRead' });
+    res.set('Cache-Control', 'private, no-store').json(body);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Get creator dashboard stats
 creatorRouter.get('/dashboard', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -297,28 +339,10 @@ creatorRouter.get('/analytics', authenticate, async (req: Request, res: Response
     const periodStreams = allStreams.filter((s) => s.createdAt >= sinceDate);
 
     // Gift earnings breakdown (per stream, in period)
-    const giftsByStream = await prisma.gift.groupBy({
-      by: ['streamId'],
-      where: {
-        stream: { creatorId: creator.id },
-        createdAt: { gte: sinceDate },
-      },
-      _sum: { threads: true },
-      _count: true,
-    });
-    const giftMap = new Map(giftsByStream.map((g) => [g.streamId, { threads: g._sum.threads || 0, count: g._count }]));
+    const giftMap = await giftCountsByStream({ stream: { creatorId: creator.id }, createdAt: { gte: sinceDate } });
 
-    // Gift earnings by type
-    const giftsByType = await prisma.gift.groupBy({
-      by: ['giftType'],
-      where: {
-        creatorId: creator.id, // includes off-live gifts
-        createdAt: { gte: sinceDate },
-      },
-      _sum: { threads: true },
-      _count: true,
-      orderBy: { _sum: { threads: 'desc' } },
-    });
+    // Gift earnings by type (includes off-live gifts)
+    const giftsByType = await giftCountsByType({ creatorId: creator.id, createdAt: { gte: sinceDate } });
 
     // Daily viewer data (for trend chart)
     const dailyStreams = await prisma.stream.findMany({
@@ -346,7 +370,8 @@ creatorRouter.get('/analytics', authenticate, async (req: Request, res: Response
     // Totals
     const totalViewers = allStreams.reduce((sum, s) => sum + s.peakViewers, 0);
     const totalChatMessages = allStreams.reduce((sum, s) => sum + s._count.chatMessages, 0);
-    const totalGifts = allStreams.reduce((sum, s) => sum + s._count.gifts, 0);
+    const everyShow = await giftCountsByStream({ stream: { creatorId: creator.id } });
+    const totalGifts = [...everyShow.values()].reduce((sum, g) => sum + g.count, 0);
 
     // Average stream duration (minutes) for ended streams
     const endedStreams = allStreams.filter((s) => s.startedAt && s.endedAt);
@@ -391,11 +416,7 @@ creatorRouter.get('/analytics', authenticate, async (req: Request, res: Response
         avgDurationMin,
       },
       viewerTrend,
-      giftsByType: giftsByType.map((g) => ({
-        type: g.giftType,
-        threads: g._sum.threads || 0,
-        count: g._count,
-      })),
+      giftsByType,
       topStreams,
       recentStreams,
     });
@@ -484,13 +505,7 @@ creatorRouter.get('/:username/gift-wall', optionalAuth, async (req: Request, res
         where: { creatorId, createdAt: { gte: weekAgo } },
         select: { senderId: true, threads: true, scoreMultiplier: true },
       }),
-      prisma.gift.groupBy({
-        by: ['giftType'],
-        where: { creatorId, createdAt: { gte: weekAgo } },
-        _count: true,
-        orderBy: { _count: { giftType: 'desc' } },
-        take: 5,
-      }),
+      giftCountsByType({ creatorId, createdAt: { gte: weekAgo } }),
       prisma.stream.findFirst({
         where: { creatorId, status: 'LIVE' },
         select: { id: true, title: true },
@@ -537,7 +552,7 @@ creatorRouter.get('/:username/gift-wall', optionalAuth, async (req: Request, res
         cents: threadsToCents(weekThreads),
         fans: new Set(weekGifts.map((g) => g.senderId)).size,
       },
-      topGifts: topTypes.map((t) => ({ giftType: t.giftType, count: t._count })),
+      topGifts: [...topTypes].sort((a, b) => b.count - a.count).slice(0, 5).map((t) => ({ giftType: t.type, count: t.count })),
       topGifters: ranked
         .map(([id, row]) => {
           const u = gifterMap.get(id);

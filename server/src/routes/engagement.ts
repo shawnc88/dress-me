@@ -5,6 +5,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { getSubscriptionBadge } from '../services/streaming/chat';
 import { threadsToCents } from '../utils/revenue';
+import { giftCountsByStream, giftCountsByType } from '../services/giftCounts';
 import { getViewerFlair } from '../services/viewerFlair';
 import { AppError } from '../middleware/error';
 import { getBlockedUserIds } from '../utils/moderation';
@@ -480,8 +481,8 @@ engagementRouter.get('/earnings-summary', authenticate, async (req: Request, res
     const totalGifts = await prisma.gift.aggregate({
       where: { creatorId: creator.id },
       _sum: { threads: true },
-      _count: true,
     });
+    const totalGiftCount = (await giftCountsByType({ creatorId: creator.id })).reduce((n, g) => n + g.count, 0);
 
     // Gifts hold LIVE_HOLD_DAYS / OFFLIVE_HOLD_DAYS before they're withdrawable.
     const nowForHold = new Date();
@@ -503,16 +504,7 @@ engagementRouter.get('/earnings-summary', authenticate, async (req: Request, res
     const totalNetCents = totalGrossCents;
 
     // Per-stream earnings
-    const streamGifts = await prisma.gift.groupBy({
-      by: ['streamId'],
-      where: { stream: { creatorId: creator.id } },
-      _sum: { threads: true },
-      _count: true,
-    });
-    const giftMap = new Map(streamGifts.map((g) => [g.streamId, {
-      threads: g._sum.threads || 0,
-      count: g._count,
-    }]));
+    const giftMap = await giftCountsByStream({ stream: { creatorId: creator.id } });
 
     const streamEarnings = streams.map((s) => {
       const gifts = giftMap.get(s.id) || { threads: 0, count: 0 };
@@ -542,7 +534,7 @@ engagementRouter.get('/earnings-summary', authenticate, async (req: Request, res
     res.json({
       summary: {
         totalStreams: streams.length,
-        totalGiftCount: totalGifts._count || 0,
+        totalGiftCount,
         totalGrossUsd: (totalGrossCents / 100).toFixed(2),
         totalNetUsd: (totalNetCents / 100).toFixed(2),
         threadBalance: creator.threadBalance,
