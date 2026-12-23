@@ -31,10 +31,11 @@ export interface ActiveFanGrant {
 export async function getActiveFanSubGrant(
   userId: string | null | undefined,
   creatorId: string | null | undefined,
+  db: Pick<typeof prisma, 'fanSubGrant'> = prisma,
 ): Promise<ActiveFanGrant | null> {
   if (!userId || !creatorId) return null;
   try {
-    const grants = await prisma.fanSubGrant.findMany({
+    const grants = await db.fanSubGrant.findMany({
       where: {
         recipientUserId: userId,
         creatorId,

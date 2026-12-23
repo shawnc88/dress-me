@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { Heart, Pause } from 'lucide-react';
 import { ClipApron, ClipMoreSheet, Note, SoundButton, muxStill, shareLink } from '@/components/home/ClipApron';
+import { cardVideo, playAloud } from '@/components/video/roomVideo';
 import { ReelSpendingPrompt } from '@/components/monetization/ReelSpendingPrompt';
 import { Stage } from '@/components/stage/Stage';
 import { ReportSheet } from '@/components/ui/ReportSheet';
@@ -12,6 +13,7 @@ import { goSignIn } from '@/lib/signIn';
 import { currencyAmount } from '@/lib/currency';
 import { personHue } from '@/lib/hue';
 import { getStoredUser } from '@/utils/authUser';
+import { myHearts, saveHeart } from '@/lib/myHearts';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
 
@@ -23,6 +25,8 @@ let globalSoundOn = typeof window !== 'undefined' && localStorage.getItem('bewit
 export interface ReelData {
   id: string;
   creatorId: string;
+  /** The viewer already liked it. */
+  liked?: boolean;
   videoUrl: string;
   muxPlaybackId?: string;
   thumbnailUrl?: string | null;
@@ -58,8 +62,9 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
   // The feed keeps several cards alive at once: the gift sheet is only mounted
   // on the card where someone actually reached for it.
   const [giftMounted, setGiftMounted] = useState(false);
-  const [liked, setLiked] = useState(false);
-  const [likesCount, setLikesCount] = useState(reel.likesCount);
+  const [liked, setLiked] = useState(() => myHearts()[reel.id] ?? !!reel.liked);
+  const [likesCount, setLikesCount] = useState(() => reel.likesCount + (liked ? 1 : 0) - (reel.liked ? 1 : 0));
+  const likedRef = useRef(liked); likedRef.current = liked;
   const [soundOn, setSoundOn] = useState(globalSoundOn);
   const [note, setNote] = useState<string | null>(null);
   const [own, setOwn] = useState(false);
@@ -149,9 +154,12 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
   }, [isActive]);
 
   function findVideo(card: HTMLElement): HTMLVideoElement | null {
-    const muxEl = card.querySelector('mux-player') as any;
-    return muxEl?.shadowRoot?.querySelector('video') || card.querySelector('video');
+    return cardVideo(card);
   }
+
+  // The phone kept it silent: the speaker says so, and waits for a tap.
+  const refused = useRef(false);
+  const heard = (ok: boolean) => { refused.current = !ok; if (!ok) setSoundOn(false); };
 
   function applySound(on: boolean) {
     const card = cardRef.current;
@@ -163,14 +171,12 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
       if (video) video.muted = true;
       const a = musicRef.current;
       a.muted = !on;
-      if (on) { a.volume = 1; a.play().catch(() => {}); }
+      if (on) playAloud(a).then(heard);
       return;
     }
     if (!video) return;
     if (on) {
-      video.muted = false;
-      video.volume = 1;
-      video.play().catch(() => {});
+      playAloud(video).then(heard);
     } else {
       video.muted = true;
     }
@@ -190,12 +196,11 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
     const newLiked = !liked;
     setLiked(newLiked);
     setLikesCount(c => newLiked ? c + 1 : c - 1);
-    fetch(`${API_URL}/api/reels/${reel.id}/like`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => {
-      setLiked(l => !l);
-      setLikesCount(c => newLiked ? c - 1 : c + 1);
+    saveHeart('reels', reel.id, newLiked).then((saved) => {
+      if (saved === likedRef.current) return;
+      setLiked(saved);
+      setLikesCount(c => saved ? c + 1 : c - 1);
+      setNote("Like didn't save. Try again.");
     });
     fetch(`${API_URL}/api/feed/event`, {
       method: 'POST',
@@ -265,8 +270,10 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
   const fit = wide ? 'object-contain' : 'object-cover';
   const onPlaying = (e: any) => {
     const host = e?.currentTarget ?? e?.target;
-    const v = host?.shadowRoot?.querySelector?.('video') || host;
+    const v = cardVideo(host);
     measure(v?.videoWidth, v?.videoHeight);
+    // A player starts muted by itself: give the clip on screen the sound that was asked for.
+    if (isActiveRef.current && globalSoundOn && !refused.current && v?.muted && !reel.musicTrackUrl) applySound(true);
     stopIfOffScreen();
   };
 
@@ -368,9 +375,11 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
             liked={liked}
             likes={likesCount}
             onLike={handleLike}
+            gifts={reel.giftCount}
+            onGift={reel.creator && !own ? openGift : undefined}
             comments={reel.commentsCount}
             onComment={onComment}
-            onShare={handleShare}
+            onShare={own ? handleShare : undefined}
             onMore={() => setSheet('more')}
           />
         }
@@ -386,6 +395,7 @@ export function ReelCard({ reel, isActive, following, onFollow, onComment, onBlo
         hashtags={reel.hashtags}
         music={reel.musicTrackTitle}
         onGift={reel.creator && !own ? openGift : undefined}
+        onShare={own ? undefined : handleShare}
         onReport={() => setSheet('report')}
       >
         {/* Public proof this clip was paid for, only when the server says so. */}

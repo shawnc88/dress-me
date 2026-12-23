@@ -10,9 +10,12 @@ import { prisma } from './prisma';
  */
 
 /** Every User id this user has blocked, plus every user who has blocked them. */
-export async function getBlockedUserIds(userId: string | null | undefined): Promise<Set<string>> {
+export async function getBlockedUserIds(
+  userId: string | null | undefined,
+  db: Pick<typeof prisma, 'userBlock'> = prisma,
+): Promise<Set<string>> {
   if (!userId) return new Set();
-  const blocks = await prisma.userBlock.findMany({
+  const blocks = await db.userBlock.findMany({
     where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
     select: { blockerId: true, blockedId: true },
   });

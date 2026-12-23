@@ -57,19 +57,24 @@ export function thisLiveSince(lastEndedAt: Date | null | undefined, now = Date.n
   return new Date(now - ended > SAME_LIVE_MS ? Math.max(ended, cutoff) : cutoff);
 }
 
+/** One loud alert (phone and bell) per person per creator in this long. */
+export const LOUD_ALERT_EVERY_MS = 6 * 60 * 60 * 1000;
+
 /**
  * Decide who still needs to hear about this live, and record it, in one step.
  * Mux can send the same go-live twice at once; the second waits here and then
- * finds everyone already told. Send nothing from inside `claim`.
+ * finds everyone already told. Fans wait per creator (`queue`), because every
+ * go-live is a new stream. Send nothing from inside `claim`.
  */
 export function claimLiveAlert<T>(
   audience: 'fans' | 'owners',
   streamId: string,
   claim: (tx: Tx, since: Date) => Promise<T>,
+  queue = streamId,
 ): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
-      await lockKey(tx, `live-alert:${audience}:${streamId}`);
+      await lockKey(tx, `live-alert:${audience}:${queue}`);
       const stream = await tx.stream.findUnique({ where: { id: streamId }, select: { endedAt: true } });
       return claim(tx, thisLiveSince(stream?.endedAt));
     },

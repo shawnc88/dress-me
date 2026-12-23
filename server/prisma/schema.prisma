@@ -242,10 +242,24 @@ model Stream {
   polls        Poll[]
   gifts        Gift[]
   raffles      Raffle[]
+  likes        StreamLike[]
 
   @@index([creatorId])
   @@index([status])
   @@index([scheduledFor])
+}
+
+// One heart per person on a show, given while it is live or to its recording.
+// Like ReelLike there is no link to User: a like still counts after the person
+// who gave it removes their account.
+model StreamLike {
+  id        String   @id @default(cuid())
+  streamId  String
+  stream    Stream   @relation(fields: [streamId], references: [id], onDelete: Cascade)
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@unique([streamId, userId])
 }
 
 enum StreamStatus {

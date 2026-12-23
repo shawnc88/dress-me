@@ -1,6 +1,8 @@
 import { ReactNode, useCallback, useState, useEffect, useRef } from 'react';
 import {
   LiveKitRoom,
+  RoomAudioRenderer,
+  useAudioPlayback,
   useLocalParticipant,
   useConnectionState,
 } from '@livekit/components-react';
@@ -11,6 +13,8 @@ import {
   createLocalVideoTrack,
 } from 'livekit-client';
 import '@livekit/components-styles';
+import { micSilence } from '@/lib/micSilence';
+import { OnCameraTiles, personFrom, useOthersOnCamera } from '@/components/suite/OnCamera';
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -48,6 +52,8 @@ export interface Publisher {
   flipping: boolean;
   end: () => void;
   ending: boolean;
+  /** People on camera with the host, in the order they came. */
+  guests: { id: string; name: string }[];
 }
 
 /** Louder than this counts as someone talking. */
@@ -55,7 +61,10 @@ const HEARD = 0.02;
 
 // ─── useAudioMeter hook ──────────────────────────────────────────
 
-function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublished: boolean) {
+function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublished: boolean, micOff: boolean) {
+  const micOffRef = useRef(micOff); micOffRef.current = micOff;
+  /** On air with the mic on, and nothing at all has come from it for a while. */
+  const [silent, setSilent] = useState(false);
   // The level is read ten times a second: it lives in a ref, and only the
   // crossing from silent to heard redraws the screen.
   const levelRef = useRef(0);
@@ -111,6 +120,8 @@ function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublish
     // One 100ms loop does everything: (re)try analyser setup, read the
     // analyser RMS, and blend in LiveKit's WebRTC-native audioLevel — so
     // the meter stays truthful even where WebAudio never wakes up.
+    const isSilent = micSilence();
+    const fine = new Float32Array(256);
     const meterTimer = setInterval(() => {
       trySetupAnalyser();
       let rms = 0;
@@ -125,11 +136,22 @@ function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublish
         }
         rms = Math.sqrt(sum / data.length);
       }
+      // Measured on the track that is really going out, and only while it can be.
+      const out = localParticipant.getTrackPublication(Track.Source.Microphone)?.track?.mediaStreamTrack;
+      const measured = analyser && ctxRef.current?.state === 'running' && !micOffRef.current && !document.hidden
+        && sourceRef.current?.mediaStream.getAudioTracks()[0] === out;
+      let exact = null as number | null;
+      if (measured) {
+        analyser.getFloatTimeDomainData(fine);
+        exact = Math.sqrt(fine.reduce((a, x) => a + x * x, 0) / fine.length);
+      }
+      setSilent(isSilent(exact, Date.now()));
       const lkLevel = typeof localParticipant?.audioLevel === 'number' ? localParticipant.audioLevel : 0;
       setLevel(Math.max(rms, lkLevel));
     }, 100);
 
     return () => {
+      setSilent(false);
       clearInterval(meterTimer);
       document.removeEventListener('touchend', resumeCtx, true);
       document.removeEventListener('click', resumeCtx, true);
@@ -146,7 +168,7 @@ function useAudioMeter(localParticipant: any, isConnected: boolean, audioPublish
     };
   }, [isConnected, audioPublished, localParticipant]);
 
-  return { levelRef, heard };
+  return { levelRef, heard, silent };
 }
 
 // ─── PublisherControls: camera, mic and connection for the host's screen ──
@@ -168,6 +190,15 @@ function PublisherControls({
   const connectionState = useConnectionState();
   const isConnected = connectionState === LKConnectionState.Connected;
   const videoRef = useRef<HTMLVideoElement>(null);
+  const guests = useOthersOnCamera();
+  const { canPlayAudio, startAudio } = useAudioPlayback();
+  // Some browsers keep other people's sound off until a tap: any tap will do.
+  useEffect(() => {
+    if (canPlayAudio) return;
+    const start = () => { startAudio().catch(() => {}); };
+    document.addEventListener('click', start, true);
+    return () => document.removeEventListener('click', start, true);
+  }, [canPlayAudio, startAudio]);
 
   const [videoMuted, setVideoMuted] = useState(false);
   const [audioMuted, setAudioMuted] = useState(false);
@@ -181,7 +212,9 @@ function PublisherControls({
   const publishedRef = useRef(false);
   const tracksNotifiedRef = useRef(false);
 
-  const { levelRef: audioLevelRef, heard } = useAudioMeter(localParticipant, isConnected, audioPublished);
+  const { levelRef: audioLevelRef, heard, silent } = useAudioMeter(localParticipant, isConnected, audioPublished, audioMuted);
+  const [silentSeen, setSilentSeen] = useState(false); // closed by the host, until the mic comes back
+  useEffect(() => { if (!silent) setSilentSeen(false); }, [silent]);
 
   // The warning clears itself the moment the meter hears anything — it must
   // never sit on screen while the creator is audibly talking.
@@ -357,26 +390,33 @@ function PublisherControls({
     ? null
     : videoMuted ? 'Your camera is off' : !videoPublished ? 'Starting your camera' : null;
 
+  const ownPicture = !videoMuted && videoPublished ? (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      aria-label="Your camera"
+      className="h-full w-full object-cover"
+      style={{ transform: cameraMode === 'user' ? 'scaleX(-1)' : 'none', objectPosition: guests.length ? '50% 30%' : undefined }}
+    />
+  ) : undefined;
+  const me = { ...personFrom(localParticipant), id: 'me', host: true, micOff: audioMuted, camera: undefined };
+
   return (
     <>
+      <RoomAudioRenderer />
       {children({
-        picture: !videoMuted && videoPublished ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            aria-label="Your camera"
-            style={{ transform: cameraMode === 'user' ? 'scaleX(-1)' : 'none' }}
-          />
-        ) : null,
+        // One tree with or without guests, so the preview never restarts.
+        picture: ownPicture || guests.length ? <OnCameraTiles people={[me, ...guests]} me={{ id: 'me', picture: ownPicture }} /> : null,
         pictureNote,
         connection: isConnected ? 'connected'
           : connectionState === LKConnectionState.Connecting ? 'connecting'
             : connectionState === LKConnectionState.Reconnecting ? 'reconnecting' : 'disconnected',
         lostSeconds: connLostSecs,
-        warning: micWarning || (isConnected ? '' : connectionError),
-        dismissWarning: () => setMicWarning(''),
+        guests: guests.map(({ id, name }) => ({ id, name })),
+        warning: micWarning || (silent && !silentSeen ? 'We can’t hear you. No sound is coming from your mic. Turn the mic off and on, or unplug your headphones.' : '') || (guests.length && !canPlayAudio ? 'Tap anywhere to hear your guests.' : '') || (isConnected ? '' : connectionError),
+        dismissWarning: () => { setMicWarning(''); setSilentSeen(true); },
         micReady: audioPublished,
         micOff: audioMuted,
         toggleMic: toggleAudio,

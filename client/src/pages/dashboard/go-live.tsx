@@ -291,19 +291,6 @@ export default function GoLive() {
         setSuiteBusy(false);
       }
     },
-    join: async () => {
-      setError('');
-      try {
-        const data = await apiFetch(`/api/streams/${streamId}/suite/join-token`, { method: 'POST' });
-        if (!data.token || !data.wsUrl) throw new Error('No token');
-        const params = new URLSearchParams({ token: data.token, wsUrl: data.wsUrl, room: data.room, role: data.role });
-        // Navigate in same tab — egress keeps stream live for viewers
-        window.location.href = `/suite/${streamId}?${params.toString()}`;
-      } catch (err: any) {
-        console.error('[Suite] Join as host failed:', err);
-        setError(err?.statusCode ? err.message : "Couldn't open the camera room. Try again.");
-      }
-    },
     close: async () => {
       setError('');
       try {

@@ -5,32 +5,25 @@ import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
-import {
-  isLivekitConfigured,
-  createRoom as createLivekitRoom,
-  deleteRoom as deleteLivekitRoom,
-} from '../services/streaming/livekit';
+import { generateGuestToken, isLivekitConfigured, layoutPageOn, showsGuests } from '../services/streaming/livekit';
 import {
   buildCandidateList,
   manualSelect,
   weightedSelect,
   randomizedSelect,
 } from '../services/suite/selectionEngine';
-import { generateSuiteToken } from '../services/suite/suiteTokens';
+import {
+  admitGuest, answerInvite, broadcastRoom, closeSuite, inviteGuests, leaveSuite, openSuite, removeGuest,
+} from '../services/suite/guests';
 
 export const suiteRouter = Router();
-
-const INVITE_EXPIRY_MINUTES = 5;
 
 /**
  * Verify the authenticated user owns the stream's creator profile.
  * Returns the suite or throws 403/404.
  */
 async function verifySuiteOwnership(streamId: string, userId: string) {
-  const suite = await prisma.suiteSession.findUnique({
-    where: { streamId },
-    include: { },
-  });
+  const suite = await prisma.suiteSession.findUnique({ where: { streamId } });
   if (!suite) throw new AppError(404, 'No suite for this stream');
 
   // Load the stream to verify creator ownership
@@ -69,30 +62,18 @@ suiteRouter.post(
         throw new AppError(403, 'Not your stream');
       }
 
-      // Check if suite already exists for this stream
-      const existing = await prisma.suiteSession.findUnique({
-        where: { streamId: stream.id },
+      if (stream.status !== 'LIVE') throw new AppError(409, 'You can bring people on camera once your show is live.');
+      if (!isLivekitConfigured()) throw new AppError(503, "Guests on camera aren't available right now.");
+
+      // Guests are only seen when our own page draws the picture. A show that
+      // started without it goes on as it is; changing it now would cut it off.
+      const visible = await showsGuests(broadcastRoom(stream)).catch((err) => {
+        logger.error(`Suite open: could not read the broadcast of ${stream.id}: ${err?.message || err}`);
+        throw new AppError(503, "We couldn't check your show. Try again in a moment.");
       });
-      if (existing && existing.status !== 'ENDED') {
-        throw new AppError(400, 'Suite already active for this stream');
-      }
+      if (!visible) throw new AppError(409, 'Guests can join from your next show.');
 
-      const roomName = `suite-${stream.id}-${Date.now()}`;
-
-      // Create LiveKit room for Suite
-      if (isLivekitConfigured()) {
-        await createLivekitRoom(roomName);
-      }
-
-      const suite = await prisma.suiteSession.create({
-        data: {
-          streamId: stream.id,
-          creatorId: stream.creatorId,
-          livekitRoom: roomName,
-          maxGuests,
-          isPublic,
-        },
-      });
+      const suite = await openSuite(stream, maxGuests, isPublic);
 
       // Build candidate list from subscribers
       const stats = await buildCandidateList(
@@ -207,38 +188,8 @@ suiteRouter.post(
         userIds: z.array(z.string()).min(1).max(3),
       }).parse(req.body);
 
-      const suite = await verifySuiteOwnership(req.params.streamId, req.user!.userId);
-
-      const expiresAt = new Date(Date.now() + INVITE_EXPIRY_MINUTES * 60 * 1000);
-
-      const invites = await Promise.all(
-        userIds.map(userId =>
-          prisma.suiteInvite.upsert({
-            where: { suiteId_userId: { suiteId: suite.id, userId } },
-            update: { status: 'PENDING', expiresAt, sentAt: new Date(), respondedAt: null, joinedAt: null },
-            create: { suiteId: suite.id, userId, expiresAt },
-          })
-        )
-      );
-
-      // Create notifications for each invited fan
-      await Promise.all(
-        userIds.map(userId =>
-          prisma.notification.create({
-            data: {
-              userId,
-              type: 'suite_invite',
-              title: 'You\'re invited to the Suite!',
-              body: 'A creator has selected you to join their live Suite session. Tap to join!',
-              data: {
-                suiteId: suite.id,
-                streamId: req.params.streamId,
-                expiresAt: expiresAt.toISOString(),
-              },
-            },
-          })
-        )
-      );
+      await verifySuiteOwnership(req.params.streamId, req.user!.userId);
+      const invites = await inviteGuests(req.params.streamId, userIds);
 
       logger.info(`Suite invites sent: ${userIds.length} fans for stream ${req.params.streamId}`);
       res.json({ invites });
@@ -260,7 +211,7 @@ suiteRouter.post(
         username: z.string().min(1).max(30),
       }).parse(req.body);
 
-      const suite = await verifySuiteOwnership(req.params.streamId, req.user!.userId);
+      await verifySuiteOwnership(req.params.streamId, req.user!.userId);
 
       const user = await prisma.user.findUnique({
         where: { username },
@@ -268,27 +219,7 @@ suiteRouter.post(
       });
       if (!user) throw new AppError(404, 'User not found');
 
-      const expiresAt = new Date(Date.now() + INVITE_EXPIRY_MINUTES * 60 * 1000);
-
-      const invite = await prisma.suiteInvite.upsert({
-        where: { suiteId_userId: { suiteId: suite.id, userId: user.id } },
-        update: { status: 'PENDING', expiresAt, sentAt: new Date(), respondedAt: null, joinedAt: null },
-        create: { suiteId: suite.id, userId: user.id, expiresAt },
-      });
-
-      await prisma.notification.create({
-        data: {
-          userId: user.id,
-          type: 'suite_invite',
-          title: 'You\'re invited to the Suite!',
-          body: 'A creator has selected you to join their live Suite session. Tap to join!',
-          data: {
-            suiteId: suite.id,
-            streamId: req.params.streamId,
-            expiresAt: expiresAt.toISOString(),
-          },
-        },
-      });
+      const [invite] = await inviteGuests(req.params.streamId, [user.id]);
 
       logger.info(`Suite direct invite sent to @${username} for stream ${req.params.streamId}`);
       res.json({ invite, user });
@@ -307,48 +238,7 @@ suiteRouter.post(
     try {
       const { accept } = z.object({ accept: z.boolean() }).parse(req.body);
 
-      const suite = await prisma.suiteSession.findUnique({
-        where: { streamId: req.params.streamId },
-      });
-      if (!suite) throw new AppError(404, 'No suite for this stream');
-
-      const invite = await prisma.suiteInvite.findUnique({
-        where: { suiteId_userId: { suiteId: suite.id, userId: req.user!.userId } },
-      });
-      if (!invite) throw new AppError(404, 'No invite found');
-      if (invite.status !== 'PENDING') {
-        throw new AppError(400, `Invite already ${invite.status.toLowerCase()}`);
-      }
-      if (new Date() > invite.expiresAt) {
-        await prisma.suiteInvite.update({
-          where: { id: invite.id },
-          data: { status: 'EXPIRED' },
-        });
-        throw new AppError(400, 'Invite has expired');
-      }
-
-      if (accept) {
-        await prisma.suiteInvite.update({
-          where: { id: invite.id },
-          data: { status: 'ACCEPTED', respondedAt: new Date() },
-        });
-
-        // Activate suite if first guest
-        if (suite.status === 'WAITING') {
-          await prisma.suiteSession.update({
-            where: { id: suite.id },
-            data: { status: 'ACTIVE', startedAt: new Date() },
-          });
-        }
-
-        res.json({ accepted: true, suiteRoom: suite.livekitRoom });
-      } else {
-        await prisma.suiteInvite.update({
-          where: { id: invite.id },
-          data: { status: 'DECLINED', respondedAt: new Date() },
-        });
-        res.json({ accepted: false });
-      }
+      res.json(await answerInvite(req.params.streamId, req.user!.userId, accept));
     } catch (err) {
       next(err);
     }
@@ -362,55 +252,14 @@ suiteRouter.post(
   authenticate,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const suite = await prisma.suiteSession.findUnique({
-        where: { streamId: req.params.streamId },
-      });
-      if (!suite) throw new AppError(404, 'No suite for this stream');
-
-      const user = await prisma.user.findUnique({
-        where: { id: req.user!.userId },
-        select: { id: true, displayName: true, role: true },
-      });
-      if (!user) throw new AppError(404, 'User not found');
-
-      // Determine role: host (creator) or selected_guest
-      const creator = await prisma.creatorProfile.findFirst({
-        where: { id: suite.creatorId, userId: req.user!.userId },
-      });
-      const isHost = !!creator;
-
-      if (!isHost) {
-        // Must have an accepted invite
-        const invite = await prisma.suiteInvite.findUnique({
-          where: { suiteId_userId: { suiteId: suite.id, userId: req.user!.userId } },
-        });
-        if (!invite || invite.status !== 'ACCEPTED') {
-          throw new AppError(403, 'No accepted invite for this Suite');
-        }
-
-        // Mark as joined
-        await prisma.suiteInvite.update({
-          where: { id: invite.id },
-          data: { joinedAt: new Date() },
-        });
-      }
-
-      const role = isHost ? 'host' : 'selected_guest';
-      const token = await generateSuiteToken(
-        suite.livekitRoom,
-        req.user!.userId,
-        user.displayName,
-        role,
-      );
-
-      if (!env.LIVEKIT_WS_URL) {
-        throw new AppError(503, 'LiveKit is not configured — Suite unavailable');
-      }
-
+      if (!isLivekitConfigured()) throw new AppError(503, "Guests on camera aren't available right now.");
+      const userId = req.user!.userId;
+      const room = await admitGuest(req.params.streamId, userId);
+      const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { displayName: true } });
       res.json({
-        token,
-        room: suite.livekitRoom,
-        role,
+        token: await generateGuestToken(room, userId, user.displayName),
+        room,
+        role: 'selected_guest',
         wsUrl: env.LIVEKIT_WS_URL,
       });
     } catch (err) {
@@ -429,27 +278,11 @@ suiteRouter.post(
     try {
       const { userId } = z.object({ userId: z.string() }).parse(req.body);
 
-      const suite = await verifySuiteOwnership(req.params.streamId, req.user!.userId);
+      // Owners can take anyone off camera, in any show.
+      if (req.user!.role !== 'ADMIN') await verifySuiteOwnership(req.params.streamId, req.user!.userId);
+      await removeGuest(req.params.streamId, userId);
 
-      // Update invite status
-      await prisma.suiteInvite.update({
-        where: { suiteId_userId: { suiteId: suite.id, userId } },
-        data: { status: 'REMOVED' },
-      });
-
-      // Remove from LiveKit room
-      if (isLivekitConfigured()) {
-        const { RoomServiceClient } = await import('livekit-server-sdk');
-        const host = (process.env.LIVEKIT_WS_URL || '').replace('wss://', 'https://');
-        const svc = new RoomServiceClient(
-          host,
-          process.env.LIVEKIT_API_KEY,
-          process.env.LIVEKIT_API_SECRET,
-        );
-        await svc.removeParticipant(suite.livekitRoom, userId);
-      }
-
-      logger.info(`Guest ${userId} removed from suite ${suite.id}`);
+      logger.info(`Guest ${userId} taken off camera in stream ${req.params.streamId}`);
       res.json({ removed: true });
     } catch (err) {
       next(err);
@@ -457,7 +290,22 @@ suiteRouter.post(
   }
 );
 
-// ─── POST /api/streams/:streamId/suite/end — End Suite session ──
+// ─── POST /api/streams/:streamId/suite/leave — A guest goes off camera ──
+
+suiteRouter.post(
+  '/:streamId/suite/leave',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await leaveSuite(req.params.streamId, req.user!.userId);
+      res.json({ left: true });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// ─── POST /api/streams/:streamId/suite/end — Everyone off camera, the show goes on ──
 
 suiteRouter.post(
   '/:streamId/suite/end',
@@ -465,28 +313,9 @@ suiteRouter.post(
   requireRole('CREATOR'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const suite = await verifySuiteOwnership(req.params.streamId, req.user!.userId);
-
-      // End suite
-      await prisma.suiteSession.update({
-        where: { id: suite.id },
-        data: { status: 'ENDED', endedAt: new Date() },
-      });
-
-      // Clean up LiveKit room
-      if (isLivekitConfigured()) {
-        try {
-          await deleteLivekitRoom(suite.livekitRoom);
-        } catch (err) {
-          logger.warn(`Failed to delete LiveKit room ${suite.livekitRoom}:`, err);
-        }
-      }
-
-      // Expire any pending invites
-      await prisma.suiteInvite.updateMany({
-        where: { suiteId: suite.id, status: 'PENDING' },
-        data: { status: 'EXPIRED' },
-      });
+      await verifySuiteOwnership(req.params.streamId, req.user!.userId);
+      // Never delete the room here: it is the show itself.
+      await closeSuite(req.params.streamId);
 
       logger.info(`Suite ended for stream ${req.params.streamId}`);
       res.json({ ended: true });
@@ -505,50 +334,38 @@ suiteRouter.get(
     try {
       const suite = await prisma.suiteSession.findUnique({
         where: { streamId: req.params.streamId },
-        include: {
-          invites: {
-            where: { status: { in: ['ACCEPTED'] } },
-            select: { userId: true, joinedAt: true },
-          },
-        },
+        include: { invites: { where: { status: { in: ['PENDING', 'ACCEPTED'] } }, orderBy: { sentAt: 'asc' } } },
       });
+      // Tells the app this server puts guests in the show itself, so the host
+      // gets the button. Off while shows go out in the built-in grid.
+      const guestsOnCamera = isLivekitConfigured() && layoutPageOn();
+      if (!suite) return res.json({ hasSuite: false, guestsOnCamera });
 
-      if (!suite) {
-        return res.json({ hasSuite: false });
-      }
+      const isOwner = !!req.user && !!(await prisma.stream.findFirst({
+        where: { id: req.params.streamId, creator: { userId: req.user.userId } }, select: { id: true },
+      }));
+      const on = suite.invites.filter((i) => i.status === 'ACCEPTED' && i.joinedAt);
+      const base = {
+        hasSuite: true, guestsOnCamera, status: suite.status, isPublic: suite.isPublic,
+        maxGuests: suite.maxGuests, currentGuests: on.length,
+      };
+      // Names only for the host, or when the host made it public.
+      if (!isOwner && !suite.isPublic) return res.json(base);
 
-      // Only expose participant details if the suite is public or requester is the creator
-      const isCreatorOwner = req.user ? await prisma.stream.findFirst({
-        where: { id: req.params.streamId, creator: { userId: req.user.userId } },
-      }) : null;
-
-      const joinedCount = suite.invites.filter(i => i.joinedAt).length;
-
-      // Public-safe metadata only — no user details unless authorized
-      if (!isCreatorOwner && !suite.isPublic) {
-        return res.json({
-          hasSuite: true,
-          status: suite.status,
-          isPublic: suite.isPublic,
-          maxGuests: suite.maxGuests,
-          currentGuests: joinedCount,
-        });
-      }
-
-      // Authorized view — include participant info
-      const joinedUserIds = suite.invites.filter(i => i.joinedAt).map(i => i.userId);
-      const participants = await prisma.user.findMany({
-        where: { id: { in: joinedUserIds } },
+      const holding = suite.invites.filter((i) => i.status === 'ACCEPTED' || i.expiresAt > new Date());
+      const users = await prisma.user.findMany({
+        where: { id: { in: holding.map((i) => i.userId) } },
         select: { id: true, displayName: true, username: true, avatarUrl: true },
       });
-
       res.json({
-        hasSuite: true,
-        status: suite.status,
-        isPublic: suite.isPublic,
-        maxGuests: suite.maxGuests,
-        currentGuests: participants.length,
-        participants,
+        ...base,
+        participants: users.filter((u) => on.some((i) => i.userId === u.id)),
+        ...(isOwner ? {
+          guests: suite.status === 'ENDED' ? [] : holding.flatMap((i) => {
+            const user = users.find((u) => u.id === i.userId);
+            return user ? [{ ...user, state: i.status === 'PENDING' ? 'invited' : i.joinedAt ? 'on' : 'joining' }] : [];
+          }),
+        } : {}),
       });
     } catch (err) {
       next(err);
@@ -566,14 +383,14 @@ suiteRouter.get(
       const suite = await prisma.suiteSession.findUnique({
         where: { streamId: req.params.streamId },
       });
-      if (!suite) return res.json({ invited: false });
+      if (!suite || suite.status === 'ENDED') return res.json({ invited: false });
 
       const invite = await prisma.suiteInvite.findUnique({
         where: { suiteId_userId: { suiteId: suite.id, userId: req.user!.userId } },
       });
 
       res.json({
-        invited: !!invite,
+        invited: !!invite && !(invite.status === 'PENDING' && invite.expiresAt <= new Date()),
         invite,
       });
     } catch (err) {

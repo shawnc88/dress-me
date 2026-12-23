@@ -1,3 +1,4 @@
+import { withReelHearts } from './hearts';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
@@ -241,7 +242,7 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
 
   return {
     liveNow: liveStreams.map(publicStream),
-    forYou: enrichedReels.slice(0, 15),
+    forYou: await withReelHearts(enrichedReels.slice(0, 15), userId),
     suggestedReels: enrichedReels.slice(15, 30),
     photoPosts,
     risingCreators: risingCreators.map(c => ({ ...c.user, category: c.category })),

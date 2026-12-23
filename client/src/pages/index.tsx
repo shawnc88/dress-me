@@ -12,10 +12,14 @@ import { personHue } from '@/lib/hue';
 import { Face } from '@/components/ui/Face';
 import { Row } from '@/components/ui/Row';
 import { previewStart, recordingStill, skipOpening } from '@/lib/recordingStill';
+import { cardVideo, playAloud } from '@/components/video/roomVideo';
+import { tapHeart } from '@/components/ui/HeartTapOverlay';
+import { GiftButton, HeartButton } from '@/components/home/Hearts';
 import { goSignIn } from '@/lib/signIn';
-import { fetchShows, fetchWasLive, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
+import { fetchShows, fetchWasLive, firstName, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
+import { myHearts, saveHeart } from '@/lib/myHearts';
 import { apiFetch } from '@/utils/api';
 
 const MuxPlayer = dynamic(() => import('@mux/mux-player-react'), { ssr: false });
@@ -50,6 +54,9 @@ interface FeedItem {
   musicUrl: string | null;
   musicTitle: string | null;
   likes: number;
+  /** The viewer's own like was already in `likes` when this was loaded. */
+  liked?: boolean;
+  gifts?: number;
   comments: number;
   /** When it was posted, or when the show ended. */
   at: number;
@@ -78,7 +85,7 @@ const liveItem = (s: Show): FeedItem => ({
   id: s.id, kind: 'live', creatorId: s.creator.creatorId, userId: s.creator.userId, username: s.creator.username,
   displayName: s.creator.displayName, avatarUrl: s.creator.avatarUrl, text: s.title, hashtags: [],
   playbackId: s.playbackId, videoUrl: null, still: s.thumbnailUrl || recordingStill(s.playbackId), musicUrl: null, musicTitle: null,
-  likes: 0, comments: 0, at: 0, show: s,
+  ...(s.hearts ?? { likes: 0 }), comments: 0, at: 0, show: s,
 });
 
 const clipItem = (r: any): FeedItem => ({
@@ -86,7 +93,7 @@ const clipItem = (r: any): FeedItem => ({
   displayName: r.creator?.displayName || r.creator?.username || '', avatarUrl: r.creator?.avatarUrl || null,
   text: r.caption || null, hashtags: r.hashtags || [], playbackId: r.muxPlaybackId || null, videoUrl: r.videoUrl || null,
   still: r.thumbnailUrl || muxStill(r.muxPlaybackId), musicUrl: r.musicTrackUrl || null, musicTitle: r.musicTrackTitle || null,
-  likes: r.likesCount || 0, comments: r.commentsCount || 0, at: Date.parse(r.createdAt) || 0,
+  likes: r.likesCount || 0, liked: !!r.liked, gifts: r.giftCount || 0, comments: r.commentsCount || 0, at: Date.parse(r.createdAt) || 0,
 });
 
 const photoItem = (p: any): FeedItem => ({
@@ -97,9 +104,9 @@ const photoItem = (p: any): FeedItem => ({
 });
 
 const wasLiveItem = (w: WasLive): FeedItem => ({
-  id: w.id, kind: 'waslive', creatorId: w.creator.creatorId, username: w.creator.username, displayName: w.creator.displayName,
+  id: w.id, kind: 'waslive', creatorId: w.creator.creatorId, userId: w.creator.userId, username: w.creator.username, displayName: w.creator.displayName,
   avatarUrl: w.creator.avatarUrl, text: w.title, hashtags: [], playbackId: w.playbackId, videoUrl: null,
-  still: w.thumbnailUrl || recordingStill(w.playbackId), musicUrl: null, musicTitle: null, likes: 0, comments: 0,
+  still: w.thumbnailUrl || recordingStill(w.playbackId), musicUrl: null, musicTitle: null, likes: w.likes || 0, liked: !!w.liked, gifts: w.gifts || 0, comments: 0,
   at: Date.parse(w.endedAt) || 0, wasLive: w,
 });
 
@@ -136,14 +143,9 @@ const PAGE_MESSAGES = 0;
 const PAGE_FEED = 1;
 const PAGE_STUDIO = 2;
 
-// A phone can refuse to start a video with sound when nobody has tapped yet.
-// Start it silent instead of leaving the card frozen; the next tap on the
-// sound button brings the audio back.
-function playOrMute(v: HTMLVideoElement) {
-  const p = v.play();
-  if (p && typeof p.catch === 'function') {
-    p.catch(() => { v.muted = true; v.play().catch(() => {}); });
-  }
+/** Starts a card's video, silent if the phone will not have it otherwise. */
+function startCard(v: HTMLVideoElement) {
+  v.play().catch((e) => { if (e?.name === 'NotAllowedError') { v.muted = true; v.play().catch(() => {}); } });
 }
 
 export default function Home() {
@@ -229,15 +231,19 @@ export default function Home() {
   const [liked, setLiked] = useState<Record<string, boolean>>({});
   const likedRef = useRef(liked); likedRef.current = liked;
   const toggleLike = useCallback((item: FeedItem, only?: 'like') => {
-    if (item.kind !== 'clip' && item.kind !== 'photo') return;
     if (!localStorage.getItem('token')) { goSignIn(); return; }
-    const was = !!likedRef.current[item.id];
+    const was = likedRef.current[item.id] ?? !!item.liked;
     if (only && was) return; // a double tap likes, it never takes a like back
     setLiked((prev) => ({ ...prev, [item.id]: !was }));
     if (only) haptic('light');
-    apiFetch(`/api/${item.kind === 'photo' ? 'posts' : 'reels'}/${item.id}/like`, { method: 'POST' })
-      .catch(() => { setLiked((prev) => ({ ...prev, [item.id]: was })); setNote("Like didn't save. Try again."); });
-    if (!was) {
+    // In a live room the heart also rises for everyone who is there.
+    if (item.kind === 'live' && !was) tapHeart(item.id);
+    saveHeart(item.kind === 'photo' ? 'posts' : item.kind === 'clip' ? 'reels' : 'streams', item.id, !was).then((saved) => {
+      if (saved === likedRef.current[item.id]) return;
+      setLiked((prev) => ({ ...prev, [item.id]: saved }));
+      setNote("Like didn't save. Try again.");
+    });
+    if (!was && EVENT_TYPE[item.kind]) {
       apiFetch('/api/feed/event', {
         method: 'POST',
         body: JSON.stringify({ contentId: item.id, contentType: EVENT_TYPE[item.kind], creatorId: item.creatorId, event: 'like' }),
@@ -440,6 +446,8 @@ export default function Home() {
       flingRef.current.vy = g.vy * 1000;
       // Pull-to-refresh: already on the first card, dragged well past the top
       if (target === activeIndex && activeIndex === 0 && offset > 56) triggerRefresh();
+      // The next card's sound starts inside the swipe: a phone allows it there, not a moment later.
+      if (soundOn && target !== activeIndex) { activeIdxRef.current = target; applyFeedSound(true, target, true); }
       if (target !== activeIndex) setActiveIndex(target);
       else settleY(activeIndex, g.vy * 1000);
     } else {
@@ -466,71 +474,88 @@ export default function Home() {
     }
   }
 
-  // Sound — the home feed used to be PERMANENTLY muted with no control at all
-  // (hard `muted` on every player). One shared preference with the reels feed
-  // (same localStorage key); autoplay policy forces a muted start, so the
-  // unmute must come from a tap.
+  // Sound. One preference for every feed (same localStorage key as Reels), and
+  // autoplay always starts silent, so it is applied again whenever a card
+  // starts. `silent` is the truth about the card on screen: sound is wanted but
+  // the phone keeps it off until a tap.
   const [soundOn, setSoundOn] = useState(false);
+  const [silent, setSilent] = useState(false);
+  const soundRef = useRef(soundOn); soundRef.current = soundOn;
+  // Told no: not asked again until the next tap or swipe, so it cannot flicker.
+  const refused = useRef(new WeakSet<HTMLMediaElement>());
   useEffect(() => {
     try { setSoundOn(localStorage.getItem('bewithme_sound') === 'on'); } catch {}
-  }, []);
-  const applyFeedSound = useCallback((on: boolean, activeIdx: number) => {
-    const cards = containerRef.current?.querySelectorAll('[data-feed-idx]');
-    cards?.forEach((el) => {
-      const idx = Number(el.getAttribute('data-feed-idx'));
-      const audible = on && idx === activeIdx;
-      // Library-music reels: video stays muted forever, music carries the sound.
-      const music = el.querySelector('audio[data-feed-music]') as HTMLAudioElement | null;
-      const v = (el.querySelector('mux-player') as any)?.shadowRoot?.querySelector('video')
-        || el.querySelector('video:not([data-feed-music])');
-      if (music) {
-        if (v) v.muted = true;
-        music.muted = !audible;
-        if (audible) { music.volume = 1; music.play().catch(() => {}); }
-        else music.pause();
-        return;
-      }
-      if (!v) return;
-      v.muted = !audible;
-      if (audible) { v.volume = 1; playOrMute(v); }
-    });
   }, []);
   // A video that finishes loading after you've swiped past it must not start
   // playing off screen.
   const activeIdxRef = useRef(activeIndex); activeIdxRef.current = activeIndex;
-  function stopIfOffScreen(index: number, e: any) {
-    if (index === activeIdxRef.current && pageRef.current === PAGE_FEED) return;
-    const host = e?.currentTarget ?? e?.target;
-    const v = (host?.shadowRoot?.querySelector?.('video') || host) as HTMLVideoElement | null;
-    if (v && typeof v.pause === 'function' && !v.paused) v.pause();
+  const applyFeedSound = useCallback((on: boolean, activeIdx: number, byHand = false) => {
+    containerRef.current?.querySelectorAll('[data-feed-idx]').forEach((el) => {
+      const mine = Number(el.getAttribute('data-feed-idx')) === activeIdx;
+      const v = cardVideo(el);
+      // Library-music reels: video stays muted forever, music carries the sound.
+      const music = el.querySelector<HTMLAudioElement>('audio[data-feed-music]');
+      const source = music ?? v;
+      if (music && v) { v.muted = true; if (on && mine && v.paused) startCard(v); }
+      if (!source) return;
+      if (byHand) refused.current.delete(source);
+      if (!on || !mine) {
+        source.muted = true;
+        if (music) music.pause();
+      } else if (!refused.current.has(source)) {
+        playAloud(source).then((ok) => {
+          if (!ok) refused.current.add(source);
+          if (activeIdxRef.current === activeIdx) setSilent(!ok);
+        });
+      } else setSilent(true);
+    });
+  }, []);
+  /** A card started or its sound changed: stop it off screen, else give it the sound that was asked for. */
+  function onCardMedia(index: number, e: any) {
+    const v = cardVideo(e?.currentTarget ?? e?.target);
+    if (!v) return;
+    if (index !== activeIdxRef.current || pageRef.current !== PAGE_FEED) { if (!v.paused) v.pause(); return; }
+    const music = containerRef.current?.querySelector<HTMLAudioElement>(`[data-feed-idx="${index}"] audio[data-feed-music]`);
+    const source = music ?? v;
+    if (soundRef.current && (source.muted || (music && source.paused))) applyFeedSound(true, index);
   }
 
   // Only the card on screen plays. A neighbour that was playing a moment ago
   // kept decoding video off screen, which cost frames and battery.
   useEffect(() => {
-    const cards = containerRef.current?.querySelectorAll('[data-feed-idx]');
-    cards?.forEach((el) => {
-      const idx = Number(el.getAttribute('data-feed-idx'));
-      const v = ((el.querySelector('mux-player') as any)?.shadowRoot?.querySelector('video')
-        || el.querySelector('video')) as HTMLVideoElement | null;
+    containerRef.current?.querySelectorAll('[data-feed-idx]').forEach((el) => {
+      const v = cardVideo(el);
       if (!v) return;
-      if (idx === activeIndex && page === PAGE_FEED) { if (v.paused) playOrMute(v); }
-      else if (!v.paused) v.pause();
+      if (Number(el.getAttribute('data-feed-idx')) !== activeIndex || page !== PAGE_FEED) { if (!v.paused) v.pause(); }
+      else if (v.paused) startCard(v);
     });
   }, [activeIndex, settledIndex, page, items]);
 
   // Re-apply whenever the active card, the preference, or the horizontal page
   // changes — sliding to Messages/Studio silences the feed behind it.
   useEffect(() => {
+    setSilent(false);
     const t = setTimeout(() => applyFeedSound(soundOn && page === PAGE_FEED, activeIndex), 250);
     return () => clearTimeout(t);
   }, [soundOn, activeIndex, page, items, applyFeedSound]);
+  // Back from another app: the phone paused the card, and may want a tap before it gives sound again.
+  useEffect(() => {
+    const back = () => {
+      if (document.hidden || pageRef.current !== PAGE_FEED) return;
+      const v = cardVideo(containerRef.current?.querySelector(`[data-feed-idx="${activeIdxRef.current}"]`));
+      if (soundRef.current) applyFeedSound(true, activeIdxRef.current);
+      else if (v?.paused) startCard(v);
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => document.removeEventListener('visibilitychange', back);
+  }, [applyFeedSound]);
   function toggleFeedSound() {
-    const next = !soundOn;
+    const next = !soundOn || silent;
     setSoundOn(next);
+    setSilent(false);
     try { localStorage.setItem('bewithme_sound', next ? 'on' : 'off'); } catch {}
     // Apply inside the tap gesture — iOS only honors unmute from a user action.
-    applyFeedSound(next, activeIndex);
+    applyFeedSound(next, activeIndex, true);
   }
   /* ─── Loading ────────────────────────────────────────────────────────── */
   const wantedTab = useRef<FeedTab | null>(null);
@@ -559,6 +584,7 @@ export default function Home() {
 
   useEffect(() => {
     setMe(getStoredUser());
+    setLiked({ ...myHearts() });
     const token = localStorage.getItem('token');
     if (cache && cache.token !== token) cache = null; // signed in or out since
     wantedTab.current = asTab(new URLSearchParams(window.location.search).get('tab'));
@@ -721,6 +747,13 @@ export default function Home() {
   const sheetItem = lastSheet.current;
   const closeStrip = useCallback(() => setStrip('off'), []);
 
+  /** The sheet names every price and asks again: this tap never charges. */
+  function gift(item: FeedItem) {
+    if (!localStorage.getItem('token')) { goSignIn(); return; }
+    haptic('light');
+    setSheet({ kind: 'gift', item });
+  }
+
   async function share(item: FeedItem) {
     if (item.kind === 'clip') apiFetch(`/api/reels/${item.id}/share`, { method: 'POST' }).catch(() => {});
     const path = item.kind === 'clip' ? `reels/${item.id}` : item.kind === 'waslive' ? `replay/${item.id}` : item.kind === 'live' ? `stream/${item.id}` : `profile/${item.username}`;
@@ -737,10 +770,17 @@ export default function Home() {
     join: (item) => { haptic('light'); router.push(`/stream/${item.id}`); },
     full: (item) => router.push(`/replay/${item.id}`),
     sound: toggleFeedSound,
-    playing: stopIfOffScreen,
+    gift,
+    wake: (index) => {
+      const v = cardVideo(containerRef.current?.querySelector(`[data-feed-idx="${index}"]`));
+      if (!v?.paused) return;
+      if (soundOn) applyFeedSound(true, index, true);
+      if (v.paused) startCard(v);
+    },
+    playing: onCardMedia,
     ready: (index, e) => {
       const v = e.currentTarget as HTMLVideoElement;
-      if (index === activeIdxRef.current && pageRef.current === PAGE_FEED && v.paused) playOrMute(v);
+      if (index === activeIdxRef.current && pageRef.current === PAGE_FEED && v.paused) startCard(v);
     },
   };
 
@@ -821,7 +861,8 @@ export default function Home() {
                         active={index === activeIndex}
                         near={Math.abs(index - settledIndex) <= 1 || index === activeIndex}
                         soundOn={soundOn}
-                        liked={!!liked[item.id]}
+                        silent={silent && index === activeIndex}
+                        liked={liked[item.id] ?? !!item.liked}
                         following={!!followed[item.creatorId]}
                         own={!!me && me.id === item.userId}
                         extraComments={added[item.id] || 0}
@@ -838,6 +879,9 @@ export default function Home() {
               <LiveTab
                 shows={next ? booked : []}
                 wasLive={recording?.wasLive ?? null}
+                sound={recording && <SoundButton on={soundOn && !silent} onClick={toggleFeedSound} />}
+                hearts={recording && <CardHearts item={recording} liked={liked[recording.id] ?? !!recording.liked} own={!!me && me.id === recording.userId} act={act} />}
+                onMedia={(e) => onCardMedia(0, e)}
                 tiles={(feed ?? []).filter((i) => i.kind !== 'photo' && !blocked.has(i.creatorId) && (next || i !== recording)).map(tileOf)}
                 creator={me?.role === 'CREATOR' || me?.role === 'ADMIN'}
                 active={page === PAGE_FEED}
@@ -914,10 +958,8 @@ export default function Home() {
             caption={sheetItem.kind === 'clip' || sheetItem.kind === 'photo' ? sheetItem.text : sheetItem.wasLive ? wasLiveLabel(sheetItem.wasLive.endedAt) : null}
             hashtags={sheetItem.hashtags}
             music={sheetItem.musicTitle}
-            onGift={sheetItem.kind === 'clip' && sheetItem.userId && sheetItem.userId !== me?.id ? () => {
-              if (!localStorage.getItem('token')) { goSignIn(); return; }
-              setSheet({ kind: 'gift', item: sheetItem });
-            } : undefined}
+            onGift={giftable(sheetItem, sheetItem.userId === me?.id) ? () => gift(sheetItem) : undefined}
+            onShare={sheetItem.kind === 'clip' && sheetItem.userId !== me?.id || sheetItem.kind === 'live' ? () => share(sheetItem) : undefined}
             onReport={() => setSheet({ kind: 'report', item: sheetItem })}
           />
           <ReportSheet
@@ -937,16 +979,18 @@ export default function Home() {
               onAdded={() => setAdded((a) => ({ ...a, [sheetItem.id]: (a[sheetItem.id] || 0) + 1 }))}
             />
           )}
-          {sheetItem.kind === 'clip' && sheetItem.userId && (
+          {giftable(sheetItem, sheetItem.userId === me?.id) && (
             <OffStageGiftSheet
               open={sheet?.kind === 'gift'}
               onClose={close}
               creatorId={sheetItem.creatorId}
-              creatorUserId={sheetItem.userId}
+              creatorUserId={sheetItem.userId!}
               creatorName={sheetItem.displayName} creatorUsername={sheetItem.username}
               creatorAvatarUrl={sheetItem.avatarUrl}
-              surface="reel"
-              postId={sheetItem.id}
+              surface={sheetItem.kind === 'clip' ? 'reel' : 'replay'}
+              postId={sheetItem.kind === 'clip' ? sheetItem.id : undefined}
+              isLive={sheetItem.kind === 'live'}
+              liveStreamId={sheetItem.id}
             />
           )}
         </>
@@ -1003,7 +1047,24 @@ function TopTab({ label, on, onClick, right, live, when, onColor }: {
   );
 }
 
+/** A photo has no gift button, and nobody sends a gift to themselves. */
+const giftable = (i: FeedItem, own: boolean) => i.kind !== 'photo' && !!i.userId && !own;
+/** Hearts now: what the server counted, with the viewer's own put in or taken out since. */
+const heartsOf = (i: FeedItem, liked: boolean) => Math.max(0, i.likes - (i.liked ? 1 : 0)) + (liked ? 1 : 0);
+
+function CardHearts({ item, liked, own, act }: { item: FeedItem; liked: boolean; own: boolean; act: { current: CardActions } }) {
+  return (
+    <>
+      <HeartButton liked={liked} n={heartsOf(item, liked)} onClick={() => { haptic('light'); act.current.like(item); }} />
+      <GiftButton name={firstName(item.displayName)} n={item.gifts} onClick={giftable(item, own) ? () => act.current.gift(item) : undefined} />
+    </>
+  );
+}
+
 interface CardActions {
+  gift: (item: FeedItem) => void;
+  /** A tap on the picture starts a video the phone would not start by itself (low power mode). */
+  wake: (index: number) => void;
   like: (item: FeedItem, only?: 'like') => void;
   follow: (creatorId: string) => void;
   share: (item: FeedItem) => void;
@@ -1023,6 +1084,8 @@ interface FeedCardProps {
   /** Close enough to load its video. */
   near: boolean;
   soundOn: boolean;
+  /** Sound is wanted, but the phone keeps this card silent until a tap. */
+  silent: boolean;
   liked: boolean;
   following: boolean;
   own: boolean;
@@ -1034,7 +1097,7 @@ interface FeedCardProps {
 }
 
 /** One card: the picture on top, one strip of words and actions beneath it. */
-const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, liked, following, own, extraComments, act, next, strip, onCloseStrip }: FeedCardProps) {
+const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, silent, liked, following, own, extraComments, act, next, strip, onCloseStrip }: FeedCardProps) {
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
   // A sideways clip or photo is shown whole on the ground colour, never cropped
@@ -1058,6 +1121,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
   const lastTap = useRef(0);
   const onTap = () => {
     if (item.kind === 'live') { act.current.join(item); return; }
+    act.current.wake(index);
     const now = Date.now();
     if (now - lastTap.current < 300) { lastTap.current = 0; act.current.like(item, 'like'); }
     else lastTap.current = now;
@@ -1065,8 +1129,8 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
   const onPlaying = (e: any) => {
     setPlaying(true);
     const host = e?.currentTarget ?? e?.target;
-    const v = host?.shadowRoot?.querySelector?.('video') || host;
-    measure(v?.videoWidth, v?.videoHeight);
+    const v = cardVideo(host);
+    if (v) measure(v.videoWidth, v.videoHeight);
     act.current.playing(index, e);
   };
 
@@ -1090,6 +1154,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
           autoPlay={active ? 'muted' : false}
           playsInline
           onPlaying={onPlaying}
+          onVolumeChange={(e: any) => act.current.playing(index, e)}
           onError={() => setFailed(true)}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', '--media-object-fit': wide ? 'contain' : 'cover', '--controls': 'none', '--media-background-color': 'transparent', pointerEvents: 'none' } as any}
         />
@@ -1104,6 +1169,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
           loop
           onCanPlay={(e) => act.current.ready(index, e)}
           onPlaying={onPlaying}
+          onVolumeChange={(e: any) => act.current.playing(index, e)}
           onError={() => setFailed(true)}
           className={`pointer-events-none absolute inset-0 h-full w-full ${fit}`}
         />
@@ -1115,7 +1181,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
   );
 
   const canHear = playable && !failed;
-  const sound = canHear ? <SoundButton on={soundOn} quiet={wide} onClick={() => act.current.sound()} /> : null;
+  const sound = canHear ? <SoundButton on={soundOn && !silent} quiet={wide} onClick={() => act.current.sound()} /> : null;
 
   if (item.kind === 'live' && item.show) {
     return (
@@ -1125,6 +1191,7 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
         media={media}
         blank={stillGone && (failed || !playable)}
         sound={sound}
+        hearts={<CardHearts item={item} liked={liked} own={own} act={act} />}
         next={next}
         onJoin={() => act.current.join(item)}
         onMore={() => act.current.more(item)}
@@ -1166,11 +1233,13 @@ const FeedCard = memo(function FeedCard({ item, index, active, near, soundOn, li
           following={following}
           onFollow={own ? undefined : () => act.current.follow(item.creatorId)}
           liked={liked}
-          likes={item.likes + (liked ? 1 : 0)}
-          onLike={w ? undefined : () => act.current.like(item)}
+          likes={heartsOf(item, liked)}
+          onLike={() => act.current.like(item)}
+          gifts={item.gifts}
+          onGift={giftable(item, own) ? () => act.current.gift(item) : undefined}
           comments={item.comments + extraComments}
           onComment={w ? undefined : () => act.current.comments(item)}
-          onShare={() => act.current.share(item)}
+          onShare={item.kind === 'clip' && !own ? undefined : () => act.current.share(item)}
           onMore={() => act.current.more(item)}
         />
       }

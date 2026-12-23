@@ -1,14 +1,19 @@
 import {
   AccessToken,
   EgressClient,
+  EgressStatus,
+  ParticipantInfo_State,
   RoomServiceClient,
   StreamOutput,
   StreamProtocol,
+  TrackSource,
+  TwirpError,
   type EgressInfo,
 } from 'livekit-server-sdk';
 import {
   AudioCodec,
   EncodingOptions,
+  ParticipantInfo_Kind,
   TrackType,
   VideoCodec,
 } from '@livekit/protocol';
@@ -46,7 +51,8 @@ export function isLivekitConfigured(): boolean {
 }
 
 /**
- * Generate a publisher access token for a creator joining a LiveKit room.
+ * The creator's own token for their broadcast. They hear and see their guests,
+ * and the layout page finds the host by this role.
  */
 export async function generatePublisherToken(
   roomName: string,
@@ -57,14 +63,16 @@ export async function generatePublisherToken(
     identity,
     name,
     ttl: 6 * 60 * 60, // 6 hours
+    metadata: JSON.stringify({ role: 'host' }),
   });
 
   token.addGrant({
     room: roomName,
     roomJoin: true,
     canPublish: true,
+    canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE],
     canPublishData: true,
-    canSubscribe: false, // publisher doesn't need to subscribe
+    canSubscribe: true,
   });
 
   const jwt = await token.toJwt();
@@ -73,19 +81,106 @@ export async function generatePublisherToken(
 }
 
 /**
- * Create a LiveKit room (optional — rooms auto-create on first join,
- * but explicit creation lets us set options).
+ * A guest's token: camera and mic in this one broadcast, nothing else. It only
+ * has to live long enough to connect; LiveKit renews it while they stay.
  */
-export async function createRoom(roomName: string): Promise<void> {
-  const svc = getRoomService();
-  await svc.createRoom({
-    name: roomName,
-    emptyTimeout: 300, // 5 min grace after last participant leaves
-    // Suite max = host + 3 guests + egress compositor = 5. Tighter cap prevents
-    // abuse where extra identities could be forced in via replayed tokens.
-    maxParticipants: 6,
+export async function generateGuestToken(roomName: string, identity: string, name: string): Promise<string> {
+  const token = new AccessToken(env.LIVEKIT_API_KEY, env.LIVEKIT_API_SECRET, {
+    identity,
+    name,
+    ttl: 10 * 60,
+    metadata: JSON.stringify({ role: 'selected_guest' }),
   });
-  logger.info(`LiveKit room created: ${roomName}`);
+  token.addGrant({
+    room: roomName,
+    roomJoin: true,
+    canPublish: true,
+    canPublishSources: [TrackSource.CAMERA, TrackSource.MICROPHONE],
+    canPublishData: false,
+    canSubscribe: true,
+  });
+  return token.toJwt();
+}
+
+const notThere = (err: unknown) => err instanceof TwirpError && (err.status === 404 || err.code === 'not_found');
+
+/**
+ * User ids connected to a broadcast right now, never the recorder. Null when
+ * LiveKit could not say: callers must then leave everything as it is.
+ */
+export async function peopleInRoom(roomName: string): Promise<string[] | null> {
+  try {
+    const all = await getRoomService().listParticipants(roomName);
+    return all
+      .filter((p) => p.kind === ParticipantInfo_Kind.STANDARD && !p.permission?.recorder && !p.permission?.hidden && p.state !== ParticipantInfo_State.DISCONNECTED)
+      .map((p) => p.identity);
+  } catch (err: any) {
+    if (notThere(err)) return [];
+    logger.warn(`LiveKit room "${roomName}": could not list people: ${err?.message || err}`);
+    return null;
+  }
+}
+
+/**
+ * Disconnect one person and end every pass they hold. LiveKit gives each guest
+ * a renewed pass as they join, so the cut-off is this second: without it a pass
+ * under a minute old would still open the door. A later invite makes a newer
+ * pass, which works. LiveKit Cloud only; elsewhere the guest sweep does it.
+ * Already gone counts as done; false means try again.
+ */
+export async function removeFromRoom(roomName: string, identity: string): Promise<boolean> {
+  try {
+    await getRoomService().removeParticipant(roomName, identity, { revokeTokenTs: BigInt(Math.floor(Date.now() / 1000)) });
+    return true;
+  } catch (err: any) {
+    if (notThere(err)) return true;
+    logger.warn(`LiveKit room "${roomName}": could not remove ${identity}: ${err?.message || err}`);
+    return false;
+  }
+}
+
+// ─── The broadcast's layout page ──────────────────────────────────
+// client/src/pages/egress.tsx draws everyone on camera inside the middle of the
+// picture, the part a phone shows. LiveKit's own grid would cut people in half.
+
+const LAYOUT_PATH = '/egress';
+const LAYOUT_MARK = 'bwm-broadcast-layout';
+
+/** Whether new shows go out through our page. Only then can guests be seen. */
+export const layoutPageOn = () => env.BROADCAST_LAYOUT.trim().toLowerCase() === 'page';
+
+/** The page's address when it is up and ours; null means use the built-in grid. */
+export async function findLayoutPage(): Promise<string | null> {
+  if (!layoutPageOn()) return null;
+  try {
+    const page = new URL(LAYOUT_PATH, env.CLIENT_URL);
+    // LiveKit's recorder opens it from outside, so a local address is no use.
+    if (page.protocol !== 'https:') return null;
+    const res = await fetch(page, { signal: AbortSignal.timeout(2000) });
+    if (res.status === 200 && (await res.text()).includes(LAYOUT_MARK)) return res.url || page.href;
+    logger.warn(`Broadcast layout page answered ${res.status} without our mark; using the built-in grid`);
+  } catch (err: any) {
+    logger.warn(`Broadcast layout page not reachable (${err?.message || err}); using the built-in grid`);
+  }
+  return null;
+}
+
+/** Whether the show on air now is drawn by our page. Throws if LiveKit can't say. */
+export async function showsGuests(roomName: string): Promise<boolean> {
+  const running = await getEgressClient().listEgress({ roomName, active: true });
+  return running.some(
+    (e) => e.request.case === 'roomComposite' && new URL(e.request.value.customBaseUrl || 'none:').pathname === LAYOUT_PATH,
+  );
+}
+
+/** True when the recorder never got a picture going. False when unsure. */
+export async function egressIsStuck(egressId: string): Promise<boolean> {
+  try {
+    const [info] = await getEgressClient().listEgress({ egressId });
+    return !!info && [EgressStatus.EGRESS_STARTING, EgressStatus.EGRESS_FAILED, EgressStatus.EGRESS_ABORTED].includes(info.status);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -96,6 +191,7 @@ export async function startRtmpEgress(
   roomName: string,
   rtmpUrl: string,
   streamKey: string,
+  layoutPage: string | null = null,
 ): Promise<string> {
   const egress = getEgressClient();
   const fullRtmpUrl = `${rtmpUrl}/${streamKey}`;
@@ -107,6 +203,7 @@ export async function startRtmpEgress(
 
   const info: EgressInfo = await egress.startRoomCompositeEgress(roomName, output, {
     layout: 'grid',
+    ...(layoutPage ? { customBaseUrl: layoutPage } : {}),
     encodingOptions: new EncodingOptions({
       audioCodec: AudioCodec.AAC,
       audioBitrate: 128000,
@@ -120,7 +217,7 @@ export async function startRtmpEgress(
   });
 
   const egressId = info.egressId;
-  logger.info(`LiveKit RTMP egress started: ${egressId} for room "${roomName}"`);
+  logger.info(`LiveKit RTMP egress started: ${egressId} for room "${roomName}", ${layoutPage ? 'our layout page' : 'built-in grid'}`);
   return egressId;
 }
 

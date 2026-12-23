@@ -21,7 +21,7 @@ vi.mock('../../server/src/utils/prisma', () => {
   };
   const deliveries = {
     findMany: async ({ where }: any) =>
-      h.db.deliveries.filter((d: any) => d.type === where.notificationType && inList(where)(d) && aboutRoom(where)(d) && after(where)(d)),
+      h.db.deliveries.filter((d: any) => where.notificationType.in.includes(d.type) && inList(where)(d) && aboutRoom(where)(d) && after(where)(d)),
     findFirst: async ({ where }: any) =>
       h.db.deliveries.find((d: any) => d.type === where.notificationType && d.userId === where.userId && aboutRoom(where)(d)) ?? null,
     create: async ({ data }: any) => h.db.deliveries.push({ at: Date.now(), ...data, type: data.notificationType }),
@@ -39,7 +39,7 @@ vi.mock('../../server/src/utils/prisma', () => {
     $executeRaw: async () => 1,
     creatorProfile: { findUnique: async () => h.db.creator },
     userFollow: { findMany: async () => h.db.follows.map((followerId: string) => ({ followerId })) },
-    streamRsvp: { findMany: async () => [] },
+    streamRsvp: { findMany: async () => h.db.rsvps.map((userId: string) => ({ userId })) },
     pushDevice: { findMany: async () => h.db.devices.map((userId: string) => ({ userId })) },
     userBlock: { findMany: async () => h.db.blocks },
     user: {
@@ -74,7 +74,7 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 beforeEach(() => {
   h.db = {
     creator: { userId: 'maya', user: { hiddenFromPublic: false, username: 'maya', displayName: 'Maya', avatarUrl: 'https://x.test/a.jpg' } },
-    follows: ['fan'], devices: ['fan', 'guest', 'owner', 'maya'], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
+    follows: ['fan'], rsvps: [], devices: ['fan', 'guest', 'owner', 'maya'], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
   };
   h.emits.length = 0;
   h.push.mockClear();
@@ -121,32 +121,84 @@ describe('going live', () => {
     age(3 * hour);
     h.db.endedAt = new Date(Date.now() - 5 * 60_000);
     expect(await goLive()).toBe(3);
-    // Stopped, and back an hour later: a new one, and still only once.
+    // Stopped, and back an hour later: a new one for owners, and still only
+    // once. Fans were rung three hours before that, so their phones stay quiet.
     age(hour);
     h.db.endedAt = new Date(Date.now() - hour);
-    expect(await goLive()).toBe(6);
-    expect(await goLive()).toBe(6);
+    expect(await goLive()).toBe(4);
+    expect(await goLive()).toBe(4);
+    expect(h.push).toHaveBeenCalledTimes(2 + 2); // two fans, and the owner twice
+    // Six hours after the first ring it counts as news again.
+    age(2 * hour);
+    h.db.endedAt = new Date(Date.now() - 2 * hour);
+    expect(await goLive()).toBe(7);
     // A room whose end was never reported is not silent for ever.
     expect(thisLiveSince(null, 100 * hour).getTime()).toBe(88 * hour);
   });
 
   it('comes through after the 15 minute reminder, which is its own kind', async () => {
     h.db.upcoming = [{ id: 's1', title: 'One', creatorId: 'c1' }];
+    h.db.rsvps = ['fan'];
     await notifyShowsStartingSoon();
     await notifyShowsStartingSoon();
     await notifyCreatorLive('c1', 'Maya', 'One', 's1');
     expect(h.db.rows.filter((r: any) => r.userId === 'fan').map((r: any) => r.data.kind)).toEqual(['soon', 'live']);
   });
 
-  it('sends the reminder once to owners, and not across a block', async () => {
+  it('sends the reminder once, to owners and to people who said yes, not to followers or across a block', async () => {
     h.db.upcoming = [{ id: 's1', title: 'One', creatorId: 'c1' }];
-    h.db.follows = ['fan', 'owner', 'blocked'];
+    h.db.follows = ['fan', 'follower', 'owner', 'blocked'];
+    h.db.rsvps = ['fan', 'owner', 'blocked'];
     h.db.blocks = [{ blockerId: 'blocked', blockedId: 'maya' }];
     await notifyShowsStartingSoon();
     await settle();
     await notifyShowsStartingSoon();
     await settle();
     expect(h.db.rows.map((r: any) => `${r.userId} ${r.type}`).sort()).toEqual(['fan stream_live', 'owner owner_show_soon']);
+  });
+
+  it('rings once for three lives in a quarter of an hour, and still drops down in an open app', async () => {
+    for (const s of ['s1', 's2', 's3']) await notifyCreatorLive('c1', 'Maya', 'Take', s);
+    await settle();
+    const forFan = h.emits.filter((e) => e.room === 'user:fan');
+    expect(h.push.mock.calls.filter((c: any) => c[0] === 'fan')).toHaveLength(1);
+    expect(h.db.rows.filter((r: any) => r.userId === 'fan')).toHaveLength(1);
+    expect(forFan.map((e) => e.row.data.streamId)).toEqual(['s1', 's2', 's3']);
+    expect(new Set(forFan.map((e) => e.row.id)).size).toBe(3);
+    expect(forFan[2].row).toMatchObject({ userId: 'fan', type: 'stream_live', isRead: true, data: { kind: 'live' } });
+    expect(Number.isNaN(Date.parse(new Date(forFan[2].row.createdAt).toISOString()))).toBe(false);
+    // A reconnect of the third one is not a fourth card.
+    await notifyCreatorLive('c1', 'Maya', 'Take', 's3');
+    await settle();
+    expect(h.emits.filter((e) => e.room === 'user:fan')).toHaveLength(3);
+  });
+
+  it('always rings someone who said yes to this show, once', async () => {
+    await notifyCreatorLive('c1', 'Maya', 'Test', 's1');
+    h.db.rsvps = ['fan'];
+    await notifyCreatorLive('c1', 'Maya', 'The show', 's2');
+    await notifyCreatorLive('c1', 'Maya', 'The show', 's2');
+    h.db.rsvps = [];
+    await notifyCreatorLive('c1', 'Maya', 'After', 's3');
+    const rung = (id: string) => h.push.mock.calls.filter((c: any) => c[0] === id).map((c: any) => c[1].url);
+    expect(rung('fan')).toEqual(['/stream/s1', '/stream/s2']);
+    expect(rung('guest')).toEqual(['/stream/s1']);
+  });
+
+  it('counts six hours, and each creator apart', async () => {
+    const minute = 60_000;
+    const age = (ms: number) => [...h.db.rows, ...h.db.deliveries].forEach((r: any) => { r.at -= ms; });
+    const rings = async (creator: string, stream: string) => {
+      h.push.mockClear();
+      await notifyCreatorLive(creator, 'X', 't', stream);
+      return h.push.mock.calls.length;
+    };
+    expect(await rings('c1', 's1')).toBe(2);
+    age(359 * minute);
+    expect(await rings('c1', 's2')).toBe(0);
+    expect(await rings('c2', 's3')).toBe(2);
+    age(2 * minute); // 6 h 1 min since the last ring; the silent one in between does not count
+    expect(await rings('c1', 's4')).toBe(2);
   });
 
   it('respects blocks, the off switch and quiet hours, reminder included', async () => {

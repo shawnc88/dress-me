@@ -1,9 +1,10 @@
 import { ReactNode } from 'react';
 import { useRouter } from 'next/router';
-import { Ellipsis, Heart, MessageCircle, Share, Volume2, VolumeX } from 'lucide-react';
+import { Ellipsis, MessageCircle, Share, Volume2, VolumeX } from 'lucide-react';
 import { Face } from '@/components/ui/Face';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { Row } from '@/components/ui/Row';
+import { GiftButton, HeartButton } from './Hearts';
 import { firstName, isHouseAccount } from '@/lib/shows';
 import { haptic } from '@/utils/native';
 
@@ -49,8 +50,8 @@ export function count(n: number): string {
 }
 
 /** One icon under the picture. The count appears only when there is something to count. */
-export function ApronIcon({ label, n = 0, pressed, onClick, children }: {
-  label: string; n?: number; pressed?: boolean; onClick: () => void; children: ReactNode;
+export function ApronIcon({ label, n = 0, word, pressed, onClick, children }: {
+  label: string; n?: number; /** Under the icon while there is no count, where the picture alone is not clear. */ word?: string; pressed?: boolean; onClick: () => void; children: ReactNode;
 }) {
   return (
     <button
@@ -62,6 +63,7 @@ export function ApronIcon({ label, n = 0, pressed, onClick, children }: {
     >
       {children}
       {n > 0 && <span aria-hidden className="mt-0.5 text-[13px] font-medium leading-[14px] tabular-nums text-secondary">{count(n)}</span>}
+      {!n && word && <span aria-hidden className="mt-0.5 text-[13px] font-medium leading-[14px] text-secondary">{word}</span>}
     </button>
   );
 }
@@ -85,15 +87,19 @@ interface ClipApronProps {
   likes?: number;
   /** Left out where there is nothing to like or comment on. */
   onLike?: () => void;
+  gifts?: number;
+  /** Opens the gift sheet. Leave out on your own clip: then only the count shows. */
+  onGift?: () => void;
   comments?: number;
   onComment?: () => void;
-  onShare: () => void;
+  /** Left out where Share is in the More sheet instead, to leave room for the name. */
+  onShare?: () => void;
   onMore: () => void;
 }
 
 /** The 67px strip under a clip: who made it, what they wrote, and what you can do. */
 export function ClipApron({
-  name, username, avatarUrl, face = name, action, line, notice, following, onFollow, liked, likes = 0, onLike, comments = 0, onComment, onShare, onMore,
+  name, username, avatarUrl, face = name, action, line, notice, following, onFollow, liked, likes = 0, onLike, gifts = 0, onGift, comments = 0, onComment, onShare, onMore,
 }: ClipApronProps) {
   const router = useRouter();
   const icon = { size: 24, strokeWidth: 1.9, 'aria-hidden': true } as const;
@@ -126,20 +132,19 @@ export function ClipApron({
       </div>
       <div className="ml-1 flex flex-none items-center">
         {onLike && (
-          <ApronIcon label="Like" n={likes} pressed={!!liked} onClick={() => { haptic('light'); onLike(); }}>
-            <Heart {...icon} className={liked ? 'fill-current text-[#FF8DBB]' : ''} />
-          </ApronIcon>
+          <HeartButton liked={!!liked} n={likes} onClick={() => { haptic('light'); onLike(); }} />
         )}
+        {(onGift || gifts > 0) && <GiftButton name={firstName(face)} n={gifts} onClick={onGift} />}
         {onComment && <ApronIcon label="Comments" n={comments} onClick={onComment}><MessageCircle {...icon} /></ApronIcon>}
         {action}
-        <ApronIcon label="Share" onClick={onShare}><Share {...icon} size={23} /></ApronIcon>
+        {onShare && <ApronIcon label="Share" onClick={onShare}><Share {...icon} size={23} /></ApronIcon>}
         <ApronIcon label="More" onClick={onMore}><Ellipsis {...icon} /></ApronIcon>
       </div>
     </div>
   );
 }
 
-/** Sound on or off, at the picture's bottom right. */
+/** Sound on or off, at the picture's bottom right. Off says what a tap does: a lone crossed-out speaker was missed. */
 export function SoundButton({ on, onClick, quiet }: {
   on: boolean;
   onClick: () => void;
@@ -147,9 +152,11 @@ export function SoundButton({ on, onClick, quiet }: {
   quiet?: boolean;
 }) {
   const Icon = on ? Volume2 : VolumeX;
+  const look = `${on ? 'q-btn-icon' : 'gap-2 !px-4'} ${quiet ? 'q-btn-quiet' : 'q-btn-video'}`;
   return (
-    <button type="button" onClick={onClick} aria-label={on ? 'Mute' : 'Turn sound on'} className={`q-btn q-btn-icon ml-auto ${quiet ? 'q-btn-quiet' : 'q-btn-video'}`}>
+    <button type="button" onClick={onClick} aria-label={on ? 'Turn sound off' : 'Tap for sound'} className={`q-btn ml-auto flex-none ${look}`}>
       <Icon aria-hidden size={22} strokeWidth={1.9} />
+      {!on && <span>Tap for sound</span>}
     </button>
   );
 }
@@ -165,12 +172,13 @@ interface MoreSheetProps {
   /** Library music that replaced the clip's own sound. */
   music?: string | null;
   onGift?: () => void;
+  onShare?: () => void;
   onReport: () => void;
   children?: ReactNode;
 }
 
 /** Everything that does not fit under the picture: the whole caption, a gift, report and block. */
-export function ClipMoreSheet({ open, onClose, name, username, title, caption, hashtags = [], music, onGift, onReport, children }: MoreSheetProps) {
+export function ClipMoreSheet({ open, onClose, name, username, title, caption, hashtags = [], music, onGift, onShare, onReport, children }: MoreSheetProps) {
   const router = useRouter();
   // One sheet at a time: this one leaves before the next arrives.
   const then = (f: () => void) => () => { onClose(); f(); };
@@ -189,6 +197,7 @@ export function ClipMoreSheet({ open, onClose, name, username, title, caption, h
       <div className={title || caption || hashtags.length || music ? 'mt-3 border-t border-hairline' : ''}>
         {children}
         {onGift && <Row title={`Send ${firstName(name)} a gift`} onClick={then(onGift)} />}
+        {onShare && <Row title="Share" onClick={then(onShare)} />}
         <Row title="See profile" onClick={then(() => router.push(`/profile/${username}`))} />
         <Row title="Report or block" onClick={then(onReport)} />
       </div>

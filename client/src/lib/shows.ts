@@ -8,12 +8,15 @@ import { apiFetch } from '@/utils/api';
 
 export interface ShowCreator {
   creatorId: string;
-  /** User id; missing on recordings. Compare with the signed-in user for "own show". */
+  /** User id. Compare with the signed-in user for "own show". */
   userId?: string;
   username: string;
   displayName: string;
   avatarUrl: string | null;
 }
+
+/** Hearts and gifts so far; `liked` is the viewer's own. */
+export interface Hearts { likes: number; liked: boolean; gifts: number }
 
 export interface Show {
   id: string;
@@ -27,6 +30,7 @@ export interface Show {
   thumbnailUrl: string | null;
   playbackId: string | null;
   creator: ShowCreator;
+  hearts?: Hearts;
 }
 
 /** A finished show anyone may watch again. Always label it wasLiveLabel(). */
@@ -38,6 +42,9 @@ export interface WasLive {
   playbackId: string | null;
   thumbnailUrl: string | null;
   creator: ShowCreator;
+  likes?: number;
+  liked?: boolean;
+  gifts?: number;
 }
 
 /** Maps a raw /api/streams row (also what /api/streams/:id returns as `stream`). */
@@ -52,6 +59,7 @@ export function toShow(s: any): Show {
     weekly: s.recurrenceRule === 'weekly',
     thumbnailUrl: s.thumbnailUrl || null,
     playbackId: s.muxPlaybackId ?? null,
+    hearts: { likes: s.likes ?? 0, liked: !!s.liked, gifts: s.gifts ?? 0 },
     creator: {
       creatorId: s.creatorId ?? s.creator?.id,
       userId: s.creator?.userId,

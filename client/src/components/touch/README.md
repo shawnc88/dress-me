@@ -39,7 +39,7 @@ What the client does (`lib/touch/useSendGuard.ts`, one guard per `recipientId`, 
 | `PrizeInspector` badge | `pages/profile/index.tsx`, `pages/settings/plus.tsx` | "Plus" on `PlusCard`, the Gold badge row, and your own membership badge on a creator's profile. Other people's badges are not tappable. Streak badges need a home first |
 | `PrizeInspector` prize | `pages/giveaways.tsx` | "Look at the prize" on each giveaway; entering stays its own free button |
 | `DockablePiece` camera | any screen during a call | `components/calls/CallHost.tsx` own-camera tile; hidden, not removed, while the camera is off |
-| `DockablePiece` camera | `pages/suite/[streamId].tsx` | `components/suite/MultiGuestLiveLayout.tsx`, when you and one other person are on camera. With 1, 3 or 4 people `fill` puts the same element in the grid |
+| `DockablePiece` camera | `pages/suite/[streamId].tsx` | not wired: guests are now in the show itself, and their screen shows the same split viewers get |
 | `DockablePiece` goal | `pages/stream/[id].tsx` | not wired: `components/stream/GiftGoalBar.tsx`, `corners={['tl','bl']}` |
 | `FloatingLive` | `pages/_app.tsx` | not wired: needs one app-level owner of the video |
 | `HostStickers` | `pages/dashboard/go-live.tsx` | not wired: `components/creator/HostRoom.tsx`; viewers cannot see stickers until a server event exists |

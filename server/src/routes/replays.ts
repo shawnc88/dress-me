@@ -3,8 +3,9 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
+import { heartsOnStreams } from '../services/hearts';
 import { isPlus } from '../services/plus';
-import { canWatchStream } from '../services/streamAccess';
+import { assertNotBlocked, canWatchStream } from '../services/streamAccess';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { recordingStill } from '../utils/recordingStill';
 import { threadsToCents } from '../utils/revenue';
@@ -154,7 +155,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
       take: 200,
       select: {
         id: true, title: true, startedAt: true, endedAt: true, replayUrl: true, thumbnailUrl: true, creatorId: true,
-        creator: { select: { user: { select: { username: true, displayName: true, avatarUrl: true } } } },
+        creator: { select: { userId: true, user: { select: { username: true, displayName: true, avatarUrl: true } } } },
       },
     });
 
@@ -173,11 +174,12 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
         seconds,
         playbackId: /stream\.mux\.com\/([^./?]+)/.exec(s.replayUrl || '')?.[1] ?? null,
         thumbnailUrl: s.thumbnailUrl || recordingStill(s.replayUrl, STILL_SIZE),
-        creator: { creatorId: s.creatorId, ...s.creator.user },
+        creator: { creatorId: s.creatorId, userId: s.creator.userId, ...s.creator.user },
       });
       if (replays.length >= limit) break;
     }
-    res.json({ replays });
+    const hearts = await heartsOnStreams(replays.map((r) => r.id), req.user?.userId);
+    res.json({ replays: replays.map((r) => ({ ...r, ...hearts(r.id) })) });
   } catch (err) {
     next(err);
   }
@@ -213,6 +215,66 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
   }
 });
 
+type ReplayStream = {
+  status: string; replayUrl: string | null; endedAt: Date | null; streamType: string; creatorId: string;
+  creator: { userId: string; user: { username: string; hiddenFromPublic: boolean } };
+};
+
+/** The one rule for a recording: who may play it, and so who may like it. */
+async function watchableReplay<T extends ReplayStream>(stream: T | null, user: Request['user']): Promise<T> {
+  if (!stream || !stream.replayUrl || !OVER.some((s) => s === stream.status)) {
+    throw new AppError(404, 'Replay not found');
+  }
+  // Someone who deleted their account took their recordings with them.
+  if (stream.creator.user.hiddenFromPublic || stream.creator.user.username.startsWith('deleted_')) {
+    throw new AppError(404, 'Replay not found');
+  }
+  if (user && (await getBlockedCreatorIds(user.userId)).has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+
+  // A members-only show stays members-only once it is a recording. Neither
+  // the free window nor Plus opens it; the same membership that opened the
+  // live room does (see GET /api/streams/:id).
+  if (!(await canWatchStream(stream, user))) {
+    throw new AppError(403, 'This recording is for members.').withCode('MEMBERS_ONLY');
+  }
+
+  // The creator watching their own replay is not spending a Plus perk.
+  const own = !!user && stream.creator.userId === user.userId;
+  const free = !!stream.endedAt && stream.endedAt.getTime() >= Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
+  if (!own && !free && user?.role !== 'ADMIN' && !(user && (await isPlus(user.userId)))) {
+    throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED');
+  }
+  return stream;
+}
+
+// POST /api/streams/:id/like — a heart on a show, live or recorded. A second
+// one takes it back. Only for people who may watch it.
+streamReplayRouter.post('/:id/like', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const streamId = req.params.id;
+    const userId = req.user!.userId;
+    const stream = await prisma.stream.findUnique({
+      where: { id: streamId },
+      select: {
+        status: true, replayUrl: true, endedAt: true, streamType: true, creatorId: true,
+        creator: { select: { userId: true, user: { select: { username: true, hiddenFromPublic: true } } } },
+      },
+    });
+    if (stream?.status === 'LIVE') {
+      await assertNotBlocked(req.user, stream.creator.userId);
+      if (stream.creator.user.hiddenFromPublic && stream.creator.userId !== userId) throw new AppError(404, 'Stream not found');
+      if (!(await canWatchStream(stream, req.user))) throw new AppError(403, 'This show is for members.').withCode('MEMBERS_ONLY');
+    } else await watchableReplay(stream, req.user);
+
+    const taken = await prisma.streamLike.deleteMany({ where: { streamId, userId } });
+    // Two taps at once make one like, never an error.
+    if (!taken.count) await prisma.streamLike.createMany({ data: [{ streamId, userId }], skipDuplicates: true });
+    res.json({ liked: !taken.count, likes: await prisma.streamLike.count({ where: { streamId } }) });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/streams/:id/replay — the player payload. Free for everyone, signed
 // in or not, for FREE_REPLAY_DAYS after the show; older ones are Plus only.
 streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
@@ -220,7 +282,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
     const userId = req.user?.userId ?? null;
     const streamId = req.params.id;
 
-    const stream = await prisma.stream.findUnique({
+    const stream = await watchableReplay(await prisma.stream.findUnique({
       where: { id: streamId },
       select: {
         id: true,
@@ -246,36 +308,8 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
           },
         },
       },
-    });
-    if (!stream || !stream.replayUrl || !OVER.some((s) => s === stream.status)) {
-      throw new AppError(404, 'Replay not found');
-    }
-    if (stream.creator?.user?.hiddenFromPublic) throw new AppError(404, 'Replay not found');
-    // Someone who deleted their account took their recordings with them.
-    if (stream.creator?.user?.username?.startsWith('deleted_')) throw new AppError(404, 'Replay not found');
-
-    if (userId) {
-      const blocked = await getBlockedCreatorIds(userId);
-      if (blocked.has(stream.creatorId)) throw new AppError(404, 'Replay not found');
-    }
-
-    // The creator watching their own replay is not spending a Plus perk.
-    const ownReplay = !!userId && stream.creator?.userId === userId;
-    const free =
-      !!stream.endedAt &&
-      stream.endedAt.getTime() >= Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000;
-    const staff = req.user?.role === 'ADMIN';
-
-    // A members-only show stays members-only once it is a recording. Neither
-    // the free window nor Plus opens it; the same membership that opened the
-    // live room does (see GET /api/streams/:id).
-    if (!(await canWatchStream(stream, req.user))) {
-      throw new AppError(403, 'This recording is for members.').withCode('MEMBERS_ONLY');
-    }
-
-    if (!ownReplay && !free && !staff && !(userId && (await isPlus(userId)))) {
-      throw new AppError(403, 'Replays are a Plus perk.').withCode('PLUS_REQUIRED');
-    }
+    }), req.user);
+    const ownReplay = stream.creator.userId === userId;
 
     // The gift wall for THIS show — the proof that the room was generous.
     const gifts = await prisma.gift.findMany({
@@ -329,6 +363,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
         startedAt: stream.startedAt,
         endedAt: stream.endedAt,
         peakViewers: stream.peakViewers,
+        ...(await heartsOnStreams([stream.id], userId))(stream.id),
       },
       creator: {
         creatorId: stream.creator?.id ?? stream.creatorId,

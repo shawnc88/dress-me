@@ -4,12 +4,14 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { createMuxLiveStream, completeMuxStream, disableMuxStream, getMuxStreamStatus, isMuxConfigured, type LatencyMode } from '../services/streaming/mux';
-import { isLivekitConfigured, startRtmpEgress, verifyPublisherTracks, stopEgress, deleteRoom } from '../services/streaming/livekit';
+import { deleteRoom, egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, startRtmpEgress, stopEgress, verifyPublisherTracks } from '../services/streaming/livekit';
+import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { rollRecurringShow } from '../services/recurrence';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
+import { heartsOnStreams } from '../services/hearts';
 import { assertNotBlocked, canWatchStream, playbackFor } from '../services/streamAccess';
 
 export const streamRouter = Router();
@@ -141,7 +143,8 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
       skip: Number(offset),
     });
 
-    res.json({ streams: streams.map(publicStream) });
+    const hearts = status === 'LIVE' ? await heartsOnStreams(streams.map((s) => s.id), req.user?.userId) : null;
+    res.json({ streams: streams.map((s) => ({ ...publicStream(s), ...hearts?.(s.id) })) });
   } catch (err) {
     next(err);
   }
@@ -460,6 +463,25 @@ streamRouter.post(
   }
 );
 
+const MUX_RTMP_URL = 'rtmp://global-live.mux.com:5222/app';
+/** A recorder normally has its picture within a few seconds. */
+const PICTURE_WAIT_MS = 25_000;
+
+/**
+ * Our layout page answered, but no picture came out of it: start again on
+ * LiveKit's built-in grid, so a fault in that page can't keep a show off air.
+ */
+export async function fallBackToGrid(streamId: string, egressId: string, streamKey: string): Promise<void> {
+  const waiting = { id: streamId, livekitEgressId: egressId, status: { notIn: ['LIVE' as const, 'ENDED' as const, 'ARCHIVED' as const] } };
+  if (!(await prisma.stream.count({ where: waiting })) || !(await egressIsStuck(egressId))) return;
+  if (!(await peopleInRoom(streamId))?.length) return; // the host has gone
+  logger.error(`Stream ${streamId}: no picture from the layout page, starting again on the built-in grid`);
+  await stopEgress(egressId).catch(() => {});
+  const next = await startRtmpEgress(streamId, MUX_RTMP_URL, streamKey);
+  const { count } = await prisma.stream.updateMany({ where: waiting, data: { livekitEgressId: next } });
+  if (!count) await stopEgress(next).catch(() => {}); // ended meanwhile
+}
+
 // Go live — marks stream as STARTING, Mux webhook will set LIVE when RTMP connects
 streamRouter.post(
   '/:id/live',
@@ -499,7 +521,7 @@ streamRouter.post(
             hasAudio: trackInfo.hasAudio,
             hasVideo: trackInfo.hasVideo,
             trackCount: trackInfo.trackCount,
-            rtmpUrl: 'rtmp://global-live.mux.com:5222/app',
+            rtmpUrl: MUX_RTMP_URL,
             streamKeySuffix: existing.muxStreamKey.slice(-6),
           });
 
@@ -515,11 +537,9 @@ streamRouter.post(
           }
 
           logger.info(`Stream ${sid}: starting RTMP egress from LiveKit to Mux`);
-          egressId = await startRtmpEgress(
-            sid,
-            'rtmp://global-live.mux.com:5222/app',
-            existing.muxStreamKey,
-          );
+          const layoutPage = await findLayoutPage();
+          egressId = await startRtmpEgress(sid, MUX_RTMP_URL, existing.muxStreamKey, layoutPage);
+          if (layoutPage) setTimeout(() => { fallBackToGrid(sid, egressId!, existing.muxStreamKey!).catch(() => {}); }, PICTURE_WAIT_MS).unref();
           logger.info(`Stream ${sid}: egress started successfully — ${egressId}`);
         } catch (err: any) {
           logger.error(`Stream ${sid}: EGRESS FAILED — ${err.message}`, { stack: err.stack });
@@ -568,6 +588,7 @@ streamRouter.post(
       }
 
       if (existing.status === 'ENDED' || existing.status === 'ARCHIVED') {
+        await closeSuite(existing.id).catch(() => {}); // nobody stays on camera in a show that is over
         return res.json({ stream: existing, alreadyEnded: true });
       }
 
@@ -577,7 +598,8 @@ streamRouter.post(
         await disableMuxStream(existing.muxStreamId).catch(() => {});
       }
 
-      // Stop LiveKit egress and clean up room
+      // Stop LiveKit egress and clean up room. Closing it disconnects any guests.
+      await closeSuite(existing.id, { disconnect: false }).catch((err) => logger.warn(`Stream ${existing.id}: suite not closed: ${err?.message || err}`));
       if (existing.livekitEgressId && isLivekitConfigured()) {
         await stopEgress(existing.livekitEgressId).catch(() => {});
       }

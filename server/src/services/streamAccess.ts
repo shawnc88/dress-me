@@ -25,18 +25,19 @@ export async function assertNotBlocked(viewer: Viewer, creatorUserId: string): P
 export async function canWatchStream(
   stream: { streamType: string; creatorId: string; creator: { userId: string } },
   user: Viewer,
+  db: Pick<typeof prisma, 'fanSubscription' | 'fanSubGrant'> = prisma,
 ): Promise<boolean> {
   if (stream.streamType === 'PUBLIC') return true;
   if (!user) return false;
   // Creators always get into their own room, and owners into every room.
   if (stream.creator.userId === user.userId || user.role === 'ADMIN') return true;
 
-  const sub = await prisma.fanSubscription.findUnique({
+  const sub = await db.fanSubscription.findUnique({
     where: { userId_creatorId: { userId: user.userId, creatorId: stream.creatorId } },
   });
   if (sub?.status === 'ACTIVE') return true;
   // A gifted membership opens the same door (spec §4c read site 2).
-  return !!(await getActiveFanSubGrant(user.userId, stream.creatorId));
+  return !!(await getActiveFanSubGrant(user.userId, stream.creatorId, db));
 }
 
 export interface Playback {

@@ -70,7 +70,7 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
         <p role="status" className="pb-2 text-body text-secondary">You can keep watching from here.</p>
       ) : (
         <>
-          <p className="text-body text-secondary">Everyone in the show will see and hear you, next to the host. Your camera and microphone turn on when you join.</p>
+          <p className="text-body text-secondary">Everyone in the show will see and hear you, next to the host. Your camera and microphone turn on when you join. The show may be recorded.</p>
           <p className="pt-2 text-body tabular-nums text-secondary">
             {timeLeft > 0 && `Open for ${minutes}:${seconds.toString().padStart(2, '0')}`}&nbsp;
           </p>

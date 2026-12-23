@@ -82,6 +82,7 @@ export function NotificationBell() {
       case 'new_comment': return <MessageCircle className="w-4 h-4 text-violet-400" />;
       case 'new_message': return <MessageCircle className="w-4 h-4 text-gold-400" />;
       case 'new_follower': return <UserPlus className="w-4 h-4 text-green-400" />;
+      case 'suite_invite':
       case 'stream_live': return <Radio className="w-4 h-4 text-red-400" />;
       case 'owner_live':
       case 'owner_show_soon': return <Radio className="w-4 h-4 text-red-400" />;
@@ -110,7 +111,7 @@ export function NotificationBell() {
     const d = n.data || {};
     if (n.type.startsWith('owner_')) return typeof d.url === 'string' && d.url.startsWith('/') ? d.url : null;
     if (n.type === 'new_message') return d.conversationId ? `/messages/${d.conversationId}` : '/messages';
-    if (n.type === 'stream_live' && d.streamId) return `/stream/${d.streamId}`;
+    if ((n.type === 'stream_live' || n.type === 'suite_invite') && d.streamId) return `/stream/${d.streamId}`;
     if ((n.type === 'post_like' || n.type === 'new_comment') && d.reelId) return `/reels/${d.reelId}`;
     if (n.type === 'new_follower' || n.type === 'gift_received' || n.type === 'post_like' || n.type === 'new_comment') return '/profile';
     return null;

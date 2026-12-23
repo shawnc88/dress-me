@@ -1,26 +1,21 @@
 import { useRouter } from 'next/router';
-import { useState, useEffect, Component, ReactNode } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
+import type { OffCamera } from '@/components/suite/MultiGuestLiveLayout';
 import { SuiteNotice } from '@/components/suite/SuiteInviteModal';
 import { apiFetch } from '@/utils/api';
 
-const MultiGuestLiveLayout = dynamic(
-  () => import('@/components/suite/MultiGuestLiveLayout'),
-  {
-    ssr: false,
-    loading: () => <SuiteNotice title="Connecting" />,
-  }
-);
+const GuestRoom = dynamic(() => import('@/components/suite/MultiGuestLiveLayout'), {
+  ssr: false,
+  loading: () => <SuiteNotice title="Connecting" />,
+});
 
 /** Error boundary to catch LiveKit rendering crashes */
-class SuiteErrorBoundary extends Component<{ children: ReactNode; onError: () => void }, { hasError: boolean; error?: string }> {
-  constructor(props: any) {
-    super(props);
-    this.state = { hasError: false };
-  }
-  static getDerivedStateFromError(error: Error) {
-    return { hasError: true, error: error.message };
+class SuiteErrorBoundary extends Component<{ children: ReactNode; onError: () => void }, { hasError: boolean }> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
   }
   render() {
     if (this.state.hasError) {
@@ -36,157 +31,94 @@ class SuiteErrorBoundary extends Component<{ children: ReactNode; onError: () =>
   }
 }
 
+const OFF: Record<OffCamera, { title: string; detail: string }> = {
+  left: { title: "You're off camera", detail: 'Thanks for joining in.' },
+  removed: { title: "You're off camera", detail: 'Your turn on camera has ended. You can keep watching.' },
+  over: { title: 'The show has ended', detail: 'Thanks for joining in.' },
+  'no-host': { title: 'The host has gone', detail: 'Their connection dropped, so your turn on camera has ended.' },
+  elsewhere: { title: 'You joined on another device', detail: 'You are still on camera there.' },
+  'no-camera': { title: 'No camera or microphone', detail: 'Allow both for this app, and close other apps that use them. Then ask the host for a new invite.' },
+  lost: { title: 'Connection lost', detail: 'Check your connection. Your place is kept for a minute.' },
+};
+
+interface Pass { token: string; wsUrl: string; host: { username: string; displayName: string } }
+
+/** On camera in someone's show, after saying yes to their invite. */
 export default function SuitePage() {
   const router = useRouter();
-  const { streamId, token: qToken, wsUrl: qWsUrl, room: qRoom, role: qRole } = router.query;
-
-  const [token, setToken] = useState<string | null>(null);
-  const [wsUrl, setWsUrl] = useState<string | null>(null);
-  const [room, setRoom] = useState<string | null>(null);
-  const [role, setRole] = useState<'host' | 'selected_guest' | 'audience'>('selected_guest');
-  const [loading, setLoading] = useState(true);
-  const [suiteEnded, setSuiteEnded] = useState(false);
-  const [permissionError, setPermissionError] = useState<string | null>(null);
-  const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const [joinError, setJoinError] = useState<string | null>(null);
+  const streamId = typeof router.query.streamId === 'string' ? router.query.streamId : null;
+  const [pass, setPass] = useState<Pass | null>(null);
+  const [problem, setProblem] = useState<{ title: string; detail: string } | null>(null);
+  const [off, setOff] = useState<OffCamera | null>(null);
   const [attempt, setAttempt] = useState(0);
-
-  const handleReconnect = async () => {
-    if (!streamId) return;
-    setLoading(true);
-    try {
-      const data = await apiFetch(`/api/streams/${streamId}/suite/join-token`, {
-        method: 'POST',
-      });
-      if (!data.wsUrl || !data.wsUrl.startsWith('wss://')) {
-        throw new Error("The camera room isn't available right now. Try again later.");
-      }
-      setToken(data.token);
-      setWsUrl(data.wsUrl);
-      setRoom(data.room);
-      setRole(data.role);
-      setReconnectAttempt(n => n + 1);
-    } catch (err: any) {
-      setJoinError(err.message || "Couldn't reconnect. Try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const holding = useRef(false); // has a place that should be given back on the way out
 
   useEffect(() => {
     if (!streamId) return;
-
-    // Step 1: Request camera/mic permissions BEFORE connecting to LiveKit
-    async function requestPermissions(): Promise<boolean> {
-      const incomingRole = (qRole as string) || 'selected_guest';
-      if (incomingRole === 'audience') return true; // audience doesn't need cam/mic
-
+    let live = true;
+    (async () => {
+      // Ask for the camera first, so nobody is on the show before they said yes to it.
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
-        // Immediately stop tracks — LiveKit will create its own
-        stream.getTracks().forEach(t => t.stop());
-        return true;
+        const test = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+        test.getTracks().forEach((t) => t.stop());
       } catch (err: any) {
-        console.error('[Suite] Permission denied:', err);
-        setPermissionError(
-          err.name === 'NotAllowedError'
-            ? 'Allow both for this app, then try again.'
-            : err.name === 'NotFoundError'
-              ? 'This device has no camera or microphone we can use.'
-              : `The camera didn't start: ${err.message}`
-        );
-        setLoading(false);
-        return false;
-      }
-    }
-
-    async function init() {
-      const hasPermission = await requestPermissions();
-      if (!hasPermission) return;
-
-      if (qToken && qWsUrl && qRoom) {
-        const wsUrlStr = qWsUrl as string;
-        if (!wsUrlStr || wsUrlStr === 'undefined' || !wsUrlStr.startsWith('wss://')) {
-          setJoinError("The camera room isn't available right now. Try again later.");
-          setLoading(false);
-          return;
-        }
-        setToken(qToken as string);
-        setWsUrl(wsUrlStr);
-        setRoom(qRoom as string);
-        setRole((qRole as any) || 'selected_guest');
-        setLoading(false);
+        if (live) setProblem({
+          title: 'Camera and microphone needed',
+          detail: err?.name === 'NotFoundError' ? 'This device has no camera or microphone we can use.' : 'Allow both for this app, then try again.',
+        });
         return;
       }
-
-      // No params in URL — fetch token from API
+      if (!live) return;
       try {
-        const data = await apiFetch(`/api/streams/${streamId}/suite/join-token`, {
-          method: 'POST',
-        });
-        if (!data.wsUrl || !data.wsUrl.startsWith('wss://')) {
-          throw new Error("The camera room isn't available right now. Try again later.");
-        }
-        setToken(data.token);
-        setWsUrl(data.wsUrl);
-        setRoom(data.room);
-        setRole(data.role);
+        const [join, { stream }] = await Promise.all([
+          apiFetch(`/api/streams/${streamId}/suite/join-token`, { method: 'POST' }),
+          apiFetch(`/api/streams/${streamId}`),
+        ]);
+        if (!live) return;
+        if (!join.token || !/^wss?:\/\//.test(join.wsUrl ?? '')) throw new Error('No pass');
+        holding.current = true;
+        setPass({ token: join.token, wsUrl: join.wsUrl, host: stream.creator.user });
       } catch (err: any) {
-        setJoinError(/suite/i.test(err.message || '') ? "The camera room isn't open right now." : err.message || "You couldn't be added. Try again.");
-      } finally {
-        setLoading(false);
+        if (live) setProblem({ title: "Couldn't join", detail: err?.statusCode ? err.message : 'Check your connection and try again.' });
       }
-    }
+    })();
+    return () => { live = false; };
+  }, [streamId, attempt]);
 
-    init();
-  }, [streamId, qToken, qWsUrl, qRoom, qRole, router, attempt]);
+  // Give the place back, however they leave this page. If the app is closed
+  // instead, the server notices within a minute.
+  const giveBack = useRef(() => {});
+  giveBack.current = () => {
+    if (!holding.current) return;
+    holding.current = false;
+    apiFetch(`/api/streams/${streamId}/suite/leave`, { method: 'POST' }).catch(() => {});
+  };
+  useEffect(() => () => giveBack.current(), []);
 
-  const toShow = () => router.push(streamId ? `/stream/${streamId}` : '/');
-
-  if (permissionError || joinError) {
-    return (
-      <SuiteNotice
-        title={permissionError ? 'Camera and microphone needed' : "Couldn't join"}
-        detail={permissionError || joinError || undefined}
-        other={{ label: 'Back to the show', onClick: toShow }}
-        action={{ label: 'Try again', onClick: () => { setPermissionError(null); setJoinError(null); setLoading(true); setAttempt((n) => n + 1); } }}
-      />
-    );
+  function goOff(why: OffCamera) {
+    if (why === 'elsewhere') holding.current = false; // the other device has it now
+    if (why !== 'lost') giveBack.current();
+    setPass(null);
+    setOff(why);
   }
-
-  if (loading || !token || !wsUrl) return <SuiteNotice title="Connecting" />;
-
-  // After a guest leaves
-  if (suiteEnded && role !== 'host') {
-    return (
-      <>
-        <Head><title>On camera - Be With Me</title></Head>
-        <SuiteNotice title="You're off camera" detail="Thanks for joining in." action={{ label: 'Back to the show', onClick: toShow }} />
-      </>
-    );
-  }
+  const again = () => { setProblem(null); setOff(null); setPass(null); setAttempt((n) => n + 1); };
+  const toShow = () => router.replace(streamId ? `/stream/${streamId}` : '/');
+  const back = { label: 'Back to the show', onClick: toShow };
 
   return (
     <>
       <Head><title>On camera - Be With Me</title></Head>
-      <SuiteErrorBoundary onError={toShow}>
-        <MultiGuestLiveLayout
-          key={reconnectAttempt}
-          token={token}
-          wsUrl={wsUrl}
-          role={role}
-          onLeave={() => {
-            if (role !== 'host') {
-              setSuiteEnded(true);
-            } else {
-              router.push(streamId ? `/stream/${streamId}` : '/');
-            }
-          }}
-          onReconnect={handleReconnect}
-          suiteId={room || ''}
-          streamId={streamId as string}
-        />
-      </SuiteErrorBoundary>
+      {problem ? (
+        <SuiteNotice {...problem} other={back} action={{ label: 'Try again', onClick: again }} />
+      ) : off ? (
+        <SuiteNotice {...OFF[off]} {...(off === 'lost' ? { other: back, action: { label: 'Reconnect', onClick: again } } : { action: back })} />
+      ) : !pass || !streamId ? (
+        <SuiteNotice title="Connecting" />
+      ) : (
+        <SuiteErrorBoundary onError={toShow}>
+          <GuestRoom streamId={streamId} token={pass.token} wsUrl={pass.wsUrl} host={pass.host} onOff={goOff} />
+        </SuiteErrorBoundary>
+      )}
     </>
   );
 }
