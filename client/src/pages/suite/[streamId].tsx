@@ -3,7 +3,9 @@ import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
 import type { OffCamera } from '@/components/suite/MultiGuestLiveLayout';
+import { BirthDateSheet } from '@/components/age/BirthDateSheet';
 import { SuiteNotice } from '@/components/suite/SuiteInviteModal';
+import { ageStepFor, type AgeStep } from '@/lib/birthDate';
 import { apiFetch } from '@/utils/api';
 
 const GuestRoom = dynamic(() => import('@/components/suite/MultiGuestLiveLayout'), {
@@ -51,6 +53,7 @@ export default function SuitePage() {
   const [problem, setProblem] = useState<{ title: string; detail: string } | null>(null);
   const [off, setOff] = useState<OffCamera | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [age, setAge] = useState<AgeStep | null>(null);
   const holding = useRef(false); // has a place that should be given back on the way out
 
   useEffect(() => {
@@ -79,6 +82,7 @@ export default function SuitePage() {
         holding.current = true;
         setPass({ token: join.token, wsUrl: join.wsUrl, host: stream.creator.user });
       } catch (err: any) {
+        if (live) setAge(ageStepFor(err?.code));
         if (live) setProblem({ title: "Couldn't join", detail: err?.statusCode ? err.message : 'Check your connection and try again.' });
       }
     })();
@@ -108,6 +112,7 @@ export default function SuitePage() {
   return (
     <>
       <Head><title>On camera - Be With Me</title></Head>
+      <BirthDateSheet step={age} doing="go on camera" onClose={() => setAge(null)} onDone={() => { setAge(null); again(); }} />
       {problem ? (
         <SuiteNotice {...problem} other={back} action={{ label: 'Try again', onClick: again }} />
       ) : off ? (

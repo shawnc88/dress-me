@@ -52,6 +52,7 @@ describe.skipIf(!isLocal)('guests on camera (database)', async () => {
     const id = `gc_${Date.now()}_${++n}`;
     roles.set(id, role);
     await prisma.user.create({ data: { id, role, email: `${id}@test.local`, username: id, displayName: id, passwordHash: 'x' } });
+    await prisma.ageCheck.create({ data: { userId: id, birthDate: new Date('1990-05-01') } });
     return id;
   };
   const post = async (as: string, path: string, body: object = {}) => {

@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { BirthDateSheet } from '@/components/age/BirthDateSheet';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { ageStepFor, type AgeStep } from '@/lib/birthDate';
 import { apiFetch } from '@/utils/api';
 
 interface SuiteInviteModalProps {
@@ -15,6 +17,9 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
   const [responding, setResponding] = useState(false);
   const [expired, setExpired] = useState(false);
   const [error, setError] = useState('');
+  const [age, setAge] = useState<AgeStep | null>(null);
+  const asking = useRef(false);
+  asking.current = !!age;
 
   useEffect(() => {
     if (!isOpen || !expiresAt) return;
@@ -26,7 +31,7 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
         clearInterval(interval);
         setExpired(true);
         // Auto-close after showing expired message for 3 seconds
-        setTimeout(() => onDecline(), 3000);
+        setTimeout(() => { if (!asking.current) onDecline(); }, 3000);
       }
     }, 1000);
     return () => clearInterval(interval);
@@ -42,7 +47,9 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
       });
       onAccept();
     } catch (err: any) {
-      setError(err.message || "That didn't work. Try again.");
+      const step = ageStepFor(err?.code);
+      if (step) setAge(step);
+      else setError(err.message || "That didn't work. Try again.");
     } finally {
       setResponding(false);
     }
@@ -63,6 +70,11 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
 
   const minutes = Math.floor(timeLeft / 60);
   const seconds = timeLeft % 60;
+
+  // One sheet at a time: the invite waits behind the question.
+  if (age && isOpen) {
+    return <BirthDateSheet step={age} doing="go on camera" onClose={(under) => { setAge(null); if (expired || under) handleDecline(); }} onDone={() => { setAge(null); handleAccept(); }} />;
+  }
 
   return (
     <GlassBottomSheet open={isOpen} onClose={handleDecline} locked={responding} title={expired ? 'This invite has ended' : "You're invited on camera"}>

@@ -9,6 +9,7 @@ import { AppError } from '../middleware/error';
 import { plusLock, settleEntitlements } from './entitlements';
 import { accountIsGone, creditCreatorEarning, lockKey, type Tx } from './paymentLedger';
 import { sessionIsPaid, sessionPaymentKey } from './stripeShapes';
+import { mayGetGifts } from './ageCheck';
 import {
   PLUS_DROP_THREADS,
   grantPlusDrop,
@@ -376,6 +377,10 @@ export async function claimPlusGrant(claimCode: string, userId: string): Promise
   if (grant.recipientUserId && grant.recipientUserId !== userId) {
     throw new GrantError(403, 'This gift was sent to someone else.', 'NOT_YOUR_GIFT');
   }
+  // It stays unopened: someone else can use the code, or it is refunded when it runs out.
+  if (!(await mayGetGifts(userId))) {
+    throw new GrantError(403, 'This gift can’t be opened on this account.', 'CANNOT_CLAIM');
+  }
 
   const now = new Date();
   const { until, alreadyPlus } = await prisma.$transaction(async (tx) => {
@@ -685,8 +690,32 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
 // so there is still one WebhookEventLog guard per provider and a
 // single-endpoint Stripe config keeps working.
 
+/**
+ * The payment page was opened before someone here said they are under 18. That
+ * is refused before any charge elsewhere; this late, the money goes straight back.
+ */
+async function sentBack(stripe: Stripe | null, session: Stripe.Checkout.Session, granterId: string, receivers: string[]): Promise<boolean> {
+  if ((await Promise.all(receivers.map((id) => mayGetGifts(id)))).every(Boolean)) return false;
+  const where = { stripeSessionId: session.id };
+  // Delivered before the answer: a repeated event must not undo it.
+  if ((await prisma.plusGrant.count({ where })) + (await prisma.fanSubGrant.count({ where })) > 0) return false;
+  const paymentIntent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
+  if (!stripe || !paymentIntent) {
+    throw new AppError(410, `gift session ${session.id} is paid but can't be delivered: refund it in Stripe`);
+  }
+  await stripe.refunds.create({ payment_intent: paymentIntent }, { idempotencyKey: `gift_undeliverable_${session.id}` });
+  logger.info(`Gift session ${session.id} refunded: it can't be delivered`);
+  await createNotification({
+    userId: granterId,
+    type: 'PLUS_GIFT_EXPIRED',
+    title: 'Your gift was refunded',
+    body: 'We couldn’t deliver it, so the money is on its way back to you.',
+  }).catch(() => {});
+  return true;
+}
+
 /** @returns true when the event WAS a gift event (caller stops). */
-export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolean> {
+export async function handleGiftStripeEvent(event: Stripe.Event, stripe: Stripe | null = null): Promise<boolean> {
   if (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded') {
     return false;
   }
@@ -707,6 +736,7 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
       return true;
     }
     // With nobody left to receive it, it stays unclaimed and the sweep refunds it.
+    if (meta.recipientUserId && (await sentBack(stripe, session, granterId, [meta.recipientUserId]))) return true;
     const recipientGone = !!meta.recipientUserId && (await accountIsGone(prisma, meta.recipientUserId));
     if (recipientGone) logger.error(`plus_gift session ${session.id}: recipient no longer exists`);
     await createPlusGrant({
@@ -735,6 +765,7 @@ export async function handleGiftStripeEvent(event: Stripe.Event): Promise<boolea
     // Nothing to retry for: the webhook logs this and acknowledges the event.
     throw new AppError(410, `seat_gift session ${session.id} is paid but its creator or recipient is gone: refund it in Stripe`);
   }
+  if (await sentBack(stripe, session, granterId, [creator.userId, recipientUserId])) return true;
   await createFanSubGrant({
     granterId,
     recipientUserId,

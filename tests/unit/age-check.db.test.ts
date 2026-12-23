@@ -1,0 +1,587 @@
+import { createHmac } from 'crypto';
+import type { AddressInfo } from 'net';
+import { createRequire } from 'module';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Every way on air and every way of getting a gift, through the real routes and
+// a real Postgres. Same rule as the other *.db tests: a migrated throwaway LOCAL
+// database only. Mux, LiveKit, Stripe, email and push are stand-ins.
+const url = process.env.PAYMENTS_TEST_DATABASE_URL;
+const isLocal = !!url && /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+if (isLocal) process.env.DATABASE_URL = url;
+Object.assign(process.env, {
+  LIVEKIT_API_KEY: 'devkey', LIVEKIT_API_SECRET: 'unit-test-secret-at-least-32-chars-long', LIVEKIT_WS_URL: 'wss://livekit.test',
+  BROADCAST_LAYOUT: 'page', MUX_TOKEN_ID: 'x', MUX_TOKEN_SECRET: 'x', MUX_WEBHOOK_SECRET: 'whsec', STRIPE_SECRET_KEY: 'sk_test_x', PLUS_SALES_ENABLED: 'true',
+});
+
+const out = vi.hoisted(() => ({
+  made: 0, off: [] as string[], on: [] as string[], muxDown: false, stopped: [] as string[], removed: [] as string[],
+  checkouts: 0, refunds: [] as string[], sent: [] as string[], emails: [] as string[],
+}));
+vi.mock('../../server/src/services/streaming/mux', async (real) => ({
+  ...(await real<object>()),
+  isMuxConfigured: () => true,
+  createMuxLiveStream: async () => ({ muxStreamId: `mux_${Date.now()}_${++out.made}`, playbackId: 'pb', streamKey: 'sk', rtmpUrl: 'rtmp://x' }),
+  completeMuxStream: async () => {},
+  disableMuxStream: async (id: string) => { out.off.push(id); },
+  enableMuxStream: async (id: string) => { if (out.muxDown) throw new Error('mux down'); out.on.push(id); },
+}));
+vi.mock('../../server/src/services/streaming/livekit', async (real) => ({
+  ...(await real<object>()),
+  peopleInRoom: async () => [], deleteRoom: async () => {}, showsGuests: async () => true, findLayoutPage: async () => null,
+  removeFromRoom: async (_: string, id: string) => { out.removed.push(id); return true; },
+  stopEgress: async (id: string) => { out.stopped.push(id); },
+  startRtmpEgress: async () => 'eg_1',
+  verifyPublisherTracks: async () => ({ hasAudio: true, hasVideo: true, publisherIdentity: 'h', trackCount: 2 }),
+}));
+vi.mock('../../server/src/index', () => ({
+  io: { to: (room: string) => ({ emit: (event: string, data: unknown) => { out.sent.push(JSON.stringify({ room, event, data })); } }) },
+}));
+vi.mock('../../server/src/services/pushNotifications', async (real) => ({
+  ...(await real<object>()), sendPushToUser: async (_: string, p: unknown) => { out.sent.push(JSON.stringify(p)); },
+}));
+vi.mock('../../server/src/services/email', async (real) => ({
+  ...(await real<object>()), sendModerationAlert: async () => {}, sendOwnerEmail: async (...a: unknown[]) => { out.emails.push(JSON.stringify(a)); },
+}));
+vi.mock('../../server/src/services/plus', async (real) => ({ ...(await real<object>()), isPlus: async () => true }));
+const { FakeStripe } = vi.hoisted(() => ({
+  FakeStripe: class {
+    checkout = { sessions: { create: async () => { out.checkouts++; return { id: 'cs_1', url: 'https://pay.test' }; } } };
+    prices = { list: async () => ({ data: ['bwm_plus_gift_1m', 'bwm_plus_gift_3m', 'bwm_plus_gift_12m'].map((k) => ({ id: k, lookup_key: k })) }) };
+    refunds = { create: async (r: any) => { out.refunds.push(r.payment_intent); return {}; } };
+  },
+}));
+// By path: the server has its own copy, and a mock by name would miss it.
+vi.mock('../../server/node_modules/stripe/esm/stripe.esm.node.js', () => ({ default: FakeStripe }));
+
+describe.skipIf(!isLocal)('birth date check (database)', async () => {
+  if (!isLocal) return;
+  const load = createRequire(new URL('../../server/package.json', import.meta.url));
+  const express = load('express');
+  const jwt = load('jsonwebtoken');
+  const { env } = await import('../../server/src/config/env');
+  const { prisma } = await import('../../server/src/utils/prisma');
+  const { logger } = await import('../../server/src/utils/logger');
+  const { errorHandler } = await import('../../server/src/middleware/error');
+  const { ageStatus } = await import('../../server/src/services/ageCheck');
+  const { todayIn } = await import('../../server/src/utils/age');
+  const { closePool, resolveExpiredPool } = await import('../../server/src/services/pools');
+  const { bumpMissedRecurringShows, rollRecurringShow } = await import('../../server/src/services/recurrence');
+  const { notifyShowsStartingSoon } = await import('../../server/src/services/smartPush');
+  const { claimPlusGrant, createPlusGrant, handleGiftStripeEvent } = await import('../../server/src/services/plusGifts');
+  const routes = await Promise.all([
+    ['age', 'ageRouter', '/age'], ['streams', 'streamRouter', '/streams'], ['suite', 'suiteRouter', '/streams'], ['livekit', 'livekitRouter', '/livekit'],
+    ['threads', 'threadRouter', '/threads'], ['pools', 'poolRouter', '/pools'], ['memberships', 'membershipRouter', '/memberships'], ['plus', 'plusRouter', '/plus'],
+    ['admin', 'adminRouter', '/admin'], ['users', 'userRouter', '/users'], ['moderation', 'moderationRouter', '/moderation'], ['auth', 'authRouter', '/auth'],
+    ['creators', 'creatorRouter', '/creators'], ['calls', 'callRouter', '/calls'],
+  ].map(async ([file, name, at]) => [at, ((await import(`../../server/src/routes/${file}.ts`)) as any)[name]] as const));
+  const { muxWebhookRouter } = await import('../../server/src/routes/muxWebhook');
+
+  let server: any;
+  let n = 0;
+  const logs: string[] = [];
+  const roles = new Map<string, string>();
+  type Role = 'VIEWER' | 'CREATOR' | 'MODERATOR' | 'ADMIN';
+  const newUser = async (role: Role = 'VIEWER', threadBalance = 0) => {
+    // Letters only, so a year can never turn up inside an id by chance.
+    const id = `ac_${`${Date.now()}${++n}`.replace(/\d/g, (x) => 'abcdefghij'[+x])}`;
+    roles.set(id, role);
+    await prisma.user.create({ data: { id, role, threadBalance, email: `${id}@test.local`, username: id, displayName: id, passwordHash: 'x' } });
+    return id;
+  };
+  const newCreator = async () => {
+    const userId = await newUser('CREATOR');
+    return { userId, id: (await prisma.creatorProfile.create({ data: { userId, isOnboarded: true } })).id };
+  };
+  const newShow = (creatorId: string, data: object = {}) =>
+    prisma.stream.create({ data: { creatorId, title: 'My show', muxStreamId: `mx_${Date.now()}_${++n}`, muxStreamKey: 'sk', ...data } });
+  const req = async (method: string, as: string, path: string, body?: object) => {
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, {
+      method, body: body && JSON.stringify(body),
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${jwt.sign({ userId: as, role: roles.get(as) }, env.JWT_SECRET)}` },
+    });
+    const text = await res.text();
+    return { status: res.status, text, body: (text ? JSON.parse(text) : null) as any };
+  };
+  const post = (as: string, path: string, body: object = {}) => req('POST', as, path, body);
+  const mux = async (type: string, data: object) => {
+    const body = JSON.stringify({ id: `evt_${Date.now()}_${++n}`, type, data });
+    const t = Math.floor(Date.now() / 1000);
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mux`, {
+      method: 'POST', body,
+      headers: { 'content-type': 'application/json', 'mux-signature': `t=${t},v1=${createHmac('sha256', 'whsec').update(`${t}.${body}`).digest('hex')}` },
+    });
+    expect(res.status).toBe(200);
+  };
+  const goesActive = (show: { muxStreamId: string | null }) => mux('video.live_stream.active', { id: show.muxStreamId });
+  const show = (id: string) => prisma.stream.findUniqueOrThrow({ where: { id } });
+  const coins = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).threadBalance;
+  const earned = async (id: string) => (await prisma.creatorProfile.findUniqueOrThrow({ where: { id } })).threadBalance;
+
+  const ADULT = { year: 1990, month: 5, day: 1 };
+  const thisYear = todayIn('UTC').year;
+  const TEEN = { year: thisYear - 15, month: 5, day: 1 };
+  const TEEN_MARKS = [`${TEEN.year}-05-01`, 'birthDate'];
+  const give = (as: string, date: object = ADULT) => post(as, '/age', { ...date, timeZone: 'America/New_York' });
+  const settle = () => new Promise((r) => setTimeout(r, 150));
+
+  beforeAll(async () => {
+    const app = express();
+    app.use('/mux', muxWebhookRouter);
+    app.use(express.json());
+    for (const [at, router] of routes) app.use(at, router);
+    app.use(errorHandler);
+    await new Promise<void>((r) => { server = app.listen(0, r); });
+    for (const level of ['info', 'warn', 'error', 'debug'] as const) {
+      vi.spyOn(logger, level).mockImplementation(((...a: unknown[]) => { logs.push(JSON.stringify(a)); return logger; }) as any);
+    }
+  });
+  afterAll(async () => {
+    await new Promise((r) => server.close(r));
+    // Other tests sweep the shows that are live, so leave none behind.
+    await prisma.stream.updateMany({ where: { status: 'LIVE', creator: { userId: { in: [...roles.keys()] } } }, data: { status: 'ENDED' } });
+    await prisma.$disconnect();
+  });
+  beforeEach(() => {
+    Object.assign(out, { off: [], on: [], muxDown: false, stopped: [], removed: [], checkouts: 0, refunds: [], sent: [], emails: [] });
+    logs.length = 0;
+  });
+
+  describe('giving a birth date', () => {
+    it('an adult is asked once, and only the status comes back', async () => {
+      const { userId } = await newCreator();
+      const first = await give(userId);
+      expect(first).toMatchObject({ status: 200, body: { status: 'adult' } });
+      expect(first.text).toBe('{"status":"adult"}');
+      expect((await post(userId, '/streams', { title: 'a' })).status).toBe(201);
+      expect((await post(userId, '/streams', { title: 'b' })).status).toBe(201);
+    });
+
+    it('an under-18 answer stays, however often it is typed again', async () => {
+      const { userId } = await newCreator();
+      expect((await give(userId, TEEN)).body).toEqual({ status: 'under_18' });
+      expect((await give(userId, ADULT)).body).toEqual({ status: 'under_18' });
+      expect((await prisma.ageCheck.findUniqueOrThrow({ where: { userId } })).birthDate.getUTCFullYear()).toBe(TEEN.year);
+    });
+
+    it('two answers at the same moment save one', async () => {
+      const { userId } = await newCreator();
+      const all = await Promise.all([give(userId, TEEN), give(userId, ADULT), give(userId, TEEN)]);
+      expect(new Set(all.map((r) => r.body.status)).size).toBe(1);
+      expect(await prisma.ageCheck.count({ where: { userId } })).toBe(1);
+    });
+
+    it.each([[{ year: 2001, month: 2, day: 30 }], [{ year: thisYear + 1, month: 1, day: 1 }], [{ year: thisYear - 122, month: 1, day: 1 }], [{ year: '1990', month: 5, day: 1 }], [{ month: 5, day: 1 }], [{}]])(
+      'does not save %j', async (date) => {
+        const { userId } = await newCreator();
+        const r = await give(userId, date);
+        expect(r).toMatchObject({ status: 400, body: { code: 'BIRTH_DATE_INVALID' } });
+        expect(r.body.error.message).not.toMatch(/18|\d{4}/);
+        expect(await ageStatus(userId)).toBe('not_given');
+      },
+    );
+
+    it('goes by the date where they are, and opens by itself on the birthday', async () => {
+      const { userId } = await newCreator();
+      const today = todayIn('Pacific/Kiritimati');
+      const born = { ...today, year: today.year - 18 };
+      await prisma.ageCheck.create({ data: { userId, birthDate: new Date(Date.UTC(born.year, born.month - 1, born.day)), timeZone: 'Pacific/Kiritimati' } });
+      expect(await ageStatus(userId)).toBe('adult');
+      await prisma.ageCheck.update({ where: { userId }, data: { birthDate: new Date(Date.UTC(born.year, born.month - 1, born.day + 1)) } });
+      expect(await ageStatus(userId)).toBe('under_18');
+    });
+
+    it('owners hear about an under-18 answer once, without the date', async () => {
+      const owner = await newUser('ADMIN');
+      const { userId } = await newCreator();
+      await give(userId, TEEN);
+      await give(userId, TEEN);
+      await settle();
+      const rows = await prisma.notification.findMany({ where: { userId: owner, type: 'owner_age', body: { contains: `@${userId} ` } } });
+      expect(rows).toHaveLength(1);
+      const said = rows.map((r: any) => r.title + r.body + JSON.stringify(r.data)).join() + out.emails.join() + out.sent.join() + logs.join();
+      expect(out.emails.join()).toContain('under 18');
+      for (const mark of TEEN_MARKS) expect(said).not.toContain(mark);
+      expect(said).not.toContain(String(TEEN.year));
+      const adult = await newCreator();
+      await give(adult.userId);
+      await settle();
+      expect(await prisma.notification.count({ where: { type: 'owner_age', body: { contains: `@${adult.userId} ` } } })).toBe(0);
+    });
+
+    it('the account stays: signed in, listed and not hidden', async () => {
+      const { userId } = await newCreator();
+      await give(userId, TEEN);
+      expect(await prisma.user.findUniqueOrThrow({ where: { id: userId } })).toMatchObject({ role: 'CREATOR', hiddenFromPublic: false, deletedAt: null });
+      expect((await req('GET', userId, `/users/profile/${userId}`)).status).toBe(200);
+    });
+  });
+
+  describe('ways on air', () => {
+    // What each way answers, for a creator in each state.
+    const ways: Record<string, (c: { userId: string; id: string }) => Promise<{ status: number; body: any }>> = {
+      'starting a show': (c) => post(c.userId, '/streams', { title: 't' }),
+      'booking a show': (c) => post(c.userId, '/streams', { title: 't', scheduledFor: new Date(Date.now() + 864e5).toISOString() }),
+      'the browser camera pass': async (c) => post(c.userId, '/livekit/token', { streamId: (await newShow(c.id)).id }),
+      'the go-live call': async (c) => post(c.userId, `/streams/${(await newShow(c.id)).id}/live`),
+    };
+    it.each(Object.keys(ways))('%s', async (way) => {
+      const c = await newCreator();
+      const before = out.made;
+      const asked = await ways[way](c);
+      expect(asked).toMatchObject({ status: 403, body: { code: 'BIRTH_DATE_NEEDED' } });
+      expect(asked.body.error.message).toMatch(/birth date/); // what an older app shows
+      expect(asked.body.error.message).not.toContain('18');
+      expect(out.made).toBe(before);
+      await give(c.userId);
+      expect((await ways[way](c)).status).toBeLessThan(300);
+      const teen = await newCreator();
+      await give(teen.userId, TEEN);
+      expect(await ways[way](teen)).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
+      expect(out.made).toBeLessThanOrEqual(before + 1);
+    });
+
+    it('streaming software: no birth date is turned away, told why, and let in after', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id, { scheduledFor: new Date(Date.now() + 6e5) });
+      await goesActive(s);
+      expect(await show(s.id)).toMatchObject({ status: 'SCHEDULED', startedAt: null });
+      expect(out.off).toEqual([s.muxStreamId]);
+      expect(await prisma.notification.findMany({ where: { userId: c.userId } })).toMatchObject([{ type: 'age_needed' }]);
+      // Its few seconds of picture are not kept as a recording.
+      await mux('video.asset.ready', { id: 'a', live_stream_id: s.muxStreamId, playback_ids: [{ id: 'p' }] });
+      expect((await show(s.id)).replayUrl).toBeNull();
+      await give(c.userId);
+      expect(await prisma.notification.count({ where: { userId: c.userId } })).toBe(0); // not asked again
+      expect(out.on).toEqual([s.muxStreamId]);
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('LIVE');
+    });
+
+    it('a key that could not be opened again is opened when they start the show', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id);
+      await goesActive(s);
+      out.muxDown = true;
+      expect((await give(c.userId)).body).toEqual({ status: 'adult' });
+      out.muxDown = false;
+      expect((await post(c.userId, '/livekit/token', { streamId: s.id })).status).toBe(200);
+      expect(out.on).toEqual([s.muxStreamId]);
+      expect(await prisma.heldShow.count({ where: { userId: c.userId } })).toBe(0);
+    });
+
+    it('streaming software: under 18 never goes live, and followers are not told', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id);
+      await give(c.userId, TEEN);
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('SCHEDULED');
+      expect(out.off).toEqual([s.muxStreamId]);
+      expect((await prisma.creatorProfile.findUniqueOrThrow({ where: { id: c.id } })).isLive).toBe(false);
+    });
+
+    it('a live already going is not cut off by a missing birth date', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id, { status: 'LIVE', startedAt: new Date(), livekitRoomName: `room_${c.id}`, livekitEgressId: 'e' });
+      expect((await post(c.userId, '/livekit/token', { streamId: s.id })).status).toBe(200);
+      expect((await post(c.userId, `/streams/${s.id}/live`)).status).toBe(200);
+      expect((await post(c.userId, `/streams/${s.id}/suite/open`)).status).toBe(201);
+      await goesActive(s);
+      await mux('video.live_stream.idle', { id: s.muxStreamId }); // dropped for a minute
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('LIVE');
+      expect(out.off).toEqual([]);
+      expect((await post(c.userId, `/streams/${s.id}/end`)).body.stream.status).toBe('ENDED');
+    });
+
+    it('saying under 18 while live ends the live', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id, { status: 'LIVE', startedAt: new Date(), livekitRoomName: `room_${c.id}`, livekitEgressId: 'eg_x' });
+      await give(c.userId, TEEN);
+      expect((await show(s.id)).status).toBe('ENDED');
+      expect(out.off).toEqual([s.muxStreamId]);
+      expect(out.stopped).toEqual(['eg_x']);
+      expect((await post(c.userId, '/livekit/token', { streamId: s.id })).status).toBe(403);
+    });
+
+    it('booked shows are kept; under 18, they stop moving on and stop calling people in', async () => {
+      const [open, teen] = [await newCreator(), await newCreator()];
+      await give(teen.userId, TEEN);
+      const fan = await newUser();
+      const past = new Date(Date.now() - 3 * 36e5);
+      const [a, b] = await Promise.all([open, teen].map((c) => newShow(c.id, { recurrenceRule: 'weekly', scheduledFor: past })));
+      await bumpMissedRecurringShows();
+      expect((await show(a.id)).scheduledFor!.getTime()).toBeGreaterThan(Date.now());
+      expect((await show(b.id)).scheduledFor).toEqual(past);
+      const soon = await Promise.all([open, teen].map((c) => newShow(c.id, { scheduledFor: new Date(Date.now() + 12.5 * 6e4) })));
+      await prisma.streamRsvp.createMany({ data: soon.map((s) => ({ streamId: s.id, userId: fan })) });
+      await notifyShowsStartingSoon();
+      const told = await prisma.notification.findMany({ where: { userId: fan } });
+      expect(told.map((t: any) => t.data.streamId)).toEqual([soon[0].id]);
+      const done = await Promise.all([open, teen].map((c) => newShow(c.id, { title: 'Weekly', status: 'ENDED', recurrenceRule: 'weekly', scheduledFor: past })));
+      for (const s of done) await rollRecurringShow(s.id);
+      const next = (c: { id: string }) => prisma.stream.count({ where: { creatorId: c.id, title: 'Weekly', status: 'SCHEDULED' } });
+      expect([await next(open), await next(teen)]).toEqual([1, 0]);
+    });
+  });
+
+  describe('on camera as a guest', () => {
+    let host: { userId: string; id: string };
+    let s: { id: string };
+    const suite = (as: string, action: string, body?: object) => post(as, `/streams/${s.id}/suite/${action}`, body);
+    beforeEach(async () => {
+      host = await newCreator();
+      await give(host.userId);
+      s = await newShow(host.id, { status: 'LIVE', startedAt: new Date() });
+      expect((await suite(host.userId, 'open')).status).toBe(201);
+    });
+
+    it('a guest is asked when they say yes, and the invite waits', async () => {
+      const guest = await newUser();
+      expect((await suite(host.userId, 'invite', { userIds: [guest] })).status).toBe(200);
+      expect(await suite(guest, 'respond', { accept: true })).toMatchObject({ status: 403, body: { code: 'BIRTH_DATE_NEEDED' } });
+      await give(guest);
+      expect((await suite(guest, 'respond', { accept: true })).body.accepted).toBe(true);
+      expect((await suite(guest, 'join-token')).status).toBe(200);
+    });
+
+    it('someone under 18 can be neither invited nor let in, and the host is not told why', async () => {
+      const guest = await newUser();
+      await suite(host.userId, 'invite', { userIds: [guest] });
+      await suite(guest, 'respond', { accept: false });
+      await give(guest, TEEN);
+      for (const r of [await suite(host.userId, 'invite', { userIds: [guest] }), await suite(host.userId, 'invite-by-username', { username: guest })]) {
+        expect(r).toMatchObject({ status: 403, body: { error: { message: "This person can't join your show." } } });
+        expect(r.text).not.toMatch(/18|\bage\b|birth/i);
+      }
+      await prisma.suiteInvite.updateMany({ where: { userId: guest }, data: { status: 'PENDING', expiresAt: new Date(Date.now() + 6e4) } });
+      expect(await suite(guest, 'respond', { accept: true })).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
+      await prisma.suiteInvite.updateMany({ where: { userId: guest }, data: { status: 'ACCEPTED', joinedAt: new Date() } });
+      expect(await suite(guest, 'join-token')).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
+    });
+
+    it('a guest on camera from before stays and may reconnect; one who says under 18 goes off', async () => {
+      const guest = await newUser();
+      await suite(host.userId, 'invite', { userIds: [guest] });
+      await prisma.suiteInvite.updateMany({ where: { userId: guest }, data: { status: 'ACCEPTED' } });
+      expect(await suite(guest, 'join-token')).toMatchObject({ status: 403, body: { code: 'BIRTH_DATE_NEEDED' } });
+      await prisma.suiteInvite.updateMany({ where: { userId: guest }, data: { joinedAt: new Date() } });
+      expect((await suite(guest, 'join-token')).status).toBe(200);
+      await give(guest, TEEN);
+      expect(out.removed).toEqual([guest]);
+      expect((await prisma.suiteInvite.findFirstOrThrow({ where: { userId: guest } })).status).toBe('REMOVED');
+      expect((await show(s.id)).status).toBe('LIVE');
+    });
+  });
+
+  describe('gifts', () => {
+    const NEUTRAL = { status: 400, body: { code: 'CREATOR_NOT_READY', error: { message: 'This creator can’t receive gifts yet.' } } };
+    const neutral = (r: { text: string }) => expect(r.text).not.toMatch(/18|birth|\bage\b|minor|young/i);
+    /** A creator with a live room. `teen` answered; the other never did. */
+    const room = async (teen: boolean) => {
+      const c = await newCreator();
+      if (teen) await prisma.ageCheck.create({ data: { userId: c.userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+      return { ...c, live: await newShow(c.id, { status: 'LIVE', startedAt: new Date() }) };
+    };
+
+    it.each(['live', 'profile', 'reel', 'dm', 'replay'])('%s gifts: refused before any charge under 18, as before with no birth date', async (surface) => {
+      const [teen, open] = [await room(true), await room(false)];
+      const fan = await newUser('VIEWER', 1000);
+      const send = (c: typeof teen) => post(fan, '/threads/gift', {
+        giftType: 'crown', surface, ...(surface === 'live' || surface === 'replay' ? { streamId: c.live.id } : { creatorId: c.id }), attemptId: `attempt-${c.id}`,
+      });
+      const refused = await send(teen);
+      expect(refused).toMatchObject(NEUTRAL);
+      neutral(refused);
+      expect([await coins(fan), await earned(teen.id), await prisma.gift.count({ where: { creatorId: teen.id } })]).toEqual([1000, 0, 0]);
+      expect((await send(open)).status).toBe(200);
+      expect([await coins(fan), await earned(open.id)]).toEqual([500, 500]);
+    });
+
+    it('is refused even without enough coins, so nobody buys coins for nothing', async () => {
+      const teen = await room(true);
+      expect(await post(await newUser(), '/threads/gift', { giftType: 'crown', streamId: teen.live.id })).toMatchObject(NEUTRAL);
+    });
+
+    it('a gift that went through before the answer is kept, and asking again repeats its answer', async () => {
+      const c = await room(false);
+      const fan = await newUser('VIEWER', 1000);
+      const send = () => post(fan, '/threads/gift', { giftType: 'crown', streamId: c.live.id, attemptId: 'attempt-1' });
+      await send();
+      await give(c.userId, TEEN);
+      expect(await send()).toMatchObject({ status: 200, body: { duplicate: true, balance: 500 } });
+      expect(await earned(c.id)).toBe(500);
+    });
+
+    const club = async (c: { id: string }, balance = 1000) => {
+      const id = await newUser('VIEWER', balance);
+      await prisma.fanClubMember.create({ data: { creatorId: c.id, userId: id } });
+      return id;
+    };
+
+    it('club pools: cannot be opened or chipped into under 18', async () => {
+      const teen = await room(true);
+      const fan = await club(teen);
+      const opened = await post(fan, '/pools', { streamId: teen.live.id, giftType: 'crown' });
+      expect(opened).toMatchObject(NEUTRAL);
+      neutral(opened);
+      const c = await room(false);
+      const other = await club(c);
+      const { pool } = (await post(other, '/pools', { streamId: c.live.id, giftType: 'crown' })).body;
+      await prisma.ageCheck.create({ data: { userId: c.userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+      expect(await post(other, `/pools/${pool.id}/chip`, { threads: 100 })).toMatchObject(NEUTRAL);
+      expect(await coins(other)).toBe(1000);
+      await closePool(pool.id, other);
+    });
+
+    it.each(['full', 'short, sent anyway'])('club pools: one that was filling pays everyone back (%s)', async (kind) => {
+      const c = await room(false);
+      const fan = await club(c);
+      const { pool } = (await post(fan, '/pools', { streamId: c.live.id, giftType: 'crown', sendPartial: true })).body;
+      expect((await post(fan, `/pools/${pool.id}/chip`, { threads: 200 })).body.balance).toBe(800);
+      await prisma.ageCheck.create({ data: { userId: c.userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+      if (kind === 'full') await prisma.giftPool.update({ where: { id: pool.id }, data: { target: 200 } });
+      await prisma.giftPool.update({ where: { id: pool.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+      await resolveExpiredPool(pool.id);
+      expect([await coins(fan), await earned(c.id), await prisma.gift.count({ where: { creatorId: c.id } })]).toEqual([1000, 0, 0]);
+      expect((await prisma.giftPool.findUniqueOrThrow({ where: { id: pool.id } })).status).toBe('CLOSED');
+    });
+
+    it('club pools: still fire with no birth date', async () => {
+      const c = await room(false);
+      const fan = await club(c);
+      const { pool } = (await post(fan, '/pools', { streamId: c.live.id, giftType: 'crown' })).body;
+      expect((await post(fan, `/pools/${pool.id}/chip`, { threads: 500 })).body).toMatchObject({ fired: true, balance: 500 });
+      expect(await earned(c.id)).toBe(500);
+    });
+
+    it('gifted memberships: no payment page for a creator or a receiver under 18', async () => {
+      const [teen, open] = [await room(true), await room(false)];
+      const [buyer, fan] = [await newUser(), await newUser()];
+      for (const c of [teen, open]) await prisma.creatorTier.create({ data: { creatorId: c.id, name: 'VIP', priceCents: 500 } as any });
+      const buy = (creatorId: string, recipientUserId: string) => post(buyer, '/memberships/gift', { creatorId, recipientUserId, tierName: 'VIP', months: 1 });
+      const refused = await buy(teen.id, fan);
+      expect(refused).toMatchObject(NEUTRAL);
+      const toTeen = await buy(open.id, teen.userId);
+      expect(toTeen).toMatchObject({ status: 403, body: { code: 'BLOCKED' } });
+      [refused, toTeen].forEach(neutral);
+      expect(out.checkouts).toBe(0);
+      expect((await buy(open.id, fan)).status).toBe(200);
+      expect(out.checkouts).toBe(1);
+    });
+
+    it('gifted Plus: no payment page, and a code cannot be opened but is not used up', async () => {
+      const teen = await room(true);
+      const [buyer, fan] = [await newUser(), await newUser()];
+      const refused = await post(buyer, '/plus/gift', { recipientUserId: teen.userId, months: 1 });
+      expect(refused).toMatchObject({ status: 403, body: { code: 'BLOCKED' } });
+      neutral(refused);
+      expect(out.checkouts).toBe(0);
+      const grant = await createPlusGrant({ granterId: buyer, months: 1, provider: 'APPLE_IAP', paymentRef: `apple_${++n}_${Date.now()}` });
+      expect((await post(teen.userId, `/plus/claim/${grant.claimCode}`)).status).toBe(403);
+      expect(await coins(teen.userId)).toBe(0);
+      expect((await claimPlusGrant(grant.claimCode, fan)).plus).toBe(true);
+    });
+
+    it('a payment page opened before the answer and paid after it is refunded, once', async () => {
+      const c = await room(false);
+      const [buyer, fan] = [await newUser(), await newUser()];
+      const event = (kind: string, id: string) => ({
+        type: 'checkout.session.completed',
+        data: { object: { id, mode: 'payment', payment_status: 'paid', payment_intent: `pi_${id}`, amount_total: 500, metadata: { kind, granterId: buyer, creatorId: c.id, tierName: 'VIP', months: '1', recipientUserId: kind === 'plus_gift' ? c.userId : fan } } },
+      }) as any;
+      const early = `cs_early_${c.id}`;
+      const stripe = new FakeStripe() as any;
+      await handleGiftStripeEvent(event('seat_gift', early), stripe);
+      const [before] = await prisma.creatorEarning.findMany({ where: { creatorId: c.id } });
+      await give(c.userId, TEEN);
+      for (const [kind, id] of [['seat_gift', `cs_seat_${c.id}`], ['plus_gift', `cs_plus_${c.id}`]]) expect(await handleGiftStripeEvent(event(kind, id), stripe)).toBe(true);
+      await handleGiftStripeEvent(event('seat_gift', early), stripe); // Stripe repeats itself
+      expect(out.refunds).toEqual([`pi_cs_seat_${c.id}`, `pi_cs_plus_${c.id}`]);
+      expect(await prisma.creatorEarning.findMany({ where: { creatorId: c.id } })).toEqual([before]);
+      const told = await prisma.notification.findMany({ where: { userId: buyer, title: 'Your gift was refunded' } });
+      expect(told).toHaveLength(2);
+      neutral({ text: told[0].body });
+      await expect(handleGiftStripeEvent(event('seat_gift', `cs_none_${c.id}`), null)).rejects.toThrow(/refund it in Stripe/);
+    });
+  });
+
+  describe('owners', () => {
+    const list = (as: string, who: string) => req('GET', as, `/admin/users?search=${who}`);
+    it('see the status, never the date; moderators see neither', async () => {
+      const [owner, mod] = [await newUser('ADMIN'), await newUser('MODERATOR')];
+      const [a, b, c] = [await newCreator(), await newCreator(), await newCreator()];
+      await give(b.userId);
+      await give(c.userId, TEEN);
+      const seen = await Promise.all([a, b, c].map((x) => list(owner, x.userId)));
+      expect(seen.map((r) => r.body.users[0].ageStatus)).toEqual(['not_given', 'adult', 'under_18']);
+      for (const r of seen) for (const mark of TEEN_MARKS) expect(r.text).not.toContain(mark);
+      expect((await list(mod, c.userId)).text).not.toContain('ageStatus');
+    });
+
+    it('only an owner can correct a birth date, and that opens or closes things', async () => {
+      const [owner, mod] = [await newUser('ADMIN'), await newUser('MODERATOR')];
+      const c = await newCreator();
+      const s = await newShow(c.id);
+      await give(c.userId, TEEN);
+      await goesActive(s);
+      const fix = (as: string, date: object) => req('PUT', as, `/admin/users/${c.userId}/birth-date`, date);
+      expect((await fix(mod, ADULT)).status).toBe(403);
+      expect((await fix(c.userId, ADULT)).status).toBe(403);
+      expect((await fix(owner, { year: 2001, month: 2, day: 30 })).status).toBe(400);
+      expect(await ageStatus(c.userId)).toBe('under_18');
+      const fixed = await fix(owner, ADULT);
+      expect(fixed.text).toBe('{"ageStatus":"adult"}');
+      expect(out.on).toEqual([s.muxStreamId]);
+      expect((await post(c.userId, '/streams', { title: 't' })).status).toBe(201);
+      expect(await prisma.ageCheck.findUniqueOrThrow({ where: { userId: c.userId } })).toMatchObject({ correctedById: owner });
+      await prisma.stream.update({ where: { id: s.id }, data: { status: 'LIVE' } });
+      expect((await fix(owner, TEEN)).body).toEqual({ ageStatus: 'under_18' });
+      expect((await show(s.id)).status).toBe('ENDED');
+    });
+  });
+
+  describe('privacy', () => {
+    it('the date is in no answer about a creator, no socket message, notification or log line', async () => {
+      const c = await newCreator();
+      const fan = await newUser();
+      const born = { year: 1987, month: 11, day: 19 };
+      await give(c.userId, born);
+      const s = (await post(c.userId, '/streams', { title: 't' })).body.stream;
+      await goesActive(s);
+      const answers = await Promise.all([
+        req('GET', fan, `/users/profile/${c.userId}`), req('GET', fan, '/streams?status=LIVE&limit=100'), req('GET', fan, `/streams/${s.id}`),
+        req('GET', fan, '/creators'), req('GET', c.userId, '/auth/me'), req('GET', fan, `/creators/${c.userId}/gift-wall`), post(fan, '/auth/nothing'),
+      ].map((p) => p.catch(() => ({ text: '' }))));
+      await settle();
+      const all = answers.map((r) => r.text).join() + out.sent.join() + out.emails.join() + logs.join()
+        + (await prisma.notification.findMany({ orderBy: { createdAt: 'desc' }, take: 50 })).map((r: any) => r.title + r.body + JSON.stringify(r.data)).join();
+      for (const mark of ['1987', 'birthDate', 'ageStatus', 'ageCheck']) expect(all).not.toContain(mark);
+    });
+
+    it('a database failure while saving says nothing about the date', async () => {
+      const c = await newCreator();
+      const spy = vi.spyOn(prisma.ageCheck, 'createMany').mockRejectedValueOnce(new Error('birthDate: 1987-11-19'));
+      const r = await give(c.userId, { year: 1987, month: 11, day: 19 });
+      spy.mockRestore();
+      expect(r.status).toBe(503);
+      expect(r.text + logs.join()).not.toContain('1987');
+    });
+
+    it.each(['/users/me', '/moderation/account'])('is deleted with the account (%s)', async (path) => {
+      const c = await newCreator();
+      await give(c.userId);
+      expect((await req('DELETE', c.userId, path, { confirm: 'DELETE' })).status).toBe(200);
+      expect(await prisma.ageCheck.count({ where: { userId: c.userId } })).toBe(0);
+      expect((await give(c.userId)).status).toBe(404);
+    });
+
+    it('is deleted when an owner removes the account', async () => {
+      const owner = await newUser('ADMIN');
+      const c = await newCreator();
+      await give(c.userId, TEEN);
+      expect((await req('DELETE', owner, `/admin/users/${c.userId}`)).status).toBe(200);
+      expect(await prisma.ageCheck.count({ where: { userId: c.userId } })).toBe(0);
+    });
+  });
+});

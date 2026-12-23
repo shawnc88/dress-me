@@ -3,6 +3,12 @@ import { env } from './env';
 
 let initialized = false;
 
+/** Birth dates travel in these requests' bodies, so the body stays out of reports. */
+export function withoutBirthDate<T extends { request?: { url?: string; data?: unknown } }>(event: T): T {
+  if (/\/api\/age|\/birth-date/.test(event.request?.url ?? '')) delete event.request!.data;
+  return event;
+}
+
 export function initSentry() {
   if (initialized) return;
   if (!env.SENTRY_DSN) return;
@@ -12,6 +18,8 @@ export function initSentry() {
     environment: env.NODE_ENV,
     tracesSampleRate: env.SENTRY_TRACES_SAMPLE_RATE,
     sendDefaultPii: false,
+    beforeSend: withoutBirthDate,
+    beforeSendTransaction: withoutBirthDate,
   });
 
   initialized = true;

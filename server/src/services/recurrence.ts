@@ -1,6 +1,7 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { alertOwners } from './ownerAlerts';
+import { ageStatus, ageStatuses } from './ageCheck';
 import { createMuxLiveStream, isMuxConfigured } from './streaming/mux';
 
 // ─── Recurring shows ─────────────────────────────────────────────
@@ -28,9 +29,11 @@ export async function rollRecurringShow(streamId: string): Promise<void> {
       select: {
         id: true, creatorId: true, title: true, description: true, category: true,
         streamType: true, scheduledFor: true, recurrenceRule: true, status: true,
+        creator: { select: { userId: true } },
       },
     });
     if (!ended || ended.recurrenceRule !== 'weekly' || !ended.scheduledFor) return;
+    if ((await ageStatus(ended.creator.userId)) === 'under_18') return; // could not go on air
     if (!isMuxConfigured()) {
       logger.warn(`recurrence: Mux not configured — cannot roll show ${streamId}`);
       return;
@@ -93,7 +96,10 @@ export async function bumpMissedRecurringShows(): Promise<void> {
       creator: { select: { userId: true, user: { select: { displayName: true, username: true } } } },
     },
   });
+  // A show that can't go on air waits where it is, and moves on again if an owner corrects the birth date.
+  const ages = await ageStatuses(missed.map((s) => s.creator.userId));
   for (const s of missed) {
+    if (ages.get(s.creator.userId) === 'under_18') continue;
     const nextSlot = nextWeeklySlot(s.scheduledFor!);
     await prisma.stream.update({ where: { id: s.id }, data: { scheduledFor: nextSlot } });
     logger.info(`recurrence: missed "${s.title}" bumped to ${nextSlot.toISOString()}`);

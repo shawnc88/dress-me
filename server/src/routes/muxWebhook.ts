@@ -10,6 +10,8 @@ import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
 import { liveAlertData } from '../services/liveAlerts';
+import { ageStatus } from '../services/ageCheck';
+import { turnedAway } from '../services/birthDate';
 
 export const muxWebhookRouter = Router();
 
@@ -92,6 +94,7 @@ async function processEvent(event: any) {
       // Broadcast has started — update stream status to LIVE
       const muxStreamId = data?.id;
       if (muxStreamId) {
+        if (await turnedAway(muxStreamId)) break;
         await prisma.stream.updateMany({
           where: { muxStreamId },
           data: {
@@ -210,6 +213,12 @@ async function processEvent(event: any) {
         if (updated.count > 0) {
           logger.info(`Asset ${assetId} ready for stream ${liveStreamId}, replay available — archived`);
         } else {
+          // The few seconds before a show was turned away are not a recording.
+          const neverAired = await prisma.stream.findFirst({
+            where: { muxStreamId: liveStreamId, startedAt: null },
+            select: { creator: { select: { userId: true } } },
+          });
+          if (neverAired && (await ageStatus(neverAired.creator.userId)) !== 'adult') break;
           // Stream is still LIVE — just save the replay URL, don't change status
           await prisma.stream.updateMany({
             where: { muxStreamId: liveStreamId },

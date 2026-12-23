@@ -417,6 +417,8 @@ userRouter.delete('/me', authenticate, async (req: Request, res: Response, next:
       },
     });
 
+    await prisma.ageCheck.deleteMany({ where: { userId } }); // the birth date goes too
+
     // 3. Tear down creator artifacts that must stop being discoverable
     if (creator) {
       await prisma.creatorProfile.update({

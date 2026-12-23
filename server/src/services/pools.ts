@@ -9,6 +9,7 @@ import { getSubscriptionBadge } from './streaming/chat';
 import { getViewerFlair } from './viewerFlair';
 import { notifyGiftReceived } from './notifications';
 import { getBlockedUserIds } from '../utils/moderation';
+import { mayGetGifts } from './ageCheck';
 
 // ─── "Send as club" — the gift pool ──────────────────────────────────────
 //
@@ -226,6 +227,8 @@ export interface OpenPoolInput {
   attemptId?: string;
 }
 
+const notReady = () => new PoolError(400, 'This creator can’t receive gifts yet.', 'CREATOR_NOT_READY');
+
 const attemptReused = () => new PoolError(409, 'That try was already used for something else.', 'ATTEMPT_REUSED');
 
 /**
@@ -292,6 +295,7 @@ async function startPool(input: OpenPoolInput): Promise<SerializedPool> {
   if (creator.userId === input.openerId) {
     throw new PoolError(400, 'You can’t gift yourself.', 'SELF_GIFT');
   }
+  if (!(await mayGetGifts(creator.userId))) throw notReady(); // nobody is told why
 
   const member = await prisma.fanClubMember.findUnique({
     where: { creatorId_userId: { creatorId: creator.id, userId: input.openerId } },
@@ -437,6 +441,7 @@ async function takeChip(poolId: string, userId: string, threads: number, attempt
   // for the last 40 Threads can never overfill the pool or overdraft.
   const { contributed, raised, balance } = await serializable(
     async (tx) => {
+      if (!(await mayGetGifts(creator.userId, tx))) throw notReady();
       const fresh = await tx.giftPool.findUnique({
         where: { id: poolId },
         select: { status: true, raised: true, target: true, expiresAt: true },
@@ -485,13 +490,13 @@ async function takeChip(poolId: string, userId: string, threads: number, attempt
   // Fires IMMEDIATELY on reaching the target — never waits for 0:00.
   if (raised >= pool.target) {
     clearTick(poolId);
-    const fired = await firePool(poolId, 'full');
-    return {
-      pool: fired ?? (await serialize(poolId))!,
-      balance,
-      contributed,
-      fired: true,
-    };
+    const now = (await firePool(poolId, 'full')) ?? (await serialize(poolId))!;
+    if (now.status === 'CLOSED') {
+      // Refunded instead of sent, so the chip is back already.
+      const me = await prisma.user.findUnique({ where: { id: userId }, select: { threadBalance: true } });
+      return { pool: now, balance: me?.threadBalance ?? balance, contributed: 0, fired: false };
+    }
+    return { pool: now, balance, contributed, fired: true };
   }
 
   const payload = (await serialize(poolId))!;
@@ -590,6 +595,8 @@ async function firePool(poolId: string, mode: 'full' | 'partial'): Promise<Seria
       data: { status: 'FIRED' },
     });
     if (claimed.count === 0) return null;
+    // They may have said they are under 18 while the pool was filling.
+    if (!(await mayGetGifts(creator.userId, tx))) throw notReady();
     const chips = await tx.giftPoolContribution.findMany({
       where: { poolId },
       select: { userId: true, threads: true },
@@ -642,7 +649,11 @@ async function firePool(poolId: string, mode: 'full' | 'partial'): Promise<Seria
       data: { threadBalance: { increment: giftTotal } },
     });
     return { giftType, giftTotal, giftIds };
-  }, 'ReadCommitted').catch((err: any) => {
+  }, 'ReadCommitted').catch(async (err: any) => {
+    if (err instanceof PoolError && err.code === 'CREATOR_NOT_READY') {
+      await refundPool(poolId, 'CLOSED');
+      return null;
+    }
     // Below the cheapest gift — caller refunds instead.
     if (err instanceof PoolError && err.code === 'POOL_TOO_SMALL') return null;
     throw err;

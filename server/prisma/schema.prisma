@@ -1618,3 +1618,25 @@ model StoredImage {
   data      String
   updatedAt DateTime @default(now()) @updatedAt
 }
+
+// A person's birth date, asked once before they go live or on camera. In its
+// own table, never on User or CreatorProfile, so no response that returns one
+// of those rows can carry it. Read it only through services/ageCheck.ts.
+model AgeCheck {
+  userId        String    @id
+  birthDate     DateTime  @db.Date
+  timeZone      String? // where "today" is for this person
+  createdAt     DateTime  @default(now())
+  correctedById String? // the owner who last corrected it
+  correctedAt   DateTime?
+}
+
+// A show whose picture was turned away by the age check. Mux refuses its
+// stream key until the creator may be on air; then it is opened again.
+model HeldShow {
+  streamId  String   @id
+  userId    String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}

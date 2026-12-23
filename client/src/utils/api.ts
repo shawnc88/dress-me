@@ -27,7 +27,8 @@ export function authHeaders(): Record<string, string> {
 }
 
 export class ApiError extends Error {
-  constructor(public statusCode: number, message: string) {
+  /** `code` is the server's machine-readable reason, when it sent one. */
+  constructor(public statusCode: number, message: string, public code?: string) {
     super(message);
   }
 }
@@ -59,7 +60,8 @@ export async function apiFetch<T = any>(
   if (!res.ok) {
     throw new ApiError(
       res.status,
-      data?.error?.message || `Request failed: ${res.status}`
+      data?.error?.message || `Request failed: ${res.status}`,
+      data?.error?.code
     );
   }
 

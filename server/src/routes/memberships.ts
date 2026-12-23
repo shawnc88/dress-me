@@ -7,6 +7,7 @@ import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { getBlockedUserIds } from '../utils/moderation';
+import { mayGetGifts } from '../services/ageCheck';
 import { SEAT_MONTH_FACTORS, seatGiftPriceCents } from '../services/plusGifts';
 
 export const membershipRouter = Router();
@@ -99,7 +100,7 @@ membershipRouter.post('/gift', authenticate, async (req: Request, res: Response,
     if (!recipient || recipient.username.startsWith('deleted_')) {
       throw new AppError(404, 'We can’t find that person.').withCode('RECIPIENT_NOT_FOUND');
     }
-    if (!creator || !creator.isOnboarded || creator.user?.hiddenFromPublic) {
+    if (!creator || !creator.isOnboarded || creator.user?.hiddenFromPublic || !(await mayGetGifts(creator.userId))) {
       throw new AppError(400, 'This creator can’t receive gifts yet.').withCode('CREATOR_NOT_READY');
     }
     // Sponsoring the creator's own seat is the self-gift loop with extra steps.
@@ -108,7 +109,7 @@ membershipRouter.post('/gift', authenticate, async (req: Request, res: Response,
     }
 
     const blocked = await getBlockedUserIds(granterId);
-    if (blocked.has(body.recipientUserId) || blocked.has(creator.userId)) {
+    if (blocked.has(body.recipientUserId) || blocked.has(creator.userId) || !(await mayGetGifts(body.recipientUserId))) {
       throw new AppError(403, 'You can’t gift this membership.').withCode('BLOCKED');
     }
 

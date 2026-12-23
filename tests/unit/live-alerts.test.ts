@@ -37,6 +37,7 @@ vi.mock('../../server/src/utils/prisma', () => {
   const prisma: any = {
     $transaction: (work: any) => (last = last.catch(() => {}).then(() => work(prisma))),
     $executeRaw: async () => 1,
+    ageCheck: { findMany: async () => [] },
     creatorProfile: { findUnique: async () => h.db.creator },
     userFollow: { findMany: async () => h.db.follows.map((followerId: string) => ({ followerId })) },
     streamRsvp: { findMany: async () => h.db.rsvps.map((userId: string) => ({ userId })) },

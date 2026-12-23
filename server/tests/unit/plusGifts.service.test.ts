@@ -63,6 +63,7 @@ vi.mock('../../src/utils/prisma', () => {
     conversation: { findUnique: h.convoFindUnique, create: h.convoCreate, update: vi.fn(async () => ({ id: 'conv_1' })) },
     directMessage: { create: h.dmCreate },
     threadDrop: { create: vi.fn() },
+    ageCheck: { findMany: vi.fn(async () => []) },
     gift: { aggregate: vi.fn(async () => ({ _sum: { threads: 0 } })), findMany: vi.fn(async () => []) },
     chatPin: { count: vi.fn(async () => 0) },
     replayView: { count: vi.fn(async () => 0) },

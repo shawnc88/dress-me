@@ -5,6 +5,7 @@ import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
+import { assertMayBeOnAir } from '../services/ageCheck';
 import { generateGuestToken, isLivekitConfigured, layoutPageOn, showsGuests } from '../services/streaming/livekit';
 import {
   buildCandidateList,
@@ -62,6 +63,7 @@ suiteRouter.post(
         throw new AppError(403, 'Not your stream');
       }
 
+      await assertMayBeOnAir(req.user!.userId, { already: stream.status === 'LIVE' });
       if (stream.status !== 'LIVE') throw new AppError(409, 'You can bring people on camera once your show is live.');
       if (!isLivekitConfigured()) throw new AppError(503, "Guests on camera aren't available right now.");
 

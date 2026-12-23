@@ -6,6 +6,7 @@ import { getBlockedUserIds } from '../../utils/moderation';
 import { lockKey, type Tx } from '../paymentLedger';
 import { canWatchStream } from '../streamAccess';
 import { emitNotifications } from '../notifications';
+import { ageStatus, assertMayBeOnAir } from '../ageCheck';
 import { peopleInRoom, removeFromRoom } from '../streaming/livekit';
 
 // Guests on camera. A guest is one more person in the host's own broadcast
@@ -93,6 +94,8 @@ export async function inviteGuests(streamId: string, userIds: string[]) {
     for (const id of ids) {
       const no = await whyNot(tx, show, id);
       if (no) throw new AppError(no === 'host' ? 400 : no === 'gone' ? 404 : 403, FOR_HOST[no]);
+      // Same words as a block: the host is not told why.
+      if ((await ageStatus(id, tx)) === 'under_18') throw new AppError(403, FOR_HOST.blocked);
     }
     const holding = await tx.suiteInvite.findMany({ where: { suiteId: suite.id, ...holdsPlace() } });
     // Already on camera, or asked a moment ago: leave them as they are.
@@ -140,6 +143,7 @@ export async function answerInvite(streamId: string, userId: string, accept: boo
     const { show } = await openSession(tx, streamId);
     const no = await whyNot(tx, show, userId);
     if (no) throw new AppError(403, FOR_GUEST[no]);
+    await assertMayBeOnAir(userId, { db: tx, where: 'on camera' }); // the invite stays open while they answer
     const on = await tx.suiteInvite.count({ where: { suiteId: suite.id, status: 'ACCEPTED' } });
     if (on >= suite.maxGuests) throw new AppError(409, 'All the places on camera are taken.');
     await tx.suiteInvite.update({ where: { id: invite.id }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
@@ -159,6 +163,10 @@ export function admitGuest(streamId: string, userId: string): Promise<string> {
     const { show, suite } = await openSession(tx, streamId);
     const no = await whyNot(tx, show, userId);
     if (no) throw new AppError(no === 'host' ? 409 : 403, FOR_GUEST[no]);
+    const been = await tx.suiteInvite.findFirst({
+      where: { suiteId: suite.id, userId, status: 'ACCEPTED', joinedAt: { not: null } }, select: { id: true },
+    });
+    await assertMayBeOnAir(userId, { db: tx, where: 'on camera', already: !!been }); // reconnecting is not a new start
     const { count } = await tx.suiteInvite.updateMany({
       where: { suiteId: suite.id, userId, status: 'ACCEPTED' },
       data: { joinedAt: new Date() },

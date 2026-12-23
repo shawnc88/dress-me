@@ -3,6 +3,7 @@ import { useRouter } from 'next/router';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { Check, ChevronLeft, Minus, SlidersHorizontal, SwitchCamera, X } from 'lucide-react';
+import { BirthDateSheet } from '@/components/age/BirthDateSheet';
 import { AfterShow } from '@/components/creator/AfterShow';
 import { HostRoom, type SuiteActions } from '@/components/creator/HostRoom';
 import { ScheduleEditor, ShowOptionsSheet, TitleField, type ShowOptions } from '@/components/creator/ScheduleEditor';
@@ -11,6 +12,7 @@ import { Stage } from '@/components/stage/Stage';
 import { DevicePreview, type PreviewChecks, type PreviewProblem } from '@/components/video/DevicePreview';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import { goBack } from '@/lib/back';
+import { ageStepFor, type AgeStep } from '@/lib/birthDate';
 import { toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
 import { haptic } from '@/utils/native';
@@ -38,6 +40,10 @@ export default function GoLive() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
+  const [age, setAge] = useState<AgeStep | null>(null);
+  // From the notification that a show in streaming software was turned away.
+  const fromNotice = router.query.birthday === '1';
+  useEffect(() => { if (fromNotice) setAge('ask'); }, [fromNotice]);
 
   const [title, setTitle] = useState('');
   const [options, setOptions] = useState<ShowOptions>({ category: '', description: '' });
@@ -126,6 +132,13 @@ export default function GoLive() {
     return () => clearInterval(interval);
   }, [streamId, step]);
 
+  /** True when a refusal is about age: the sheet explains it instead of the error line. */
+  function askedForAge(data: any): boolean {
+    const step = ageStepFor(data?.error?.code);
+    if (step) setAge(step);
+    return !!step;
+  }
+
   async function goLive() {
     if (!token || !title.trim() || creating) return;
     setCreating(true);
@@ -152,6 +165,7 @@ export default function GoLive() {
           }),
         });
         const data = await res.json();
+        if (!res.ok && askedForAge(data)) return;
         if (!res.ok) throw new Error((res.status < 500 && data.error?.message) || "Your show didn't start. Try again.");
         made = toShow(data.stream);
       }
@@ -163,6 +177,7 @@ export default function GoLive() {
         body: JSON.stringify({ streamId: made.id }),
       });
       const tokenData = await tokenRes.json();
+      if (!tokenRes.ok && askedForAge(tokenData)) return;
       if (!tokenRes.ok) throw new Error((tokenRes.status < 500 && tokenData.error?.message) || "The camera couldn't connect. Try again.");
 
       endedRef.current = false;
@@ -379,6 +394,11 @@ export default function GoLive() {
     );
   }
 
+  const afterAge = () => {
+    setAge(null);
+    if (!fromNotice || title.trim()) goLive();
+  };
+
   // ── On camera: nothing else on the screen, tab bar included ──
   return (
     <div className="fixed inset-0 z-[52] bg-ground">
@@ -425,6 +445,7 @@ export default function GoLive() {
           )}
         </BrowserPublisher>
       )}
+      <BirthDateSheet step={age} onClose={() => setAge(null)} onDone={afterAge} />
     </div>
   );
 }

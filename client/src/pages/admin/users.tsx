@@ -7,6 +7,7 @@ import { motion } from 'framer-motion';
 import { Shield, ChevronLeft, Search, UserCog, Trash2, Crown, Eye, EyeOff, Star } from 'lucide-react';
 import { apiFetch } from '@/utils/api';
 import { getStoredUser } from '@/utils/authUser';
+import { BirthDateSheet } from '@/components/age/BirthDateSheet';
 
 interface AdminUser {
   id: string;
@@ -21,8 +22,12 @@ interface AdminUser {
   createdAt: string;
   /** The room this person is in right now, if they are live. */
   liveStreamId?: string | null;
+  /** Sent to owners only. The birth date itself is never sent. */
+  ageStatus?: 'not_given' | 'adult' | 'under_18';
   _count: { posts: number; sentGifts: number; chatMessages: number };
 }
+
+const AGE = { not_given: 'Birth date not given', adult: '18 or over', under_18: 'Under 18' };
 
 const ROLES = ['VIEWER', 'CREATOR', 'MODERATOR', 'ADMIN'] as const;
 
@@ -39,6 +44,9 @@ export default function AdminUsers() {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
+  const [correcting, setCorrecting] = useState<AdminUser | null>(null);
+  // Opened from an alert about one person.
+  useEffect(() => { if (typeof router.query.search === 'string') setSearch(router.query.search); }, [router.query.search]);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
@@ -212,6 +220,16 @@ export default function AdminUsers() {
                           <span>{u._count.posts} posts</span>
                           <span>{u._count.chatMessages} msgs</span>
                         </div>
+                        {u.ageStatus && (
+                          <p className="mt-1 text-[11px] text-decorative">
+                            <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{AGE[u.ageStatus]}</span>
+                            {u.ageStatus !== 'not_given' && (
+                              <button type="button" onClick={() => setCorrecting(u)} className="ml-3 min-h-[44px] text-left text-tertiary underline underline-offset-2">
+                                Correct birth date
+                              </button>
+                            )}
+                          </p>
+                        )}
                         {u.liveStreamId && (
                           <Link
                             href={`/stream/${u.liveStreamId}`}
@@ -271,6 +289,19 @@ export default function AdminUsers() {
           )}
         </div>
       </div>
+      <BirthDateSheet
+        step={correcting ? 'ask' : null}
+        correct={correcting ? {
+          name: correcting.displayName,
+          save: async (date) => {
+            const { id } = correcting;
+            const { ageStatus } = await apiFetch(`/api/admin/users/${id}/birth-date`, { method: 'PUT', body: JSON.stringify(date) });
+            setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ageStatus } : u)));
+          },
+        } : undefined}
+        onClose={() => setCorrecting(null)}
+        onDone={() => setCorrecting(null)}
+      />
     </>
   );
 }

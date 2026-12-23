@@ -19,6 +19,7 @@ const h = vi.hoisted(() => {
     gift: [],
     chatMessage: [],
     userBlock: [],
+    ageCheck: [], // no birth date given: pools work as before
     // Nobody here has a refunded payment; tests/unit/payouts.db.test.ts covers that.
     threadPurchase: [],
     threadDrop: [],
@@ -155,6 +156,7 @@ vi.mock('../../src/utils/prisma', () => {
     'gift',
     'chatMessage',
     'userBlock',
+    'ageCheck',
     'threadPurchase',
     'threadDrop',
     'payoutReviewFlag',

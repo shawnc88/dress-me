@@ -84,7 +84,7 @@ export function NotificationBanner() {
     if (notATap.current && e.detail !== 0) return;
     banner.hide(shown?.live ? OPENED_GAP_MS : undefined);
     const d = n.data || {};
-    if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
+    if ((n.type.startsWith('owner_') || n.type === 'age_needed') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
     else if ((n.type === 'stream_live' || n.type === 'suite_invite') && d.streamId) router.push(`/stream/${d.streamId}`);
     else if ((n.type === 'new_message' || n.type === 'missed_call') && d.conversationId) router.push(`/messages/${d.conversationId}`);
     else if (n.type === 'gift_received') {

@@ -111,7 +111,7 @@ export function NotificationBell() {
     }
     if (n.type === 'PLUS_DROP') return '/profile';
     const d = n.data || {};
-    if (n.type.startsWith('owner_')) return typeof d.url === 'string' && d.url.startsWith('/') ? d.url : null;
+    if (n.type.startsWith('owner_') || n.type === 'age_needed') return typeof d.url === 'string' && d.url.startsWith('/') ? d.url : null;
     if (n.type === 'new_message') return d.conversationId ? `/messages/${d.conversationId}` : '/messages';
     if ((n.type === 'stream_live' || n.type === 'suite_invite') && d.streamId) return `/stream/${d.streamId}`;
     if ((n.type === 'post_like' || n.type === 'new_comment') && d.reelId) return `/reels/${d.reelId}`;

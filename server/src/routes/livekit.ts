@@ -4,6 +4,8 @@ import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
+import { assertMayBeOnAir } from '../services/ageCheck';
+import { openShows } from '../services/birthDate';
 import { generatePublisherToken, isLivekitConfigured } from '../services/streaming/livekit';
 
 export const livekitRouter = Router();
@@ -34,6 +36,9 @@ livekitRouter.post(
       if (stream.creator.userId !== req.user!.userId) {
         throw new AppError(403, 'Not your stream');
       }
+      // Coming back to a live that is already on air is not a new start.
+      await assertMayBeOnAir(req.user!.userId, { already: stream.status === 'LIVE' });
+      if (stream.status === 'SCHEDULED') await openShows(req.user!.userId);
       const user = await prisma.user.findUnique({ where: { id: req.user!.userId } });
       const token = await generatePublisherToken(
         stream.livekitRoomName || streamId,

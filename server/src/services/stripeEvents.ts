@@ -147,7 +147,7 @@ async function dispatch(event: Stripe.Event, stripe: Stripe | null): Promise<Out
   // Plus and gifts are tagged metadata.kind, memberships metadata.type; coins
   // carry neither.
   if (await handlePlusStripeEvent(event)) return 'processed';
-  if (await handleGiftStripeEvent(event)) return 'processed';
+  if (await handleGiftStripeEvent(event, stripe)) return 'processed';
 
   switch (event.type) {
     case 'checkout.session.completed':

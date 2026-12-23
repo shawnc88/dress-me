@@ -2,6 +2,7 @@ import { prisma } from '../utils/prisma';
 import { sendPushToUser } from './pushNotifications';
 import { logger } from '../utils/logger';
 import { alertOwners } from './ownerAlerts';
+import { ageStatus } from './ageCheck';
 import { emitNotifications } from './notifications';
 import { claimLiveAlert, liveAlertData, LOUD_ALERT_EVERY_MS, preferencesAllow } from './liveAlerts';
 import { getBlockedUserIds } from '../utils/moderation';
@@ -213,6 +214,7 @@ export async function notifyShowsStartingSoon() {
       where: { id: s.creatorId },
       select: { userId: true, user: { select: { displayName: true, role: true } } },
     });
+    if (creator && (await ageStatus(creator.userId)) === 'under_18') continue; // it can't start
     const name = creator?.user?.displayName || 'Your creator';
     void alertOwners({
       type: 'owner_show_soon',

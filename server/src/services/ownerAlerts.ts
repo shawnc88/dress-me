@@ -11,7 +11,7 @@ import { claimLiveAlert, type LiveAlertData } from './liveAlerts';
 // creators going live a minute apart are two alerts.
 
 export interface OwnerAlert {
-  type: 'owner_signup' | 'owner_creator' | 'owner_live' | 'owner_show_soon' | 'owner_show_missed';
+  type: 'owner_signup' | 'owner_creator' | 'owner_live' | 'owner_show_soon' | 'owner_show_missed' | 'owner_age';
   title: string;
   body: string;
   /** App path a tap opens, e.g. /stream/abc. */

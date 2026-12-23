@@ -1,7 +1,9 @@
 import { KeyboardEvent, ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronDown, ChevronUp, SlidersHorizontal } from 'lucide-react';
+import { BirthDateSheet } from '@/components/age/BirthDateSheet';
 import { FitText } from '@/components/ui/FitText';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { ageStepFor, type AgeStep } from '@/lib/birthDate';
 import { CATEGORIES } from '@/lib/categories';
 import { formatShow, toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
@@ -189,6 +191,7 @@ export function ScheduleEditor({ heading = 'Your next show', leading, startAsCla
   const [weekly, setWeekly] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [age, setAge] = useState<AgeStep | null>(null);
   const [error, setError] = useState<{ on: 'title' | 'time' | 'save'; text: string } | null>(null);
 
   // Tomorrow at seven. Local time is only known on the phone.
@@ -264,7 +267,9 @@ export function ScheduleEditor({ heading = 'Your next show', leading, startAsCla
         },
       });
     } catch (err: any) {
-      setError({ on: 'save', text: `Your ${noun} wasn't booked. ${err?.statusCode && err.statusCode < 500 ? err.message : 'Check your connection and try again.'}` });
+      const step = ageStepFor(err?.code);
+      if (step) setAge(step);
+      else setError({ on: 'save', text: `Your ${noun} wasn't booked. ${err?.statusCode && err.statusCode < 500 ? err.message : 'Check your connection and try again.'}` });
     } finally {
       setSaving(false);
     }
@@ -382,6 +387,7 @@ export function ScheduleEditor({ heading = 'Your next show', leading, startAsCla
       </div>
 
       <ShowOptionsSheet open={optionsOpen} onClose={() => setOptionsOpen(false)} value={options} onChange={setOptions} />
+      <BirthDateSheet step={age} doing="plan a show" onClose={() => setAge(null)} onDone={() => { setAge(null); book(); }} />
     </section>
   );
 }
