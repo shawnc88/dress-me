@@ -1,6 +1,8 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { AppError } from '../middleware/error';
 import { getBlockedUserIds } from '../utils/moderation';
+import { ageStatus, under18UserIds } from './ageCheck';
 import { getActiveFanSubGrant } from './fanGrants';
 import { generatePlaybackToken, isSigningConfigured } from './streaming/mux';
 
@@ -38,6 +40,25 @@ export async function canWatchStream(
   if (sub?.status === 'ACTIVE') return true;
   // A gifted membership opens the same door (spec §4c read site 2).
   return !!(await getActiveFanSubGrant(user.userId, stream.creatorId, db));
+}
+
+/**
+ * Recordings of somebody whose birth date says they are under 18 are for them
+ * and for owners only. Worked out on every read and never stored, so a corrected
+ * date or an eighteenth birthday brings them back. Two ways to ask the one rule:
+ * for a single show, and for a list. Nobody else is told why: to them there is
+ * no recording.
+ */
+export async function recordingHidden(viewer: Viewer, creatorUserId: string): Promise<boolean> {
+  if (viewer?.role === 'ADMIN' || viewer?.userId === creatorUserId) return false;
+  return (await ageStatus(creatorUserId)) === 'under_18';
+}
+
+/** The same rule for a query. Put it under AND, so it can't replace another `creator` filter. */
+export async function recordingsShownTo(viewer: Viewer): Promise<Prisma.StreamWhereInput> {
+  if (viewer?.role === 'ADMIN') return {};
+  const hidden = (await under18UserIds()).filter((id) => id !== viewer?.userId);
+  return hidden.length ? { creator: { userId: { notIn: hidden } } } : {};
 }
 
 /** Everyone the members' door opens for: the same two ways in as above. */

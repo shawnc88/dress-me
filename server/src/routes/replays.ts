@@ -5,7 +5,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { heartsOnStreams } from '../services/hearts';
 import { isPlus } from '../services/plus';
-import { assertNotBlocked, canWatchStream } from '../services/streamAccess';
+import { assertNotBlocked, canWatchStream, recordingHidden, recordingsShownTo } from '../services/streamAccess';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { recordingStill } from '../utils/recordingStill';
 import { threadsToCents } from '../utils/revenue';
@@ -62,12 +62,13 @@ async function shelfCreatorIds(userId: string, following: boolean): Promise<stri
 const STILL_SIZE = 'width=480&height=854&fit_mode=crop';
 
 async function loadReplays(
-  userId: string,
+  viewer: NonNullable<Request['user']>,
   following: boolean,
   limit: number,
   // Staff see every recording from everyone, with no cut-off date.
   everything = false,
 ): Promise<ReplayRow[]> {
+  const { userId } = viewer;
   let allowed: string[] = [];
   if (!everything) {
     const creatorIds = await shelfCreatorIds(userId, following);
@@ -86,6 +87,7 @@ async function loadReplays(
       replayUrl: { not: null },
       // Hidden and deleted accounts stay out of every shelf.
       creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
+      AND: [await recordingsShownTo(viewer)],
     },
     orderBy: { endedAt: 'desc' },
     take: 200,
@@ -150,6 +152,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
             NOT: [{ username: { startsWith: 'deleted_' } }, { username: { startsWith: 'bwm.' } }],
           },
         },
+        AND: [await recordingsShownTo(req.user)],
       },
       orderBy: { endedAt: 'desc' },
       take: 200,
@@ -179,7 +182,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
       if (replays.length >= limit) break;
     }
     const hearts = await heartsOnStreams(replays.map((r) => r.id), req.user?.userId);
-    res.json({ replays: replays.map((r) => ({ ...r, ...hearts(r.id) })) });
+    res.set('Cache-Control', 'private, no-store').json({ replays: replays.map((r) => ({ ...r, ...hearts(r.id) })) });
   } catch (err) {
     next(err);
   }
@@ -194,7 +197,7 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
 
     // The last 14 days are free for everyone now, so the shelf is too.
     const staff = req.user!.role === 'ADMIN';
-    const items = await loadReplays(userId, following, staff ? 60 : limit, staff);
+    const items = await loadReplays(req.user!, following, staff ? 60 : limit, staff);
 
     // Which ones they've already opened (the shelf dims them).
     const watched = items.length
@@ -205,7 +208,7 @@ replayRouter.get('/', authenticate, async (req: Request, res: Response, next: Ne
       : [];
     const watchedSet = new Set(watched.map((w) => w.streamId));
 
-    res.json({
+    res.set('Cache-Control', 'private, no-store').json({
       replays: items.map((i) => ({ ...i, watched: watchedSet.has(i.streamId) })),
       windowDays: REPLAY_WINDOW_DAYS,
       following,
@@ -230,6 +233,8 @@ async function watchableReplay<T extends ReplayStream>(stream: T | null, user: R
     throw new AppError(404, 'Replay not found');
   }
   if (user && (await getBlockedCreatorIds(user.userId)).has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+  // Before the members and Plus answers: those would say there is one.
+  if (await recordingHidden(user, stream.creator.userId)) throw new AppError(404, 'Replay not found');
 
   // A members-only show stays members-only once it is a recording. Neither
   // the free window nor Plus opens it; the same membership that opened the
@@ -352,7 +357,7 @@ streamReplayRouter.get('/:id/replay', optionalAuth, async (req: Request, res: Re
         .catch((err: any) => logger.warn(`ReplayView upsert failed: ${err?.message || err}`));
     }
 
-    res.json({
+    res.set('Cache-Control', 'private, no-store').json({
       replayUrl: stream.replayUrl,
       stream: {
         id: stream.id,

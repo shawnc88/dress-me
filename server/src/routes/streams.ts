@@ -14,7 +14,7 @@ import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { logger } from '../utils/logger';
 import { heartsOnStreams } from '../services/hearts';
-import { assertNotBlocked, canWatchStream, playbackFor } from '../services/streamAccess';
+import { assertNotBlocked, canWatchStream, playbackFor, recordingHidden, recordingsShownTo } from '../services/streamAccess';
 
 export const streamRouter = Router();
 
@@ -126,6 +126,7 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
               ...(req.user ? [{ creator: { userId: req.user.userId } }] : []),
             ],
           },
+          ...(status === 'LIVE' || status === 'SCHEDULED' ? [] : [await recordingsShownTo(req.user)]),
         ],
         ...(blockedCreatorIds.size > 0 ? { creatorId: { notIn: [...blockedCreatorIds] } } : {}),
         // The Scheduled shelf only makes sense for streams with a real, upcoming
@@ -146,7 +147,7 @@ streamRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
     });
 
     const hearts = status === 'LIVE' ? await heartsOnStreams(streams.map((s) => s.id), req.user?.userId) : null;
-    res.json({ streams: streams.map((s) => ({ ...publicStream(s), ...hearts?.(s.id) })) });
+    res.set('Cache-Control', 'private, no-store').json({ streams: streams.map((s) => ({ ...publicStream(s), ...hearts?.(s.id) })) });
   } catch (err) {
     next(err);
   }
@@ -177,8 +178,16 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
       return res.json({ stream: safeStream, playbackUrl: null, tokens: null });
     }
 
+    // The show's page still opens, as for a show that was never recorded. The
+    // live playback id goes too once it is over: Mux may still play the show from it.
+    if (await recordingHidden(req.user, stream.creator.userId)) {
+      stream.replayUrl = null;
+      if (stream.status === 'ENDED' || stream.status === 'ARCHIVED') stream.muxPlaybackId = null;
+      if (/mux\.com/.test(stream.thumbnailUrl ?? '')) stream.thumbnailUrl = null;
+    }
+
     const { playbackUrl, tokens } = playbackFor(stream.muxPlaybackId);
-    res.json({ stream: publicStream(stream), playbackUrl, tokens });
+    res.set('Cache-Control', 'private, no-store').json({ stream: publicStream(stream), playbackUrl, tokens });
   } catch (err) {
     next(err);
   }

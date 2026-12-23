@@ -6,6 +6,7 @@ import { authenticate, optionalAuth } from '../middleware/auth';
 import { getBlockedUserIds } from '../utils/moderation';
 import { countWatching } from '../services/presence';
 import { FREE_REPLAY_DAYS } from './replays';
+import { recordingsShownTo } from '../services/streamAccess';
 import { AppError } from '../middleware/error';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { logger } from '../utils/logger';
@@ -233,7 +234,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     const endedShows = creatorId
       ? await prisma.stream.findMany({
           // Members-only shows never lend their stills to a public page.
-          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null } },
+          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null }, AND: [await recordingsShownTo(req.user)] },
           orderBy: { endedAt: 'desc' },
           take: 18,
           select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },
@@ -252,7 +253,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
       };
     });
 
-    res.json({
+    res.set('Cache-Control', 'private, no-store').json({
       externalPosts,
       pastLives,
       user: {

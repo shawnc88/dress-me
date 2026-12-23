@@ -1,0 +1,205 @@
+import type { AddressInfo } from 'net';
+import { createRequire } from 'module';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// Under 18: recordings are for the person and owners only, everywhere, and come
+// back by themselves. Real routes on a migrated throwaway LOCAL Postgres only.
+const url = process.env.PAYMENTS_TEST_DATABASE_URL;
+const isLocal = !!url && /@(localhost|127\.0\.0\.1)[:/]/.test(url);
+if (isLocal) process.env.DATABASE_URL = url;
+
+vi.mock('../../server/src/index', () => ({ io: { to: () => ({ emit: () => {} }) } }));
+vi.mock('../../server/src/services/ownerAlerts', () => ({ alertOwners: async () => {} }));
+vi.mock('../../server/src/services/streaming/mux', async (real) => ({
+  ...(await real<object>()), isMuxConfigured: () => false, isSigningConfigured: () => false,
+}));
+
+describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
+  if (!isLocal) return;
+  const load = createRequire(new URL('../../server/package.json', import.meta.url));
+  const express = load('express');
+  const jwt = load('jsonwebtoken');
+  const { env } = await import('../../server/src/config/env');
+  const { prisma } = await import('../../server/src/utils/prisma');
+  const { errorHandler } = await import('../../server/src/middleware/error');
+  const { todayIn } = await import('../../server/src/utils/age');
+  const { correctBirthDate, giveBirthDate } = await import('../../server/src/services/birthDate');
+  const { streamReplayRouter } = await import('../../server/src/routes/replays');
+  // Same order as server/src/index.ts.
+  const routes = [...await Promise.all([
+    ['streams', 'streamRouter', '/streams'], ['replays', 'replayRouter', '/replays'], ['users', 'userRouter', '/users'],
+    ['creators', 'creatorRouter', '/creators'], ['search', 'searchRouter', '/search'], ['recommendations', 'recommendationRouter', '/recommendations'],
+    ['feed', 'feedRouter', '/feed'], ['personalizedFeed', 'personalizedFeedRouter', '/feed'], ['reels', 'reelRouter', '/reels'],
+  ].map(async ([file, name, at]) => [at, ((await import(`../../server/src/routes/${file}.ts`)) as any)[name]] as const)),
+  ['/streams', streamReplayRouter] as const];
+
+  let server: any;
+  let n = 0;
+  const roles = new Map<string, string>();
+  const newUser = async (role: 'VIEWER' | 'CREATOR' | 'MODERATOR' | 'ADMIN' = 'VIEWER') => {
+    const id = `ur_${Date.now()}_${++n}`;
+    roles.set(id, role);
+    await prisma.user.create({ data: { id, role, email: `${id}@test.local`, username: id, displayName: id, passwordHash: 'x', avatarUrl: 'https://x.test/a.jpg' } });
+    return id;
+  };
+  const call = async (path: string, as?: string, method = 'GET') => {
+    const headers: any = as ? { authorization: `Bearer ${jwt.sign({ userId: as, role: roles.get(as) }, env.JWT_SECRET, { algorithm: 'HS256' })}` } : {};
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}${path}`, { method, headers });
+    const text = await res.text();
+    return { status: res.status, text, body: JSON.parse(text) as any, cache: res.headers.get('cache-control') };
+  };
+
+  const thisYear = todayIn('UTC').year;
+  const TEEN = { year: thisYear - 15, month: 5, day: 1 };
+  const ADULT = { year: 1990, month: 5, day: 1 };
+  const DAY = 86_400_000;
+  let host: string; let fan: string; let member: string; let owner: string; let creatorId: string;
+  let open: string; let old: string; let members: string; let bare: string;
+  let marks: string[]; // the playback ids: in no answer to anybody else
+  const newShow = async (creator: string, tag: string, data: object = {}) => (await prisma.stream.create({ data: {
+    creatorId: creator, title: 'A show', status: 'ARCHIVED', muxPlaybackId: `live${tag}`, replayUrl: `https://stream.mux.com/rec${tag}.m3u8`,
+    thumbnailUrl: `https://image.mux.com/rec${tag}/thumbnail.jpg`, peakViewers: 1_000_000 + n,
+    startedAt: new Date(Date.now() - 600_000), endedAt: new Date(Date.now() - 1000), ...data,
+  } })).id;
+
+  beforeAll(async () => {
+    const app = express();
+    app.use(express.json());
+    for (const [at, router] of routes) app.use(at, router);
+    app.use(errorHandler);
+    await new Promise<void>((r) => { server = app.listen(0, r); });
+  });
+  afterAll(async () => {
+    await new Promise((r) => server.close(r));
+    await prisma.stream.deleteMany({ where: { creator: { userId: { in: [...roles.keys()] } } } }); // out of the way of other tests' lists
+    await prisma.$disconnect();
+  });
+  beforeEach(async () => {
+    [host, fan, member, owner] = [await newUser('CREATOR'), await newUser(), await newUser(), await newUser('ADMIN')];
+    creatorId = (await prisma.creatorProfile.create({ data: { userId: host } })).id;
+    await prisma.userFollow.createMany({ data: [fan, member, host].map((followerId) => ({ followerId, creatorId })) });
+    const tier = await prisma.creatorTier.create({ data: { creatorId, name: 'VIP', priceCents: 500 } });
+    await prisma.fanSubscription.create({ data: { userId: member, creatorId, tierId: tier.id, status: 'ACTIVE', provider: 'STRIPE' } });
+    const tag = `x${Date.now()}x${n}`;
+    open = await newShow(creatorId, `${tag}open`);
+    old = await newShow(creatorId, `${tag}old`, { endedAt: new Date(Date.now() - 40 * DAY) });
+    members = await newShow(creatorId, `${tag}mem`, { streamType: 'PREMIUM' });
+    bare = await newShow(creatorId, `${tag}bare`, { status: 'ENDED', replayUrl: null, thumbnailUrl: null });
+    marks = [`rec${tag}`, `live${tag}`];
+  });
+
+  const LISTS = (name: string) => [
+    '/replays/recent', '/streams?status=ENDED&limit=100', '/streams?status=ARCHIVED&limit=100', '/streams?status[in][]=ARCHIVED&limit=100',
+    `/users/profile/${name}`, '/search?q=', `/search?q=${name}`, '/search/explore', '/feed', '/feed/personalized', '/creators/recent', '/reels?limit=50',
+  ];
+  const SIGNED_IN = ['/replays?following=1&limit=60', '/recommendations/streams?limit=50'];
+  const missing = async (as?: string) => (await call('/streams/no-such-show/replay', as));
+
+  it('nobody else finds or opens one: signed out, a follower, a member, a moderator', async () => {
+    const mod = await newUser('MODERATOR');
+    await prisma.userFollow.create({ data: { followerId: mod, creatorId } });
+    // First that the lists do carry them, so an empty answer below means something.
+    expect((await call('/replays/recent', fan)).text).toContain(open);
+    expect((await call('/replays?following=1', fan)).text).toContain(open);
+    expect((await call('/streams?status=ARCHIVED&limit=100', member)).text).toContain(members);
+    expect((await call('/recommendations/streams?limit=50', fan)).text).toContain(open);
+    expect((await call(`/users/profile/${host}`)).body.pastLives.map((l: any) => l.id)).toEqual([open, old]);
+    expect((await call(`/streams/${members}/replay`, member)).status).toBe(200);
+
+    await giveBirthDate(host, TEEN, 'UTC', true); // no waiting: the very next read is right
+    for (const as of [undefined, fan, member, mod]) {
+      for (const path of [...LISTS(host), ...(as ? SIGNED_IN : [])]) {
+        const r = await call(path, as);
+        expect(r.status, path).toBe(200);
+        for (const mark of [open, old, members, bare, ...marks]) expect(r.text, `${path} as ${as}`).not.toContain(mark);
+      }
+      for (const id of [open, old, members]) {
+        const r = await call(`/streams/${id}/replay`, as);
+        const gone = await missing(as);
+        expect([r.status, r.text]).toEqual([gone.status, gone.text]); // not "members only", not "Plus"
+        if (as) expect((await call(`/streams/${id}/like`, as, 'POST')).text).toBe((await call('/streams/no-such-show/like', as, 'POST')).text);
+        const page = await call(`/streams/${id}`, as);
+        expect(page.status).toBe(200);
+        for (const mark of marks) expect(page.text).not.toContain(mark);
+        expect(page.body).toMatchObject({ playbackUrl: null, tokens: null });
+        expect(page.text).not.toMatch(/under.?18|birth/i);
+      }
+    }
+    expect(await prisma.streamLike.count({ where: { streamId: { in: [open, old, members] } } })).toBe(0);
+    expect(await prisma.replayView.count({ where: { streamId: open } })).toBe(0);
+    // A member is not told their membership is gone: the room reads that from a missing field.
+    expect((await call(`/streams/${members}`, member)).body.stream).toHaveProperty('muxPlaybackId', null);
+  });
+
+  it('they still see their own, and owners see everything', async () => {
+    await giveBirthDate(host, TEEN, 'UTC', true);
+    for (const as of [host, owner]) {
+      for (const id of [open, old, members]) {
+        expect((await call(`/streams/${id}/replay`, as)).body.replayUrl).toContain(marks[0]);
+        expect((await call(`/streams/${id}`, as)).body.stream.replayUrl).toContain(marks[0]);
+      }
+      expect((await call(`/users/profile/${host}`, as)).body.pastLives.map((l: any) => l.id)).toEqual([open, old]);
+      expect((await call('/replays?following=1&limit=60', as)).text).toContain(open);
+      expect((await call('/replays/recent', as)).text).toContain(open);
+      expect((await call('/streams?status=ARCHIVED&limit=100', as)).text).toContain(open);
+    }
+    expect((await call(`/streams/${open}/like`, host, 'POST')).status).toBe(200);
+  });
+
+  it('changes nothing stored, and a corrected date or an eighteenth birthday brings them back', async () => {
+    const rows = () => prisma.stream.findMany({ where: { creatorId }, orderBy: { id: 'asc' } });
+    const before = await rows();
+    const seen = async () => [
+      (await call(`/streams/${open}/replay`)).status, (await call('/replays/recent')).text.includes(open),
+      (await call(`/users/profile/${host}`)).body.pastLives.length, !!(await call(`/streams/${open}`)).body.stream.replayUrl,
+    ];
+    expect(await seen()).toEqual([200, true, 2, true]);
+    await giveBirthDate(host, TEEN, 'UTC', true);
+    expect(await seen()).toEqual([404, false, 0, false]);
+    await correctBirthDate(host, ADULT, owner);
+    expect(await seen()).toEqual([200, true, 2, true]);
+
+    const today = todayIn('UTC');
+    const eighteen = Date.UTC(today.year - 18, today.month - 1, today.day);
+    const born = (ms: number) => prisma.ageCheck.update({ where: { userId: host }, data: { birthDate: new Date(ms), timeZone: 'UTC' } });
+    await born(eighteen + 2 * DAY);
+    expect(await seen()).toEqual([404, false, 0, false]);
+    await born(eighteen);
+    expect(await seen()).toEqual([200, true, 2, true]);
+    expect(await rows()).toEqual(before);
+  });
+
+  it('nobody else is affected: not answered, adult, or a creator beside them in the list', async () => {
+    const other = await newUser('CREATOR');
+    const otherCreator = (await prisma.creatorProfile.create({ data: { userId: other } })).id;
+    const theirs = await newShow(otherCreator, `o${n}`);
+    await giveBirthDate(host, TEEN, 'UTC', true);
+    const check = async () => {
+      const r = await call('/replays/recent', fan);
+      expect(r.text).toContain(theirs);
+      expect(r.text).not.toContain(open);
+      expect((await call(`/streams/${theirs}/replay`)).status).toBe(200);
+      expect((await call(`/streams/${theirs}`)).body.stream).toMatchObject({ replayUrl: expect.any(String), muxPlaybackId: expect.any(String), thumbnailUrl: expect.any(String) });
+      expect((await call(`/users/profile/${other}`)).body.pastLives).toHaveLength(1);
+    };
+    await check();
+    await giveBirthDate(other, ADULT, 'UTC', true);
+    await check();
+  });
+
+  it('the account, the profile, clips and booked shows stay as they were', async () => {
+    const reel = await prisma.reel.create({ data: { creatorId, videoUrl: 'x', hashtags: [] } });
+    const booked = await newShow(creatorId, `b${n}`, { status: 'SCHEDULED', replayUrl: null, startedAt: null, endedAt: null, scheduledFor: new Date(Date.now() + DAY) });
+    await giveBirthDate(host, TEEN, 'UTC', true);
+    const page = await call(`/users/profile/${host}`, fan);
+    expect(page.body).toMatchObject({ user: { id: host, reelCount: 1, followerCount: 3 }, reels: [{ id: reel.id }], nextShow: { id: booked } });
+    expect((await call('/streams?status=SCHEDULED&limit=100', fan)).text).toContain(booked);
+    expect((await call(`/streams/${booked}`, fan)).body.playbackUrl).toBeTruthy();
+  });
+
+  it('no answer that can carry a recording may be kept by a browser or a proxy', async () => {
+    for (const path of ['/replays/recent', '/replays', `/streams/${open}/replay`, `/streams/${open}`, '/streams?status=ARCHIVED', `/users/profile/${host}`, '/recommendations/streams']) {
+      expect((await call(path, fan)).cache, path).toContain('no-store');
+    }
+  });
+});
