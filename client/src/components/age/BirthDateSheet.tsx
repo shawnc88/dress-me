@@ -118,6 +118,7 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
 
   const age = date && !correct ? ageOf(date) : null;
   const slip = age !== null && isLikelySlip(age);
+  const doubt = slip || (age !== null && age < 18); // a wrong yes here can only be undone by us, so Change it leads
 
   const problem = error && <p id={`${id}-e`} role="alert" className="pt-3 text-body text-live">{error}</p>;
 
@@ -127,7 +128,7 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
       onClose={() => { if (!saving) onClose(under); }}
       locked={saving}
       maxHeight="86vh"
-      title={under ? `You can't ${doing} yet` : date ? (slip ? 'Check the year' : 'Is this right?') : correct ? 'Correct birth date' : "When's your birthday?"}
+      title={under ? (later ? 'You can go live at 18' : `You can't ${doing} yet`) : date ? (slip ? 'Check the year' : 'Is this right?') : correct ? 'Correct birth date' : "When's your birthday?"}
     >
       {under ? (
         <div>
@@ -147,8 +148,8 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
           <p className="text-body text-secondary">{correct ? `This replaces the date on ${correct.name}'s account.` : "Check it carefully. You can't change it yourself later."}</p>
           {problem}
           <div className="mt-5 flex flex-wrap gap-2.5">
-            <button type="button" onClick={changeIt} disabled={saving} className={`q-btn q-btn-lg flex-1 ${slip ? 'q-btn-gold' : 'q-btn-quiet'}`}>Change it</button>
-            <button type="button" onClick={save} aria-busy={saving || undefined} className={`q-btn q-btn-lg flex-1 ${slip ? 'q-btn-quiet' : 'q-btn-gold'}`}>{saving ? 'Saving' : "Yes, that's right"}</button>
+            <button type="button" onClick={changeIt} disabled={saving} className={`q-btn q-btn-lg flex-1 ${doubt ? 'q-btn-gold' : 'q-btn-quiet'}`}>Change it</button>
+            <button type="button" onClick={save} aria-busy={saving || undefined} className={`q-btn q-btn-lg flex-1 ${doubt ? 'q-btn-quiet' : 'q-btn-gold'}`}>{saving ? 'Saving' : "Yes, that's right"}</button>
           </div>
         </>
       ) : (

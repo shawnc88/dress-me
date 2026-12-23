@@ -109,6 +109,12 @@ describe('saving', () => {
     expect(text()).not.toMatch(/Request failed|\b[45]\d\d\b|Not found|Internal/);
   });
 
+  it.each([['2012', 'Change it'], ['2023', 'Change it'], ['1992', "Yes, that's right"]])('%s: the main button is "%s"', async (year, main) => {
+    await open(BirthDateSheet, { step: 'ask', onClose: () => {}, onDone: done });
+    await fill(year);
+    expect([...document.querySelectorAll('.q-btn-gold')].map((b) => b.textContent)).toEqual([main]);
+  });
+
   it("the server's own words about a wrong date are kept, back on the form", async () => {
     h.replies = { 'POST /api/age': [400, { error: { message: "That date doesn't look right.", code: 'BIRTH_DATE_INVALID' } }] };
     await openSheet();
@@ -328,7 +334,8 @@ describe('opening the app', () => {
   };
   const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
-  afterEach(() => { vi.useRealTimers(); useAuthStore.setState({ user: null }); h.router.pathname = '/dashboard/go-live'; });
+  // Slides still running are let finish: a frame lost with the clock would stop every later one.
+  afterEach(async () => { await act(async () => root.unmount()); await pass(1000); vi.useRealTimers(); useAuthStore.setState({ user: null }); h.router.pathname = '/dashboard/go-live'; });
 
   it('asks once, and Not now is the end of it', async () => {
     await openApp();
@@ -353,6 +360,42 @@ describe('opening the app', () => {
     await pass(9000);
     expect(asked()).toBe(false);
     expect(sent(AGE)).toHaveLength(1);
+  });
+  it.each(['data-app-prompt', 'data-live-card'])('waits for %s, but one that comes later does not take the sheet away', async (mark) => {
+    const bar = document.body.appendChild(document.createElement('div'));
+    bar.setAttribute(mark, 'true');
+    await openApp();
+    await pass(6000);
+    expect(asked()).toBe(false);
+    bar.remove();
+    await pass(5000);
+    await type(field('Year'), '19');
+    document.body.appendChild(bar);
+    await pass(2000);
+    await wait(1000); // long enough to have slid away
+    expect(asked()).toBe(true);
+    expect(field('Year').value).toBe('19');
+  });
+  it('a tap that lands just as it rises does not count as an answer', async () => {
+    await openApp();
+    for (let i = 0; i < 60 && !asked(); i++) await pass(100);
+    const veil = () => act(async () => { (document.querySelector('[role="dialog"]')!.previousElementSibling as HTMLElement).click(); });
+    await veil();
+    await pass(900);
+    expect(asked()).toBe(true);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(`birthday-asked:person${n}"`);
+    await pass(500);
+    await veil();
+    expect(JSON.stringify({ ...localStorage })).toContain(`birthday-asked:person${n}"`);
+  });
+  it('someone under 18 is not told off for going live, which they never tried', async () => {
+    h.replies['POST /api/age'] = status('under_18');
+    await openApp();
+    await pass(5000);
+    await fill('2010');
+    await tap(/Yes, that's right/);
+    expect(text()).toContain('You can go live at 18');
+    expect(text()).not.toContain("You can't go live yet");
   });
   it('waits for another sheet to close, and makes way for a call', async () => {
     const other = document.body.appendChild(document.createElement('div'));

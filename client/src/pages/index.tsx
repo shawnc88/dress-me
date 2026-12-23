@@ -871,6 +871,7 @@ export default function Home() {
                   <div
                     key={item.id}
                     data-feed-idx={index}
+                    data-live-card={(item.kind === 'live' && index === activeIndex) || undefined} // the birthday question waits for it
                     // Its own frame: the Stage inside positions itself against this card.
                     className="relative h-[100dvh] w-full"
                     style={{ transform: 'translateZ(0)', ...(vp.h ? { height: vp.h } : {}) }}
