@@ -1,8 +1,7 @@
-import type { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { AppError } from '../middleware/error';
 import { getBlockedUserIds } from '../utils/moderation';
-import { ageStatus, under18UserIds } from './ageCheck';
+import { ageStatuses } from './ageCheck';
 import { getActiveFanSubGrant } from './fanGrants';
 import { generatePlaybackToken, isSigningConfigured } from './streaming/mux';
 
@@ -45,20 +44,78 @@ export async function canWatchStream(
 /**
  * Recordings of somebody whose birth date says they are under 18 are for them
  * and for owners only. Worked out on every read and never stored, so a corrected
- * date or an eighteenth birthday brings them back. Two ways to ask the one rule:
- * for a single show, and for a list. Nobody else is told why: to them there is
- * no recording.
+ * date or an eighteenth birthday brings them back. Everything below asks this
+ * one rule. Nobody else is told why: to them there is no recording.
+ *
+ * Asks only about the creators in hand, so it costs the same however many
+ * people under 18 there are.
  */
-export async function recordingHidden(viewer: Viewer, creatorUserId: string): Promise<boolean> {
-  if (viewer?.role === 'ADMIN' || viewer?.userId === creatorUserId) return false;
-  return (await ageStatus(creatorUserId)) === 'under_18';
+async function recordingsHiddenOf(viewer: Viewer, creatorUserIds: string[]): Promise<Set<string>> {
+  if (viewer?.role === 'ADMIN') return new Set();
+  const ids = [...new Set(creatorUserIds)].filter((id) => id !== viewer?.userId);
+  if (ids.length === 0) return new Set();
+  const ages = await ageStatuses(ids);
+  return new Set(ids.filter((id) => ages.get(id) === 'under_18'));
 }
 
-/** The same rule for a query. Put it under AND, so it can't replace another `creator` filter. */
-export async function recordingsShownTo(viewer: Viewer): Promise<Prisma.StreamWhereInput> {
-  if (viewer?.role === 'ADMIN') return {};
-  const hidden = (await under18UserIds()).filter((id) => id !== viewer?.userId);
-  return hidden.length ? { creator: { userId: { notIn: hidden } } } : {};
+export async function recordingHidden(viewer: Viewer, creatorUserId: string): Promise<boolean> {
+  return (await recordingsHiddenOf(viewer, [creatorUserId])).has(creatorUserId);
+}
+
+const BATCH = 200;
+
+/**
+ * The recordings a list may show, in the order `read` gives them, at most
+ * `most`. Hidden ones are passed over before they count, so a page is never
+ * short. `read` needs an order without ties.
+ */
+export async function* shownRecordings<T extends { creator: { userId: string } }>(
+  viewer: Viewer,
+  most: number,
+  read: (page: { skip: number; take: number }) => Promise<T[]>,
+): AsyncGenerator<T> {
+  let given = 0;
+  for (let skip = 0; given < most; skip += BATCH) {
+    const rows = await read({ skip, take: BATCH });
+    const hidden = await recordingsHiddenOf(viewer, rows.map((r) => r.creator.userId));
+    for (const row of rows) {
+      if (hidden.has(row.creator.userId)) continue;
+      yield row;
+      if (++given >= most) return;
+    }
+    if (rows.length < BATCH) return;
+  }
+}
+
+type RecordedShow = {
+  status: string; replayUrl: string | null; muxPlaybackId: string | null; thumbnailUrl: string | null; creator: { userId: string };
+};
+
+/**
+ * A show whose recording is hidden, as if it had never been recorded: ENDED,
+ * because only a recording makes a show ARCHIVED. Unless it is on air, its live
+ * playback id goes too: Mux may still play the old show from it.
+ */
+function withoutRecording<T extends RecordedShow>(show: T): T {
+  const over = show.status === 'ENDED' || show.status === 'ARCHIVED';
+  return {
+    ...show,
+    status: over ? 'ENDED' : show.status,
+    replayUrl: null,
+    muxPlaybackId: over || (show.replayUrl && show.status !== 'LIVE') ? null : show.muxPlaybackId,
+    thumbnailUrl: /mux\.com/.test(show.thumbnailUrl ?? '') ? null : show.thumbnailUrl,
+  };
+}
+
+/** Shows as this viewer may see them. One on air or booked can have a recording already: it stays, without it. */
+export async function showsShownTo<T extends RecordedShow>(viewer: Viewer, shows: T[]): Promise<T[]> {
+  const hidden = await recordingsHiddenOf(viewer, shows.map((s) => s.creator.userId));
+  return shows.map((s) => (hidden.has(s.creator.userId) ? withoutRecording(s) : s));
+}
+
+/** The status alone, for the answers that carry nothing else of the recording. */
+export async function statusShownTo(viewer: Viewer, show: { status: string; creator: { userId: string } }): Promise<string> {
+  return show.status === 'ARCHIVED' && (await recordingHidden(viewer, show.creator.userId)) ? 'ENDED' : show.status;
 }
 
 /** Everyone the members' door opens for: the same two ways in as above. */

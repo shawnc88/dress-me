@@ -1,4 +1,5 @@
 import { under18UserIds } from '../services/ageCheck';
+import { showsShownTo } from '../services/streamAccess';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { optionalAuth } from '../middleware/auth';
@@ -199,7 +200,7 @@ searchRouter.get('/explore', optionalAuth, async (req: Request, res: Response, n
       ? (await prisma.creatorProfile.findMany({ where: { category }, select: { id: true } })).map((c) => c.id)
       : [];
 
-    const [streams, reels] = await Promise.all([
+    const [found, reels] = await Promise.all([
       prisma.stream.findMany({
         where: {
           status: { in: ['LIVE', 'SCHEDULED'] },
@@ -212,7 +213,7 @@ searchRouter.get('/explore', optionalAuth, async (req: Request, res: Response, n
         take: 12,
         include: {
           creator: {
-            select: { id: true, category: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
+            select: { id: true, userId: true, category: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
           },
         },
       }),
@@ -224,6 +225,8 @@ searchRouter.get('/explore', optionalAuth, async (req: Request, res: Response, n
         take: 30,
       }),
     ]);
+
+    const streams = await showsShownTo(req.user, found);
 
     // Enrich reels with creator data (manual join — see note above)
     const reelCreatorIds = [...new Set(reels.map((r) => r.creatorId))];

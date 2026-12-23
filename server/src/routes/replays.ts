@@ -5,7 +5,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { heartsOnStreams } from '../services/hearts';
 import { isPlus } from '../services/plus';
-import { assertNotBlocked, canWatchStream, recordingHidden, recordingsShownTo } from '../services/streamAccess';
+import { assertNotBlocked, canWatchStream, recordingHidden, shownRecordings } from '../services/streamAccess';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { recordingStill } from '../utils/recordingStill';
 import { threadsToCents } from '../utils/revenue';
@@ -80,17 +80,16 @@ async function loadReplays(
   }
 
   const since = new Date(Date.now() - REPLAY_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-  const streams = await prisma.stream.findMany({
+  const streams = shownRecordings(viewer, 200, (page) => prisma.stream.findMany({
     where: {
       ...(everything ? {} : { creatorId: { in: allowed }, endedAt: { gte: since }, streamType: 'PUBLIC' as const }),
       status: { in: [...OVER] },
       replayUrl: { not: null },
       // Hidden and deleted accounts stay out of every shelf.
       creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
-      AND: [await recordingsShownTo(viewer)],
     },
-    orderBy: { endedAt: 'desc' },
-    take: 200,
+    orderBy: [{ endedAt: 'desc' }, { id: 'desc' }],
+    ...page,
     select: {
       id: true,
       title: true,
@@ -99,15 +98,15 @@ async function loadReplays(
       thumbnailUrl: true,
       creatorId: true,
       creator: {
-        select: { id: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
+        select: { id: true, userId: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
       },
     },
-  });
+  }));
 
   // Cap each creator's shelf so one prolific streamer can't own the page.
   const perCreator = new Map<string, number>();
   const rows: ReplayRow[] = [];
-  for (const s of streams) {
+  for await (const s of streams) {
     const used = perCreator.get(s.creatorId) || 0;
     if (!everything && used >= MAX_PER_CREATOR) continue;
     perCreator.set(s.creatorId, used + 1);
@@ -137,7 +136,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
   try {
     const limit = Math.min(20, Math.max(1, Math.floor(Number(req.query.limit)) || 20));
     const blocked = await getBlockedCreatorIds(req.user?.userId);
-    const rows = await prisma.stream.findMany({
+    const rows = shownRecordings(req.user, 200, (page) => prisma.stream.findMany({
       where: {
         streamType: 'PUBLIC',
         status: { in: [...OVER] },
@@ -152,19 +151,18 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
             NOT: [{ username: { startsWith: 'deleted_' } }, { username: { startsWith: 'bwm.' } }],
           },
         },
-        AND: [await recordingsShownTo(req.user)],
       },
-      orderBy: { endedAt: 'desc' },
-      take: 200,
+      orderBy: [{ endedAt: 'desc' }, { id: 'desc' }],
+      ...page,
       select: {
         id: true, title: true, startedAt: true, endedAt: true, replayUrl: true, thumbnailUrl: true, creatorId: true,
         creator: { select: { userId: true, user: { select: { username: true, displayName: true, avatarUrl: true } } } },
       },
-    });
+    }));
 
     const perCreator = new Map<string, number>();
     const replays = [];
-    for (const s of rows) {
+    for await (const s of rows) {
       const seconds = Math.floor((s.endedAt!.getTime() - s.startedAt!.getTime()) / 1000);
       if (seconds < RECENT_MIN_SECONDS) continue;
       const used = perCreator.get(s.creatorId) || 0;

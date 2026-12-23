@@ -6,7 +6,7 @@ import { authenticate, optionalAuth } from '../middleware/auth';
 import { getBlockedUserIds } from '../utils/moderation';
 import { countWatching } from '../services/presence';
 import { FREE_REPLAY_DAYS } from './replays';
-import { recordingsShownTo } from '../services/streamAccess';
+import { recordingHidden } from '../services/streamAccess';
 import { AppError } from '../middleware/error';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { logger } from '../utils/logger';
@@ -231,10 +231,10 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     // FREE_REPLAY_DAYS are open to everyone; older ones are a Plus perk, so
     // they ride along as a locked tile with no still (the still's address is
     // the recording's address).
-    const endedShows = creatorId
+    const endedShows = creatorId && !(await recordingHidden(req.user, user.id))
       ? await prisma.stream.findMany({
           // Members-only shows never lend their stills to a public page.
-          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null }, AND: [await recordingsShownTo(req.user)] },
+          where: { creatorId, status: { in: ['ENDED', 'ARCHIVED'] }, streamType: 'PUBLIC', replayUrl: { not: null } },
           orderBy: { endedAt: 'desc' },
           take: 18,
           select: { id: true, title: true, endedAt: true, peakViewers: true, replayUrl: true },

@@ -197,6 +197,76 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     expect((await call(`/streams/${booked}`, fan)).body.playbackUrl).toBeTruthy();
   });
 
+  it('a show on air or booked that already has a recording stays listed without it', async () => {
+    const lists = ['/streams?status=LIVE&limit=100', '/streams?status=SCHEDULED&limit=100', '/feed/personalized', '/search/explore'];
+    const both = async (as?: string) => {
+      let all = '';
+      for (const [status, data] of [['LIVE', { endedAt: null }], ['SCHEDULED', { scheduledFor: new Date(Date.now() + DAY) }]] as const) {
+        await prisma.stream.update({ where: { id: open }, data: { status, viewerCount: 2_000_000, ...data } });
+        for (const path of [...lists, `/streams/${open}`]) all += (await call(path, as)).text;
+      }
+      return all;
+    };
+    expect(await both()).toContain(marks[0]);
+    // Straight into the table: ending the show, as the real answer does, is not what this is about.
+    await prisma.ageCheck.create({ data: { userId: host, timeZone: 'UTC', birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+    for (const as of [undefined, fan, member]) {
+      const all = await both(as);
+      expect(all).toContain(open);
+      expect(all).not.toContain(marks[0]);
+    }
+    expect((await call(`/streams/${open}`)).text).not.toContain(marks[1]); // booked again: its live id could play the old show
+    expect((await call('/streams?status=SCHEDULED&limit=100', host)).text).toContain(marks[0]);
+    expect((await call('/streams?status=SCHEDULED&limit=100', owner)).text).toContain(marks[0]);
+  });
+
+  it('nothing says a recording is being held back', async () => {
+    await giveBirthDate(host, TEEN, 'UTC', true);
+    for (const as of [undefined, fan, member]) {
+      for (const id of [open, members]) {
+        for (const path of ['', '/status', '/diagnostics']) expect((await call(`/streams/${id}${path}`, as)).text, path).not.toContain('ARCHIVED');
+      }
+    }
+    for (const as of [host, owner]) expect((await call(`/streams/${open}`, as)).body.stream.status).toBe('ARCHIVED');
+  });
+
+  it('hidden ones never make a page short, and pages follow on from each other', async () => {
+    const other = await newUser('CREATOR');
+    const otherCreator = (await prisma.creatorProfile.create({ data: { userId: other } })).id;
+    await prisma.userFollow.create({ data: { followerId: fan, creatorId: otherCreator } });
+    const show = (creator: string, i: number, viewerCount: number, ago: number) => ({
+      creatorId: creator, title: 'A show', status: 'ARCHIVED' as const, replayUrl: `https://stream.mux.com/p${i}.m3u8`, viewerCount,
+      startedAt: new Date(Date.now() - ago - 600_000), endedAt: new Date(Date.now() - ago),
+    });
+    // More hidden ones than are read at a time, all ahead of the ones to show.
+    await prisma.stream.createMany({ data: Array.from({ length: 230 }, (_, i) => show(creatorId, i, 9_000_000, 0)) });
+    await prisma.stream.createMany({ data: Array.from({ length: 5 }, (_, i) => show(otherCreator, i, 8_000_000, 500)) });
+    await giveBirthDate(host, TEEN, 'UTC', true);
+    const page = async (q: string) => (await call(`/streams?status=ARCHIVED&${q}`, fan)).body.streams.map((s: any) => s.id);
+    const five = await page('limit=5');
+    expect(await prisma.stream.count({ where: { id: { in: five }, creatorId: otherCreator } })).toBe(5);
+    expect([...await page('limit=2'), ...await page('limit=2&offset=2'), ...await page('limit=1&offset=4')]).toEqual(five);
+    expect(await page('limit=0')).toEqual([]);
+    for (const path of ['/replays/recent', '/replays?following=1']) {
+      expect((await call(path, fan)).body.replays.filter((r: any) => r.creator.creatorId === otherCreator).length, path).toBeGreaterThan(0);
+    }
+  });
+
+  it('the cost is the same however many people under 18 there are', async () => {
+    const birthDate = new Date(Date.UTC(TEEN.year, 4, 1));
+    const crowd = Array.from({ length: 33_000 }, (_, i) => ({ userId: `ur_crowd_${i}`, birthDate, timeZone: 'UTC' }));
+    try {
+      for (let i = 0; i < crowd.length; i += 8000) await prisma.ageCheck.createMany({ data: crowd.slice(i, i + 8000) });
+      await giveBirthDate(host, TEEN, 'UTC', true);
+      // More than one question to the database can carry.
+      for (const path of ['/replays/recent', '/replays', `/users/profile/${host}`, '/streams?status=ARCHIVED', '/streams?status=LIVE', `/streams/${open}`]) {
+        expect((await call(path, fan)).status, path).toBe(200);
+      }
+    } finally {
+      await prisma.ageCheck.deleteMany({ where: { userId: { startsWith: 'ur_crowd_' } } });
+    }
+  }, 60_000);
+
   it('no answer that can carry a recording may be kept by a browser or a proxy', async () => {
     for (const path of ['/replays/recent', '/replays', `/streams/${open}/replay`, `/streams/${open}`, '/streams?status=ARCHIVED', `/users/profile/${host}`, '/recommendations/streams']) {
       expect((await call(path, fan)).cache, path).toContain('no-store');
