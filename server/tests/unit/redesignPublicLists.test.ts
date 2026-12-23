@@ -46,9 +46,13 @@ const h = vi.hoisted(() => {
   const model = (table: string) => {
     const rows = (args: any) => {
       let out = db[table].map((r) => link(table, r)).filter((r) => match(r, args?.where));
-      const [key, dir] = Object.entries(args?.orderBy ?? {})[0] ?? [];
-      if (key) out = out.sort((a, b) => (a[key] > b[key] ? 1 : -1) * (dir === 'desc' ? -1 : 1));
-      return out.slice(0, args?.take ?? out.length);
+      const by = [args?.orderBy ?? []].flat().flatMap((o: any) => Object.entries(o));
+      out = out.sort((a, b) => {
+        for (const [key, dir] of by) if (a[key] !== b[key]) return (a[key] > b[key] ? 1 : -1) * (dir === 'desc' ? -1 : 1);
+        return 0;
+      });
+      const from = args?.skip ?? 0;
+      return out.slice(from, from + (args?.take ?? out.length));
     };
     const write = (args: any) => {
       const hit = db[table].filter((r) => match(link(table, r), args.where));

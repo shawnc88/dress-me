@@ -73,6 +73,7 @@ vi.mock('../../src/utils/prisma', () => {
     userBlock: { findMany: vi.fn(async () => []) },
     creatorProfile: { findMany: vi.fn(async () => []), findUnique: vi.fn(async () => null) },
     gift: { findMany: vi.fn(async () => []) },
+    ageCheck: { findMany: vi.fn(async () => []) },
   };
   client.$transaction = async (fn: any) => fn(client);
   return { prisma: client };
