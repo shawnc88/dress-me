@@ -163,6 +163,9 @@ describe('turning', () => {
     grab(s); drag(s, 20, 0); letGo(s, 1, 0);
     expect(s.wy).toBeGreaterThan(v);
   });
+  it('every gift gets a table of its own, so one picked after another is never left with neither picture nor model', () => {
+    expect(readFileSync(resolve(__dirname, '../../client/src/components/touch/GiftTurntable.tsx'), 'utf8')).toContain('<Table key={p.giftId}');
+  });
   it('comes off the table past 48 px straight up, not before and not sideways', () => {
     expect([lifts(0, -47), lifts(0, -49), lifts(60, -49), lifts(0, 80)]).toEqual([false, true, false, false]);
   });

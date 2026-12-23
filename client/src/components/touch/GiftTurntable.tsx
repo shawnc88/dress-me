@@ -73,7 +73,7 @@ export interface GiftTurntableProps {
 }
 const saveData = () => !!(navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData;
 
-const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function GiftTurntable(
+const Table = forwardRef<TurntableHandle, GiftTurntableProps>(function Table(
   { giftId, label, size = 160, interactive = true, sway = false, flat: stayFlat = false, hold = false, shine = 0, rank = RANK.picked, poster, buttons, onReady }, handle) {
   const reduced = useReducedMotionSafe();
   const moves = sway && !reduced;
@@ -249,4 +249,6 @@ const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function G
     </div>
   );
 });
+/** One table for each gift. Kept for the next gift, it would swap that one's picture for the last one's model, already on its way out, and show nothing. */
+const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function GiftTurntable(p, handle) { return <Table key={p.giftId} ref={handle} {...p} />; });
 export default GiftTurntable;
