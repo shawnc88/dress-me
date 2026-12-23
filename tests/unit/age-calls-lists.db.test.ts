@@ -18,6 +18,7 @@ const out = vi.hoisted(() => ({
   emits: [] as { room: string; event: string; data: any }[], micOnly: [] as string[], removed: [] as string[], closed: [] as string[],
   camera: false as boolean | null, micOnlyWorks: true, rung: [] as string[], team: [] as string[], owners: [] as string[],
   whenRoomMade: null as null | (() => Promise<unknown>),
+  ageLooks: 0, onSecondLook: null as null | (() => Promise<unknown>),
 }));
 vi.mock('../../server/src/services/streaming/mux', async (real) => ({
   ...(await real<object>()), isMuxConfigured: () => true, completeMuxStream: async () => {}, disableMuxStream: async () => {}, enableMuxStream: async () => {},
@@ -30,6 +31,18 @@ vi.mock('../../server/src/services/streaming/livekit', async (real) => ({
   allowMicOnly: async (_: string, id: string) => { out.micOnly.push(id); return out.micOnlyWorks; },
   stopEgress: async () => {}, peopleInRoom: async () => [],
 }));
+// Lets an answer land between the two looks a starting show gets.
+vi.mock('../../server/src/services/ageCheck', async (real) => {
+  const actual = await real<typeof import('../../server/src/services/ageCheck')>();
+  return {
+    ...actual,
+    ageStatus: async (...args: Parameters<typeof actual.ageStatus>) => {
+      const answer = out.onSecondLook;
+      if (answer && ++out.ageLooks === 2) { out.onSecondLook = null; await answer(); }
+      return actual.ageStatus(...args);
+    },
+  };
+});
 vi.mock('../../server/src/index', () => ({
   io: { to: (room: string) => ({ emit: (event: string, data: any) => { out.emits.push({ room, event, data }); } }) },
 }));
@@ -56,6 +69,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
   const { errorHandler } = await import('../../server/src/middleware/error');
   const { todayIn } = await import('../../server/src/utils/age');
   const { notifyCreatorLive } = await import('../../server/src/services/smartPush');
+  const { correctBirthDate } = await import('../../server/src/services/birthDate');
   const { muxWebhookRouter } = await import('../../server/src/routes/muxWebhook');
   const routes = await Promise.all([
     ['age', 'ageRouter', '/age'], ['calls', 'callRouter', '/calls'], ['creators', 'creatorRouter', '/creators'], ['users', 'userRouter', '/users'],
@@ -128,7 +142,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
     await prisma.$disconnect();
   });
   beforeEach(() => {
-    Object.assign(out, { emits: [], micOnly: [], removed: [], closed: [], camera: false, micOnlyWorks: true, rung: [], team: [], owners: [], whenRoomMade: null });
+    Object.assign(out, { emits: [], micOnly: [], removed: [], closed: [], camera: false, micOnlyWorks: true, rung: [], team: [], owners: [], whenRoomMade: null, ageLooks: 0, onSecondLook: null });
   });
 
   describe('video calls', () => {
@@ -244,6 +258,9 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         Object.assign(out, state);
         await teen(c.b);
         expect((await call(c.id)).status).toBe('ENDED');
+        // Talk of video only where there was a camera.
+        const words = state.camera ? [THEM, ME] : ['Call ended', 'Call ended'];
+        expect([c.a, c.b].map((id) => told(id, 'call:ended').map((e) => e.message))).toEqual(words.map((w) => [w]));
       }
     });
   });
@@ -272,6 +289,38 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
       const before = ((await get(null, '/creators/new')).body.people as any[]).length;
       for (let i = 0; i < 13; i++) await newCreator();
       expect(((await get(null, '/creators/new')).body.people as any[]).length).toBe(before);
+    });
+
+    it('the list on Home of who posted lately leaves out under 18, whatever they posted, and gives no hint', async () => {
+      const viewer = await newUser();
+      const post = {
+        clip: (c: any, at: Date) => prisma.reel.create({ data: { creatorId: c.id, videoUrl: 'https://x.test/v.mp4', createdAt: at } }),
+        photo: (c: any, at: Date) => prisma.post.create({ data: { userId: c.userId, imageUrl: 'https://x.test/p.jpg', createdAt: at } }),
+        recording: (c: any, at: Date) => prisma.stream.create({ data: { creatorId: c.id, title: 'x', status: 'ARCHIVED', replayUrl: 'https://stream.mux.com/x.m3u8', startedAt: new Date(at.getTime() - 600_000), endedAt: at } }),
+      };
+      const pairs: { no: any; unknown: any }[] = [];
+      let at = Date.now() - 60_000;
+      for (const make of Object.values(post)) {
+        const [no, unknown] = [await newCreator(), await newCreator()];
+        await make(unknown, new Date(at -= 1000));
+        await make(no, new Date(at -= 1000));
+        pairs.push({ no, unknown });
+      }
+      const [hidden, blocker, brief] = [await newCreator(), await newCreator(), await newCreator()];
+      await prisma.user.update({ where: { id: hidden.userId }, data: { hiddenFromPublic: true } });
+      await prisma.userBlock.create({ data: { blockerId: blocker.userId, blockedId: viewer } });
+      for (const c of [hidden, blocker]) for (const make of Object.values(post)) await make(c, new Date());
+      await prisma.stream.create({ data: { creatorId: brief.id, title: 'x', status: 'ARCHIVED', replayUrl: 'https://stream.mux.com/x.m3u8', startedAt: new Date(Date.now() - 5000), endedAt: new Date() } });
+      onTestFinished(async () => { await prisma.reel.deleteMany({ where: { videoUrl: 'https://x.test/v.mp4' } }); });
+
+      const names = async (as: string | null) => ((await get(as, '/creators/recent')).body.people as any[]).map((p) => p.username).filter((u) => u.startsWith(`acl${run}`));
+      expect(await names(viewer)).toEqual(pairs.flatMap((p) => [p.unknown.userId, p.no.userId]));
+      for (const { no } of pairs) await teen(no.userId);
+      expect(await names(viewer)).toEqual(pairs.map((p) => p.unknown.userId));
+      expect(await names(pairs[0].unknown.userId)).not.toContain(pairs[0].unknown.userId); // never yourself
+      const { body, text } = await get(null, '/creators/recent');
+      noReason(text);
+      for (const p of body.people) expect(Object.keys(p).sort()).toEqual(['avatarUrl', 'creatorId', 'displayName', 'username']);
     });
 
     it('under 18 is in no list that suggests creators; no birth date stays in them', async () => {
@@ -356,6 +405,23 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         await mux('video.asset.ready', { id: 'turned', live_stream_id: b.key, playback_ids: [{ id: 'pb' }] });
         expect((await b.show()).replayUrl).toBeNull();
         await silent(b);
+      });
+    }
+
+    for (const how of ['only the date is saved yet', 'the answer is all done'] as const) for (const named of [true, false]) {
+      it(`under 18 in the instant a show starts (${how}, Mux ${named ? 'names' : 'does not name'} the recording): ended, silent and no replay`, async () => {
+        const b = await booked();
+        await adult(b.userId);
+        const birthDate = new Date(Date.UTC(year - 15, 4, 1));
+        out.onSecondLook = how === 'only the date is saved yet'
+          ? () => prisma.ageCheck.update({ where: { userId: b.userId }, data: { birthDate } })
+          : () => correctBirthDate(b.userId, { year: year - 15, month: 5, day: 1 }, 'owner');
+        await mux('video.live_stream.active', { id: b.key, ...(named && { active_asset_id: 'cut' }) });
+        expect(out.onSecondLook).toBeNull(); // it did land there
+        expect((await b.show()).status).toBe('ENDED');
+        await silent(b);
+        await mux('video.asset.ready', { id: 'cut', live_stream_id: b.key, playback_ids: [{ id: 'pb' }] });
+        expect(await b.show()).toMatchObject({ status: 'ENDED', replayUrl: null });
       });
     }
 

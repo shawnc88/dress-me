@@ -142,13 +142,18 @@ async function takeOffAir(userId: string): Promise<void> {
 
 type Held = Parameters<typeof stopOutput>[0];
 
-/** Stop what is going out but keep the show booked. */
-async function hold(show: Held, userId: string, assetId?: string): Promise<void> {
+/** Put on record that this picture was turned away, so its recording is never published. */
+async function noteTurnedAway(streamId: string, userId: string, assetId?: string): Promise<void> {
   await prisma.heldShow.upsert({
-    where: { streamId: show.id },
-    create: { streamId: show.id, userId, assetIds: assetId ? [assetId] : [] },
+    where: { streamId },
+    create: { streamId, userId, assetIds: assetId ? [assetId] : [] },
     update: { closed: true, ...(assetId ? { assetIds: { push: assetId } } : {}) },
   });
+}
+
+/** Stop what is going out but keep the show booked. */
+async function hold(show: Held, userId: string, assetId?: string): Promise<void> {
+  await noteTurnedAway(show.id, userId, assetId);
   await stopOutput(show);
   await prisma.stream.update({ where: { id: show.id }, data: { livekitEgressId: null } });
 }
@@ -178,8 +183,12 @@ export async function admitShow(muxStreamId: string, assetId?: string): Promise<
   if (status === 'not_given' && (show.status === 'LIVE' || dropped)) return show.startedAt ? 'same' : 'start';
 
   logger.info(`Stream ${show.id}: turned away, age check is ${status}`);
-  if (show.status === 'LIVE') await endShow(show);
-  else await hold(show, userId, assetId);
+  if (show.status === 'LIVE') {
+    await noteTurnedAway(show.id, userId, assetId); // first: the recording can be ready while the show is ending
+    await endShow(show);
+    // Ending a show gives up its hold. Without a name for the recording, the hold is all that keeps it back.
+    if (!assetId) await noteTurnedAway(show.id, userId);
+  } else await hold(show, userId, assetId);
   if (status === 'not_given') {
     await createNotification({
       userId,

@@ -113,8 +113,9 @@ async function processEvent(event: any) {
         });
 
         // They may have said they are under 18 while this was being written, too
-        // late for their answer to find a live show. This ends it.
-        if ((await admitShow(muxStreamId)) === 'away') break;
+        // late for their answer to find a live show. This ends it, and keeps its
+        // recording back.
+        if ((await admitShow(muxStreamId, data.active_asset_id)) === 'away') break;
 
         // Mark creator as live
         const stream = await prisma.stream.findFirst({

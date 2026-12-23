@@ -16,6 +16,7 @@ import { ageStatuses, under18UserIds } from '../services/ageCheck';
 import { OFFLIVE_HOLD_DAYS, getDoubleImpactWindow } from '../services/plus';
 import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue';
 import { giftCountsByStream, giftCountsByType } from '../services/giftCounts';
+import { FREE_REPLAY_DAYS, RECENT_MIN_SECONDS } from './replays';
 import rateLimit from 'express-rate-limit';
 
 export const creatorRouter = Router();
@@ -192,6 +193,62 @@ creatorRouter.get('/suggested', optionalAuth, async (req: Request, res: Response
   }
 });
 
+const RECENT_MAX = 40;
+
+// GET /api/creators/recent — whoever posted a clip, a photo or a recording
+// lately, latest first: the "Follow a few people" list on Home. The list is made
+// here because the app can't tell who may be suggested, and must not be told.
+creatorRouter.get('/recent', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const me = req.user?.userId;
+    const [blocked, under18] = await Promise.all([getBlockedUserIds(me), under18UserIds()]);
+    const no = [...blocked, ...under18, ...(me ? [me] : [])];
+    const listed = { hiddenFromPublic: false, deletedAt: null, username: { not: { startsWith: 'deleted_' } } };
+    // A clip has no link to its creator's account to filter through, so those are left out by id.
+    const out = await prisma.creatorProfile.findMany({ where: { OR: [{ userId: { in: no } }, { user: { NOT: listed } }] }, select: { id: true } });
+    const creatorId = { notIn: out.map((c) => c.id) };
+    // Clips and photos per person, so somebody who posts a lot takes one place.
+    const [clips, photos, shows] = await Promise.all([
+      prisma.reel.groupBy({ by: ['creatorId'], where: { creatorId }, _max: { createdAt: true }, orderBy: { _max: { createdAt: 'desc' } }, take: RECENT_MAX }),
+      prisma.post.groupBy({ by: ['userId'], where: { userId: { notIn: no }, user: { ...listed, role: 'CREATOR' } }, _max: { createdAt: true }, orderBy: { _max: { createdAt: 'desc' } }, take: RECENT_MAX }),
+      prisma.stream.findMany({
+        where: {
+          creatorId, streamType: 'PUBLIC', status: { in: ['ENDED', 'ARCHIVED'] }, replayUrl: { not: null }, startedAt: { not: null },
+          endedAt: { gte: new Date(Date.now() - FREE_REPLAY_DAYS * 24 * 60 * 60 * 1000) },
+        },
+        orderBy: { endedAt: 'desc' }, take: 200, select: { creatorId: true, startedAt: true, endedAt: true },
+      }),
+    ]);
+    const photographers = new Map((await prisma.creatorProfile.findMany({
+      where: { userId: { in: photos.map((p) => p.userId) } }, select: { id: true, userId: true },
+    })).map((c) => [c.userId, c.id]));
+    const latest = new Map<string, number>();
+    const add = (id: string | undefined, at: Date | null) => { if (id && at) latest.set(id, Math.max(latest.get(id) ?? 0, at.getTime())); };
+    for (const c of clips) add(c.creatorId, c._max.createdAt);
+    for (const p of photos) add(photographers.get(p.userId), p._max.createdAt);
+    // Under a minute is no recording to show: the same rule as "Was live".
+    for (const s of shows) if (s.endedAt!.getTime() - s.startedAt!.getTime() >= RECENT_MIN_SECONDS * 1000) add(s.creatorId, s.endedAt);
+    const ids = [...latest].sort((a, b) => b[1] - a[1]).slice(0, RECENT_MAX).map(([id]) => id);
+    res.set('Cache-Control', 'private, no-store').json({ people: await peopleCards(ids) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** What a row of people to follow needs, in the order given. */
+async function peopleCards(ids: string[]) {
+  const found = new Map((await prisma.creatorProfile.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
+  })).map((c) => [c.id, c]));
+  return ids.flatMap((id) => found.get(id) ?? []).map((c) => ({
+    creatorId: c.id,
+    username: c.user.username,
+    displayName: c.user.displayName,
+    avatarUrl: avatarLink(c.user.avatarUrl),
+  }));
+}
+
 const NEW_HERE_DAYS = 30;
 const NEW_HERE_MAX = 12;
 
@@ -224,17 +281,7 @@ creatorRouter.get('/new', optionalAuth, async (req: Request, res: Response, next
     const inOrder = [...new Map([...pictured, ...everyone].map((c) => [c.id, c])).values()];
     const ages = await ageStatuses(inOrder.map((c) => c.userId));
     const ids = inOrder.filter((c) => ages.get(c.userId) === 'adult').slice(0, NEW_HERE_MAX).map((c) => c.id);
-    const found = new Map((await prisma.creatorProfile.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
-    })).map((c) => [c.id, c]));
-    const people = ids.flatMap((id) => found.get(id) ?? []).map((c) => ({
-      creatorId: c.id,
-      username: c.user.username,
-      displayName: c.user.displayName,
-      avatarUrl: avatarLink(c.user.avatarUrl),
-    }));
-    res.set('Cache-Control', 'private, no-store').json({ people });
+    res.set('Cache-Control', 'private, no-store').json({ people: await peopleCards(ids) });
   } catch (err) {
     next(err);
   }

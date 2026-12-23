@@ -126,7 +126,7 @@ async function loadReplays(
   return rows;
 }
 
-const RECENT_MIN_SECONDS = 60;
+export const RECENT_MIN_SECONDS = 60;
 const RECENT_MAX_PER_CREATOR = 2;
 
 // GET /api/replays/recent?limit= — "Was live": open shows anyone may watch

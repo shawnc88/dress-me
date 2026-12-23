@@ -11,16 +11,24 @@ export interface Newcomer {
 }
 
 /** Who joined lately, asked each time the place that shows them opens. Empty when there is no answer. */
-export function useNewcomers(open: boolean): Newcomer[] {
+export const useNewcomers = (open: boolean) => usePeople('/api/creators/new', open);
+
+/**
+ * Who posted lately and may be suggested. The server picks them: whoever is in
+ * the feed is not always somebody to suggest.
+ */
+export const useRecentPosters = (open: boolean) => usePeople('/api/creators/recent', open);
+
+function usePeople(path: string, open: boolean): Newcomer[] {
   const [people, setPeople] = useState<Newcomer[]>([]);
   useEffect(() => {
     if (!open) return;
     let gone = false;
-    apiFetch<{ people?: Newcomer[] }>('/api/creators/new')
+    apiFetch<{ people?: Newcomer[] }>(path)
       .then((d) => { if (!gone && Array.isArray(d?.people)) setPeople(d.people); })
       .catch(() => {});
     return () => { gone = true; };
-  }, [open]);
+  }, [path, open]);
   return people;
 }
 

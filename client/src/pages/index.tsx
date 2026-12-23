@@ -6,7 +6,7 @@ import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion
 import { ClipApron, ClipMoreSheet, Note, SoundButton, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
 import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
 import { FOLLOWED_EVENT } from '@/lib/bannerQueue';
-import { NewHere, useNewcomers } from '@/components/home/NewHere';
+import { NewHere, useNewcomers, useRecentPosters, type Newcomer } from '@/components/home/NewHere';
 import { NextShowStrip } from '@/components/home/NextShowStrip';
 import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
@@ -239,6 +239,7 @@ export default function Home() {
   }, [tab, feed, shows, liveOnTop, followedHere, blocked]);
 
   const newcomers = useNewcomers(tab === 'following');
+  const posters = useRecentPosters(tab === 'following');
 
   /* ─── Likes ──────────────────────────────────────────────────────────── */
   const [liked, setLiked] = useState<Record<string, boolean>>({});
@@ -812,7 +813,7 @@ export default function Home() {
     );
   }
 
-  const people = suggestions(feed ?? [], blocked);
+  const people = suggestions(posters, blocked);
   const newHere = newcomers.filter((p) => !blocked.has(p.creatorId));
   const recording = (feed ?? []).find((i) => i.kind === 'waslive' && !blocked.has(i.creatorId));
   const solid = scrolled || (items.length === 0 && tab !== 'live');
@@ -1027,10 +1028,8 @@ const tileOf = (i: FeedItem): Tile => ({
 });
 
 /** People to follow: whoever posted lately, our own channels only when there is nobody else. */
-function suggestions(feed: FeedItem[], blocked: Set<string>) {
-  const by = new Map<string, FeedItem>();
-  for (const i of feed) if (!by.has(i.creatorId) && !blocked.has(i.creatorId)) by.set(i.creatorId, i);
-  const all = [...by.values()];
+function suggestions(posters: Newcomer[], blocked: Set<string>) {
+  const all = posters.filter((i) => !blocked.has(i.creatorId));
   const real = all.filter((i) => !isHouseAccount(i.username));
   return (real.length ? real : all).slice(0, 8);
 }

@@ -120,10 +120,14 @@ async function whyNoVideo(userId: string, otherId: string): Promise<string | nul
 const otherIn = (call: { callerId: string; calleeId: string }, userId: string) =>
   call.callerId === userId ? call.calleeId : call.callerId;
 
-/** End a call because `userId` may not be on video, with the right words for each side. */
-async function endForNoVideo(call: Call, userId: string): Promise<void> {
+/**
+ * End a call because `userId` may not be on video, with the right words for
+ * each side. `quiet` = a voice call nobody had a camera on in: talk of video
+ * would make no sense there, so the phones say only that it ended.
+ */
+async function endForNoVideo(call: Call, userId: string, quiet = false): Promise<void> {
   const reason = call.status === 'ACTIVE' ? 'ended' : call.callerId === userId ? 'canceled' : 'declined';
-  await finishCall(call.id, reason, userId);
+  await finishCall(call.id, reason, { userId, quiet });
 }
 
 /**
@@ -138,7 +142,8 @@ export async function stopVideoCalls(userId: string): Promise<void> {
       where: { status: { in: ['RINGING', 'ACTIVE'] }, OR: [{ callerId: userId }, { calleeId: userId }] },
     });
     for (const call of open) {
-      if (call.kind === 'audio' && (await callHasCamera(call.roomName)) === false) {
+      const camera = call.kind === 'video' || (await callHasCamera(call.roomName));
+      if (camera === false) {
         // Before it is answered only the caller holds a pass to the room.
         const inRoom = call.status === 'ACTIVE' ? [call.callerId, call.calleeId] : [call.callerId];
         const off = await Promise.all(inRoom.map((id) => allowMicOnly(call.roomName, id)));
@@ -147,7 +152,7 @@ export async function stopVideoCalls(userId: string): Promise<void> {
           continue;
         }
       }
-      await endForNoVideo(call, userId);
+      await endForNoVideo(call, userId, camera !== true);
     }
   }
 }
@@ -156,7 +161,7 @@ export async function stopVideoCalls(userId: string): Promise<void> {
  * Close out a call, tell both phones, and leave the line in their thread.
  * `noVideoFor` = it ends because this person may not be on video.
  */
-async function finishCall(callId: string, reason: EndReason, noVideoFor?: string): Promise<void> {
+async function finishCall(callId: string, reason: EndReason, noVideoFor?: { userId: string; quiet: boolean }): Promise<void> {
   const timer = ringTimers.get(callId);
   if (timer) { clearTimeout(timer); ringTimers.delete(callId); }
 
@@ -174,10 +179,12 @@ async function finishCall(callId: string, reason: EndReason, noVideoFor?: string
   if (claimed.count === 0) return;
 
   if (noVideoFor) {
-    await emitTo([noVideoFor], 'call:ended', { callId, reason, message: NO_VIDEO_ME });
-    await emitTo([otherIn(call, noVideoFor)], 'call:ended', { callId, reason, message: NO_VIDEO_THEM });
+    const { userId, quiet } = noVideoFor;
+    const words = quiet ? { me: 'Call ended', them: 'Call ended' } : { me: NO_VIDEO_ME, them: NO_VIDEO_THEM };
+    await emitTo([userId], 'call:ended', { callId, reason, message: words.me });
+    await emitTo([otherIn(call, userId)], 'call:ended', { callId, reason, message: words.them });
     // Their pass was made when a camera was still allowed, so it has to go too.
-    await removeFromRoom(call.roomName, noVideoFor);
+    await removeFromRoom(call.roomName, userId);
   } else {
     await emitTo([call.callerId, call.calleeId], 'call:ended', { callId, reason });
   }
