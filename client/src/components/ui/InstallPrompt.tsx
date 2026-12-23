@@ -89,6 +89,7 @@ export function InstallPrompt() {
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
+          data-app-prompt
           className="fixed bottom-[calc(var(--tabbar-h)+12px)] left-0 right-0 z-40 px-4 pointer-events-none"
         >
           <div className="pointer-events-auto mx-auto flex max-w-[430px] items-center gap-3 rounded-2xl bg-ink-800 py-2.5 pl-4 pr-1.5">

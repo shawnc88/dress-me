@@ -1,23 +1,35 @@
 import Head from 'next/head';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useEffect, useState, FormEvent } from 'react';
+import { useEffect, useRef, useState, FormEvent } from 'react';
 import { AuthField, AuthScreen, looksLikeEmail, reminderWaiting } from '@/components/auth/AuthScreen';
 import { useAuthStore } from '@/store/authStore';
 import { getAttribution, track } from '@/lib/analytics';
 import { ApiError } from '@/utils/api';
+import { BirthDateFields, NOTHING_TYPED } from '@/components/age/BirthDateFields';
+import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
+import { ADULT_AGE, MONTHS, ageOf, birthDateBody, isLikelySlip, readBirthDate, rememberUnder18, saidUnder18, type BirthDate } from '@/lib/birthDate';
 
-type Errors = Partial<Record<'displayName' | 'username' | 'email' | 'password' | 'agree' | 'form', string>>;
+type Errors = Partial<Record<'displayName' | 'username' | 'email' | 'password' | 'birthday' | 'agree' | 'form', string>>;
 
 export default function Signup() {
   const router = useRouter();
   const creator = router.query.next === 'creator';
   const [form, setForm] = useState({ displayName: '', username: '', email: '', password: '' });
+  const [birthday, setBirthday] = useState(NOTHING_TYPED);
+  const [checking, setChecking] = useState<BirthDate | null>(null); // an unlikely or too young date, being checked with them
+  const [tooYoung, setTooYoung] = useState(false);
+  const month = useRef<HTMLSelectElement>(null);
+  const told = useRef<HTMLParagraphElement>(null);
   const [agreed, setAgreed] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [loading, setLoading] = useState(false);
   const [reminder, setReminder] = useState(false);
-  useEffect(() => { setReminder(reminderWaiting()); }, []);
+  useEffect(() => { setReminder(reminderWaiting()); setTooYoung(saidUnder18()); }, []);
+  useEffect(() => { if (tooYoung) told.current?.focus({ preventScroll: true }); }, [tooYoung]);
+
+  const read = readBirthDate(birthday.month, birthday.day, birthday.year);
+  const age = 'date' in read && birthday.year.length === 4 ? ageOf(read.date) : null;
 
   function update(field: keyof typeof form, value: string) {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -32,6 +44,7 @@ export default function Signup() {
     else if (!/^[a-zA-Z0-9_]+$/.test(username)) e.username = 'Use only letters, numbers and underscores.';
     if (!looksLikeEmail(form.email)) e.email = 'Check the email address.';
     if (form.password.length < 8) e.password = 'Use 8 characters or more.';
+    if ('problem' in read) e.birthday = read.problem;
     if (!agreed) e.agree = 'Agree to the terms to continue.';
     return e;
   }
@@ -41,7 +54,31 @@ export default function Signup() {
     const found = check();
     setErrors(found);
     const first = Object.keys(found)[0];
-    if (first) { document.getElementById(first)?.focus(); return; }
+    if (first) { (first === 'birthday' ? month.current : document.getElementById(first))?.focus(); return; }
+    if (!('date' in read)) return;
+    const years = ageOf(read.date);
+    if (years < ADULT_AGE || isLikelySlip(years)) {
+      (document.activeElement as HTMLElement | null)?.blur();
+      setChecking(read.date);
+    } else void create(read.date);
+  }
+
+  function confirmDate() {
+    if (!checking) return;
+    if (ageOf(checking) < ADULT_AGE) refuse();
+    else { setChecking(null); void create(checking); }
+  }
+
+  /** No account, and nothing sent. The date is dropped here too. */
+  function refuse() {
+    rememberUnder18();
+    setChecking(null);
+    setBirthday(NOTHING_TYPED);
+    setTooYoung(true);
+  }
+
+  async function create(date: BirthDate) {
+    if (saidUnder18()) { refuse(); return; } // said so in another tab
 
     setLoading(true);
     try {
@@ -52,6 +89,7 @@ export default function Signup() {
         username: form.username.trim(),
         displayName: form.displayName.trim(),
         password: form.password,
+        birthDate: birthDateBody(date),
         // First-touch UTM/referrer/invite: how we know which creator converts.
         attribution: getAttribution() || undefined,
       });
@@ -60,6 +98,8 @@ export default function Signup() {
       // the viewer onboarding, which dropped that intent.
       router.push(creator ? '/become-creator' : '/onboarding');
     } catch (err: any) {
+      if (err?.code === 'UNDER_18') { refuse(); return; }
+      if (err?.code === 'BIRTH_DATE_INVALID') { setErrors({ birthday: err.message }); month.current?.focus(); return; }
       setErrors({
         form: err instanceof ApiError && err.statusCode === 409
           ? 'That email or username is taken. Try another, or log in.'
@@ -72,6 +112,22 @@ export default function Signup() {
     }
   }
 
+  if (tooYoung) {
+    return (
+      <>
+        <Head><title>Sign up - Be With Me</title></Head>
+        <AuthScreen title="Be With Me is for people 18 and over">
+          <p ref={told} tabIndex={-1} className="text-body text-secondary outline-none">Thank you for telling us. We didn&apos;t make an account or keep your details. You&apos;re welcome to join when you&apos;re 18.</p>
+          <p className="pt-3 text-body text-secondary">Was the date a mistake? Write to support@bewithme.live and a person will help you.</p>
+          <div className="mt-5 flex flex-wrap gap-2.5">
+            <a href="mailto:support@bewithme.live" className="q-btn q-btn-lg q-btn-quiet flex-1">Email support</a>
+            <Link href="/" className="q-btn q-btn-lg q-btn-gold flex-1">OK</Link>
+          </div>
+        </AuthScreen>
+      </>
+    );
+  }
+
   return (
     <>
       <Head><title>Sign up - Be With Me</title></Head>
@@ -81,6 +137,20 @@ export default function Signup() {
           <AuthField id="username" label="Username" autoComplete="username" maxLength={30} value={form.username} onChange={(v) => update('username', v)} error={errors.username} />
           <AuthField id="email" label="Email" type="email" autoComplete="email" value={form.email} onChange={(v) => update('email', v)} error={errors.email} />
           <AuthField id="password" label="Password" type="password" autoComplete="new-password" hint="8 characters or more" value={form.password} onChange={(v) => update('password', v)} error={errors.password} />
+
+          <fieldset>
+            <legend className="mb-1 block text-body font-semibold text-primary">Birthday</legend>
+            <p className="mb-2.5 text-body text-secondary">We ask because of our age rules. Nobody else sees it, and no ID is needed.</p>
+            <BirthDateFields
+              value={birthday}
+              onChange={(v) => { setBirthday(v); setErrors((p) => ({ ...p, birthday: undefined, form: undefined })); }}
+              errorId={errors.birthday ? 'birthday-error' : undefined}
+              firstRef={month}
+            />
+            {errors.birthday
+              ? <p id="birthday-error" role="alert" className="mt-1.5 text-body text-live">{errors.birthday}</p>
+              : age !== null && <p role="status" className="mt-1.5 text-body text-secondary">That makes you {age}.{isLikelySlip(age) ? ' Check the year.' : ''}</p>}
+          </fieldset>
 
           {/* Terms agreement: required before registering (App Store Guideline 1.2) */}
           <div>
@@ -120,6 +190,18 @@ export default function Signup() {
           <Link href={creator ? '/auth/login?next=creator' : '/auth/login'} className="inline-flex min-h-[44px] items-center font-semibold text-primary">Log in</Link>
         </p>
       </AuthScreen>
+      <GlassBottomSheet open={!!checking} onClose={() => setChecking(null)} title={checking && isLikelySlip(ageOf(checking)) ? 'Check the year' : 'Is this right?'} maxHeight="86vh">
+        {checking && (
+          <>
+            <p className="t-h1 break-words py-2 text-primary">{MONTHS[checking.month - 1]} {checking.day}, {checking.year}</p>
+            <p className="text-body text-primary">That makes you {ageOf(checking)}.</p>
+            <div className="mt-5 flex flex-wrap gap-2.5">
+              <button type="button" onClick={confirmDate} className="q-btn q-btn-lg q-btn-quiet flex-1">Yes, that&apos;s right</button>
+              <button type="button" onClick={() => setChecking(null)} className="q-btn q-btn-lg q-btn-gold flex-1">Change it</button>
+            </div>
+          </>
+        )}
+      </GlassBottomSheet>
     </>
   );
 }

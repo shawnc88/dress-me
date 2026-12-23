@@ -30,6 +30,7 @@ const NotificationBanner = dynamic(() => import('@/components/ui/NotificationBan
 const CallHost = dynamic(() => import('@/components/calls/CallHost').then((m) => m.CallHost), { ssr: false });
 const PlusPaywallSheet = dynamic(() => import('@/components/plus/PlusPaywallSheet').then((m) => m.PlusPaywallSheet), { ssr: false });
 const PlusDropMoment = dynamic(() => import('@/components/plus/PlusDropMoment').then((m) => m.PlusDropMoment), { ssr: false });
+const BirthdayPrompt = dynamic(() => import('@/components/age/BirthdayPrompt').then((m) => m.BirthdayPrompt), { ssr: false });
 const InstallPrompt = dynamic(() => import('@/components/ui/InstallPrompt').then((m) => m.InstallPrompt), { ssr: false });
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
@@ -179,6 +180,8 @@ function WholeApp({ Component, pageProps }: AppProps) {
           <GiftReplayHost />
           <GetStarted />
           <GuidePointer />
+          {/* Asked once of people who joined before sign-up asked for it. */}
+          <BirthdayPrompt />
         </ErrorBoundary>
       </div>
     </>
