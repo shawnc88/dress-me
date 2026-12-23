@@ -24,7 +24,7 @@ const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seven
   'fourteenth', 'fifteenth', 'sixteenth', 'seventeenth', 'eighteenth', 'nineteenth', 'twentieth'];
 
 const SAME: Record<string, string> = {
-  weak: 'week', couple: '2', life: 'live', lives: 'live', alive: 'a live', livestream: 'live', livestreams: 'live', lifestream: 'live', broadcast: 'live',
+  weak: 'week', fortnight: '2 weeks', cashout: 'cash out', couple: '2', life: 'live', lives: 'live', alive: 'a live', livestream: 'live', livestreams: 'live', lifestream: 'live', broadcast: 'live',
   skedule: 'schedule', shedule: 'schedule', schedual: 'schedule', scheduel: 'schedule', scheduling: 'schedule', scheduled: 'schedule', schedules: 'schedule', sched: 'schedule',
   tonite: 'tonight', '2nite': 'tonight', tonights: 'tonight', "tonight's": 'tonight', "today's": 'today', todays: 'today',
   tmrw: 'tomorrow', tmr: 'tomorrow', tmw: 'tomorrow', tomo: 'tomorrow', tomoz: 'tomorrow', '2morrow': 'tomorrow', tommorow: 'tomorrow', tommorrow: 'tomorrow', tomorrows: 'tomorrow', "tomorrow's": 'tomorrow',
@@ -49,7 +49,7 @@ function oneOff(a: string, b: string): boolean {
   return (x.length <= 1 && y.length <= 1) || (x.length === 2 && x === y[1] + y[0]);
 }
 const NEAR = ['schedule', 'tomorrow', 'tonight', 'midnight', ...DAYS, ...MONTHS.filter((m) => m.length > 5)];
-const REAL = new Set(['sundae', 'sundaes', 'mondays', 'fridays', 'sundays', 'tuesdays', 'thursdays', 'saturdays', 'wednesdays', 'midnights', 'insight']);
+const REAL = new Set(['sundae', 'sundaes', 'mondays', 'fridays', 'sundays', 'tuesdays', 'thursdays', 'saturdays', 'wednesdays', 'midnights', 'insight', 'funday', 'fundays']);
 
 // In order: am/pm, 2026-12-28, 12/28, $50, 28th, 8:30, 5k, numbers, words, signs.
 // No lookbehind anywhere in this folder: iPhones before iOS 16.4 cannot read it.
@@ -121,4 +121,17 @@ export function readNumber(s: string): { value: number; length: number } | null 
     }
   }
   return { value: sum + now, length: m[0].length };
+}
+
+const NOT_A_NAME = new Set(('schedule set setup show shows stream streams session start starting started for from first this the that then time tomorrow tonight today with make me my mine move at to maybe say said mean meant '
+  + 'saturday sunday monday tuesday wednesday thursday friday following second sixth seventh sixteenth thirteenth third week was well wait which what when would tutorial talk friend friends').split(' '));
+/**
+ * Is this weekday part of a name, like "Taco Tuesday" or "Sunday Funday"?
+ * `day`: it is, and the show is on that day. `only`: it is, and says nothing about the day.
+ */
+export function namesTheShow(line: string, at: number, day: string): '' | 'day' | 'only' {
+  const prev = /([^\s#]+) $/.exec(line.slice(0, at))?.[1] ?? '';
+  if (/^ funday\b/.test(line.slice(at + day.length))) return 'day';
+  if (day === 'friday' && /^(?:black|good)$/.test(prev)) return 'only';
+  return prev.length > 2 && prev[0] === day[0] && !NOT_A_NAME.has(prev) ? 'day' : '';
 }

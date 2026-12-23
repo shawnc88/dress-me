@@ -1,4 +1,5 @@
-import { DAYS, MONTHS, blank } from './words';
+import { DAYS, MONTHS, blank, namesTheShow } from './words';
+import { zoneIn } from './zones';
 
 /** A day on the creator's own calendar. `m` counts from 1. */
 export interface Ymd { y: number; m: number; d: number }
@@ -11,9 +12,18 @@ export interface When {
   /** None: not said. One: sure. More: they could have meant any of these. */
   days: Ymd[];
   /** "next week", "this weekend": days to choose from, not a day yet. */
-  loose?: 'weekend' | 'nextweek' | 'nextmonth';
+  loose?: 'weekend' | 'nextweekend' | 'nextweek' | 'month';
+  /** For a loose month: which one, from 1. */
+  month?: number;
   tonight?: boolean;
+  /** False when they said it should not repeat. */
   weekly?: boolean;
+  /** "not Friday": the days it must not be. */
+  notDay?: (d: Ymd) => boolean;
+  /** "not at 8", "not PM": the time said before is wrong. */
+  notTime?: boolean;
+  /** A day was said together with words that move it ("the Friday after next"), and we cannot be sure where to. */
+  dayUnclear?: boolean;
   time?: { h: number; mi: number; half?: Half };
   /** "8 or 9", "10 to 8": a time was said, but not one we can be sure of. */
   timeUnclear?: boolean;
@@ -30,10 +40,18 @@ export const ymd = (d: Date): Ymd => ({ y: d.getFullYear(), m: d.getMonth() + 1,
 export const plus = (a: Ymd, n: number): Ymd => ymd(new Date(a.y, a.m - 1, a.d + n, 12));
 export const same = (a: Ymd, b: Ymd) => a.y === b.y && a.m === b.m && a.d === b.d;
 export const weekdayOf = (a: Ymd) => new Date(a.y, a.m - 1, a.d, 12).getDay();
-const before = (a: Ymd, b: Ymd) => a.y * 10000 + a.m * 100 + a.d < b.y * 10000 + b.m * 100 + b.d;
+export const before = (a: Ymd, b: Ymd) => a.y * 10000 + a.m * 100 + a.d < b.y * 10000 + b.m * 100 + b.d;
 const real = (a: Ymd) => same(ymd(new Date(a.y, a.m - 1, a.d, 12)), a);
 /** The next one of these, today included. */
 const coming = (today: Ymd, wd: number) => plus(today, (wd - weekdayOf(today) + 7) % 7);
+
+const monthOf = (word: string) => (word === 'mar' ? 3 : MONTHS.indexOf(word) + 1);
+/** Every Friday (or other weekday) of a month that is still to come: this year, or the next one. */
+export function weekdaysIn(month: number, wd: number, today: Ymd, all = false): Ymd[] {
+  const y = month < today.m ? today.y + 1 : today.y;
+  const first = { y, m: month, d: 1 };
+  return Array.from({ length: 31 }, (_, i) => plus(first, i)).filter((d) => d.m === month && weekdayOf(d) === wd && (all || !before(d, today)));
+}
 
 /** Does this person write the day before the month? */
 export function dayFirst(locale?: string): boolean {
@@ -47,10 +65,23 @@ const M = MONTHS.join('|');
 /** What may come right after a bare hour. Anything else ("8 ways to cook") and it is not a time. */
 const AFTER = `(?= (?:on|for|at|in|this|next|every|each|today|tonight|tomorrow|to|or|and|called|titled|named|title|with|about|please|sharp|if|${D}|sun|mon|wed|sat|${M}|\\d{1,2}th|#+)\\b| #|$)`;
 
+const HOL = 'next|that|christmas|xmas|new year|thanksgiving|easter|halloween|valentine|boxing|my birthday';
+const JOIN = '(?:(?:the|a|an|on|at|in|of|this|that|next|every|day|night) )*';
+const MOVED_BEFORE = new RegExp(`\\b(?:(?:a |\\d+ )?(?:days?|weeks?|months?) )?(?:after|before|following|weeks? of|end of|other|than|[1-5]th|days? from|weeks? from|months? from) ${JOIN}D+`);
+const MOVED_AFTER = new RegExp(`D+ (?:(?:after|before|following) (?:the )?(?:${HOL}|D+)\\w*(?:'s)?(?: (?:years?'?s?|day|eve|1))*|(?:after|before) last\\b|(?:after|before|following)(?= #|$)|(?:in )?(?:a )?\\d+ (?:days|weeks|months?)\\b(?: (?:from|later|after)\\b(?: now\\b)?)?|(?:a )?weeks? later)`);
+const MOVED_MONTH = new RegExp(`(?:^|\\b(?!with |and |for |my )\\S+ |[#DT] )(?:${M}) D+|D+ (?:${M})\\b`);
+/** Around "night" and "morning": words that are never part of a name. */
+const PLAIN = new Set(('a an the my on at for and or in this that every live show stream session class called titled named schedule book plan set me it to please with about late early around by from late some do is '
+  + 'start starting then i would like want').split(' '));
+
 export function readWhen(line: string, now: Date, opts: { locale?: string; asked?: 'day' | 'time' } = {}): When {
   const today = ymd(now);
   const out: When = { days: [], rest: line };
   const days: Ymd[] = [];
+  /** A day given by its date or its distance. A weekday alone may still be moved by "next month". */
+  let fixed = false;
+  const spans: { from: number; to: number; kind: 'D' | 'T' }[] = [];
+  let kind: 'D' | 'T' | '' = '';
   const add = (d: Ymd) => { if (!days.some((x) => same(x, d))) days.push(d); };
   let s = line;
   /** Tries a pattern on what is left. When it answers, what it read is used up. */
@@ -59,14 +90,33 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
     for (let m = g.exec(s); m; m = g.exec(s)) {
       if (fn(m) === false) continue;
       s = blank(s, m.index, m.index + m[0].length);
+      if (kind) spans.push({ from: m.index, to: m.index + m[0].length, kind });
     }
   };
+  const nextMonday = plus(today, ((8 - weekdayOf(today)) % 7) || 7);
+
+  // ── What it is not ──
+  take(new RegExp(`\\b(?:(?:but|and) )?(?:not|instead of|rather than) ((?:(?:on|at|in|for|the|this|next|every) )*(?:(?:${D})s?(?: (?:morning|afternoon|evening|night))?|\\d{1,2}th|today|tonight|tomorrow|weekend|week|weekly|morning|afternoon|evening|night|am|pm|noon|midnight|\\d{1,2}(?::\\d\\d)?(?: ?(?:am|pm|oclock)\\b)?))(?= |$)`), (m) => {
+    const what = m[1];
+    if (/\bevery\b|\bweekly\b/.test(what)) { out.weekly = false; return; }
+    const was = out.notDay ?? (() => false);
+    const wd = DAYS.findIndex((x) => what.includes(x));
+    if (/\bnext week$/.test(what)) out.notDay = (d) => was(d) || (!before(d, nextMonday) && before(d, plus(nextMonday, 7)));
+    else if (/\bweek$/.test(what)) out.notDay = (d) => was(d) || before(d, nextMonday);
+    else if (/weekend$/.test(what)) out.notDay = (d) => was(d) || (before(d, nextMonday) && weekdayOf(d) % 6 === 0);
+    else if (/\d{1,2}th$/.test(what)) { const n = parseInt(/\d+/.exec(what)![0], 10); out.notDay = (d) => was(d) || d.d === n; }
+    else if (/\b(?:today|tonight)$/.test(what)) out.notDay = (d) => was(d) || same(d, today);
+    else if (/\btomorrow$/.test(what)) out.notDay = (d) => was(d) || same(d, plus(today, 1));
+    else if (wd >= 0) out.notDay = (d) => was(d) || (weekdayOf(d) === wd && (/\bthis\b/.test(what) ? same(d, coming(today, wd)) : /\bnext\b/.test(what) ? !same(d, coming(today, wd)) : true));
+    else out.notTime = true;
+  });
 
   // How long it runs is not something a show is booked with.
-  take(/\b(?:an?|half an|\d{1,2}(?: and a half)?) (?:hours|minutes)(?: long)?(?= (?:live|show|class|session|stream|lesson|workshop)\b)|\bfor (?:about )?(?:an?|half an|\d{1,3}) (?:hours|minutes)\b(?! from)/, () => {});
+  take(/\b(?:an?|half an|\d{1,2}(?: and a half)?) (?:hours|minutes)(?: long)?(?= (?:live|show|class|session|stream|lesson|workshop)\b)|\bfor (?:about )?(?:an?|half an|\d{1,3}) (?:hours|minutes)\b(?! (?:from|to|past|before|after|of) )/, () => {});
   take(/\b(?:[2-9]|\d\d) (?=(?:live|show|class|stream|session)s?\b)/, () => { out.problem = 'many'; });
 
   // ── From now ──
+  kind = 'T';
   take(/\b(?:in )?(?:(half) an hours|an? (?:(half) )?hours(?: and a (half))?|(?:a )?(\d+(?:\.\d+)?) (?:of )?(?:and a (half) )?(hours|minutes)) (?:from now|time)\b|\bin (?:(half) an hours|an? hours(?: and a (half))?|(?:a )?(\d+(?:\.\d+)?) (?:of )?(?:and a (half) )?(hours|minutes))\b/, (m) => {
     const [half, , hourHalf, n, nHalf, unit, half2, hourHalf2, n2, nHalf2, unit2] = m.slice(1);
     const u = unit ?? unit2, count = n ?? n2;
@@ -77,6 +127,9 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   });
 
   // ── Repeats ──
+  kind = 'D';
+  take(/\b(?:just|only) (?:the )?(?:once|1 time)\b(?! a week)|\bonce only\b|\b(?:1|once) off\b/, () => { out.weekly = false; });
+  take(new RegExp(`\\b\\d{1,2} (?:${D})s?(?: from (?:now|today))?\\b`), (m) => { if (!/s\b/.test(m[0].replace(/ from.*/, ''))) return false; out.dayUnclear = true; });
   take(/\b(?:every ?day|daily|each day|every (?:other|2th) \w+|every (?:weekday|night|morning|evening|month)|monthly|twice a week|weekdays)\b/, () => { out.problem = 'often'; });
   take(new RegExp(`\\b(?:every|each) (?=(?:${D}|sun|mon|wed|sat)s?\\b)|\\b(?:every|each) week(?: on)?\\b|\\bonce a week\\b|\\bweekly\\b`), () => { out.weekly = true; });
   take(new RegExp(`\\b(?:on )?(${D})s\\b`), (m) => { out.weekly = true; add(coming(today, DAYS.indexOf(m[1]))); });
@@ -84,16 +137,32 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   // ── Days ──
   take(/\b(?:the )?day after tomorrow\b/, () => add(plus(today, 2)));
   take(/\b(?:the )?day before yesterday\b|\byesterday\b|\blast (?:night|week|month)\b/, () => { out.problem = 'pastday'; });
-  take(new RegExp(`\\blast (?:${D})\\b`), () => { out.problem = 'pastday'; });
-  take(new RegExp(`\\b(a|\\d) weeks? (?:from|after) (?:(today|tomorrow)|(?:this )?(${D}))\\b|\\b(${D}) week\\b`), (m) => {
-    add(plus(m[2] ? plus(today, m[2] === 'today' ? 0 : 1) : coming(today, DAYS.indexOf(m[3] ?? m[4])), 7 * (Number(m[1]) || 1)));
+  // "The first Monday in January". Without a month, the first of what?
+  take(new RegExp(`\\b(?:on )?(?:(?:the|every|each) )*([1-5]th|last) (${D})(?: (?:in|of) (?:(${M}|mar)|(next|this|the|every|each) month))?\\b`), (m) => {
+    if (new RegExp(`(?:${M}|mar) $`).test(s.slice(0, m.index))) return false;
+    if (/\b(?:every|each)\b/.test(m[0])) { out.problem = 'often'; return; }
+    if (!m[3] && !m[4]) { if (m[1] === 'last') return false; out.dayUnclear = true; return; }
+    const month = m[3] ? monthOf(m[3]) : m[4] === 'next' ? (today.m % 12) + 1 : today.m;
+    const pick = (list: Ymd[]) => (m[1] === 'last' ? list[list.length - 1] : list[parseInt(m[1], 10) - 1]);
+    let d = pick(weekdaysIn(month, DAYS.indexOf(m[2]), today, true));
+    if (d && before(d, today) && m[3]) d = pick(weekdaysIn(month, DAYS.indexOf(m[2]), { ...today, y: today.y + 1, m: 1 }, true));
+    if (!d) out.problem = 'noday';
+    else if (before(d, today)) out.problem = 'pastday';
+    else { add(d); fixed = true; }
   });
+  take(new RegExp(`\\blast (?:${D})\\b`), () => { out.problem = 'pastday'; });
+  take(new RegExp(`\\b(in )?(?:(?:a )?(\\d)|a) weeks? (from|after|on) (?:(today|tomorrow)|(?:this )?(${D}))\\b|\\b(${D}) week\\b(?! \\d)`), (m) => {
+    fixed = true;
+    if (m[1] && m[3] === 'on') { out.dayUnclear = true; return; } // two weeks from Friday, or the Friday two weeks from now?
+    add(plus(m[4] ? plus(today, m[4] === 'today' ? 0 : 1) : coming(today, DAYS.indexOf(m[5] ?? m[6])), 7 * (Number(m[2]) || 1)));
+  });
+  take(/\b(?:the )?(?:weeks?|weekend|month) after next\b|\b(?:the )?following (?:week|month|weekend)\b/, () => { out.dayUnclear = true; });
   // Weeks start on Monday here: "Tuesday next week" is the one after the coming Sunday.
-  const nextMonday = plus(today, ((8 - weekdayOf(today)) % 7) || 7);
   take(new RegExp(`\\b(?:on )?(${D}) (?:of )?next week\\b|\\bnext week (?:on )?(${D})\\b`), (m) => {
-    add(plus(nextMonday, (DAYS.indexOf(m[1] ?? m[2]) + 6) % 7));
+    add(plus(nextMonday, (DAYS.indexOf(m[1] ?? m[2]) + 6) % 7)); fixed = true;
   });
   take(/\b(?:in )?(?:a )?(\d{1,2}|a) (?:of )?(days|day|weeks|week)(?: from (?:now|today))\b|\bin (?:a (?=\d))?(\d{1,2}|a) (?:of )?(days|day|weeks|week)\b/, (m) => {
+    fixed = true;
     const n = (m[1] ?? m[3]) === 'a' ? 1 : Number(m[1] ?? m[3]);
     add(plus(today, n * ((m[2] ?? m[4]).startsWith('week') ? 7 : 1)));
   });
@@ -108,7 +177,7 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
     }
     if (!real(d)) { out.problem = 'noday'; return; }
     if (before(d, today)) { out.problem = 'pastday'; return; }
-    add(d); exactly.push(d);
+    add(d); exactly.push(d); fixed = true;
   };
   const DAYNUM = '((?:20|30) \\dth|\\d{1,2}(?:th)?)';
   const num = (x: string) => x.replace('th', '').split(' ').reduce((n, p) => n + Number(p), 0);
@@ -125,8 +194,14 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   const said: number[] = [];
   const WD = `(?:(${D}|sun|mon|wed|sat) (?:the )?)?`;
   const wdOf = (w?: string) => { if (w) said.push(SHORT[w] ?? DAYS.indexOf(w)); };
-  take(new RegExp(`\\b(?:on )?${WD}(${M}|mar) (?:the )?${DAYNUM}(?!:|\\d| ?(?:am|pm)\\b)${YEAR}\\b`), (m) => { wdOf(m[1]); dated(m[2] === 'mar' ? 3 : MONTHS.indexOf(m[2]) + 1, num(m[3]), m[4] ? Number(m[4]) : undefined); });
-  take(new RegExp(`\\b(?:on )?${WD}(?:the )?${DAYNUM} (?:of )?(${M}|mar)${YEAR}\\b`), (m) => { wdOf(m[1]); dated(m[3] === 'mar' ? 3 : MONTHS.indexOf(m[3]) + 1, num(m[2]), m[4] ? Number(m[4]) : undefined); });
+  const NTH = '((?:(?:20|30) )?\\d{1,2}th)';
+  take(new RegExp(`\\b(?:on |for )?${WD}(?:the )?${NTH} (?:of |in )?next month\\b|\\bnext month (?:on )?(?:the )?${NTH}\\b`), (m) => {
+    wdOf(m[1]);
+    const first = { y: today.m === 12 ? today.y + 1 : today.y, m: (today.m % 12) + 1, d: 1 };
+    dated(first.m, num(m[2] ?? m[3]), first.y);
+  });
+  take(new RegExp(`\\b(?:on )?${WD}(${M}|mar) (?:the )?${DAYNUM}(?!:|\\d| ?(?:am|pm)\\b)${YEAR}\\b`), (m) => { wdOf(m[1]); dated(monthOf(m[2]), num(m[3]), m[4] ? Number(m[4]) : undefined); });
+  take(new RegExp(`\\b(?:on )?${WD}(?:the )?${DAYNUM} (?:of |in )?(${M}|mar)${YEAR}\\b`), (m) => { wdOf(m[1]); dated(monthOf(m[3]), num(m[2]), m[4] ? Number(m[4]) : undefined); });
   take(new RegExp(`(?:\\b(${D}|sun|mon|wed|sat) (?:the )?|\\b(?:on|for) (?:the )?|^(?:the )?|\\bthe )((?:20|30) )?(\\d{1,2})th\\b(?! (?:live|show|time|1|episode|class|session|birthday|anniversary)\\b)`), (m) => {
     wdOf(m[1]);
     const day = Number(m[2] ?? 0) + Number(m[3]);
@@ -134,7 +209,7 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
     for (let i = 0; i < 12; i++) {
       const at = new Date(today.y, today.m - 1 + i, 1, 12);
       const d = { y: at.getFullYear(), m: at.getMonth() + 1, d: day };
-      if (real(d) && !before(d, today)) { add(d); return; }
+      if (real(d) && !before(d, today)) { add(d); fixed = true; return; }
     }
   });
   const HOLIDAY = '(?:on|for|this) (new year\'?s eve|new years? eve|new year\'?s(?: day)?|new years(?: day)?|christmas eve|christmas(?: day)?|valentine\'?s(?: day)?|valentines(?: day)?|halloween)';
@@ -145,25 +220,46 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   });
 
   const part = (p: string) => { out.part = p as Part; };
-  take(/\btonight\b/, () => { add(today); out.tonight = true; out.part = 'night'; });
-  take(/\bthis (morning|afternoon|evening)\b/, (m) => { add(today); part(m[1]); });
-  take(/\btoday\b/, () => add(today));
-  take(/\btomorrow\b/, () => add(plus(today, 1)));
+  take(/\btonight\b/, () => { add(today); fixed = true; out.tonight = true; out.part = 'night'; });
+  take(/\bthis (morning|afternoon|evening)\b/, (m) => { add(today); fixed = true; part(m[1]); });
+  take(/\btoday\b/, () => { add(today); fixed = true; });
+  take(/\btomorrow\b/, () => { add(plus(today, 1)); fixed = true; });
   take(new RegExp(`\\b(next|this|this coming|coming)? ?\\b(${D})\\b`), (m) => {
     const wd = DAYS.indexOf(m[2]);
     const first = coming(today, wd), isToday = same(first, today);
+    // "Taco Tuesday" is a Tuesday, and the word stays in the title. "Black Friday" may be about anything.
+    const named = m[1] ? '' : namesTheShow(s, m.index + m[0].length - m[2].length, m[2]);
+    if (named === 'only') return false;
     if (m[1] === 'next') { if (!isToday) add(first); add(plus(first, 7)); return; }
     add(first);
     // "Friday" on a Friday. Today, or a week from now?
     if (isToday && m[1] !== 'this' && !out.weekly) add(plus(first, 7));
+    if (named) return false;
   });
   take(new RegExp(`\\b(on|for|this|next|coming) (sun|sat|wed|mon)\\b|\\b(sun|sat|wed|mon)\\b(?= (?:at )?\\d)|^(sun|sat|wed|mon)$`), (m) => {
     const first = coming(today, SHORT[m[2] ?? m[3] ?? m[4]]);
     if (m[1] === 'next' && !same(first, today)) { add(first); add(plus(first, 7)); } else { add(first); }
   });
-  take(/\b(?:this|the|on the|over the)? ?weekend\b/, () => { if (!days.length) out.loose = 'weekend'; });
-  take(/\bnext week\b/, () => { if (!days.length) out.loose = 'nextweek'; });
-  take(/\bnext month\b/, () => { if (!days.length) out.loose = 'nextmonth'; });
+  take(/\b(?:(next)|this|on the|over the|the)? ?weekend\b/, (m) => {
+    if (m[1]) { days.length = 0; out.loose = 'nextweekend'; } else if (!days.length) out.loose = 'weekend';
+  });
+  const only = days.length > 0 && !fixed && days.every((d) => weekdayOf(d) === weekdayOf(days[0]));
+  take(/\bnext week\b/, () => {
+    if (!days.length) out.loose = 'nextweek';
+    else if (only) days.splice(0, days.length, plus(nextMonday, (weekdayOf(days[0]) + 6) % 7));
+    else if (!days.every((d) => !before(d, nextMonday) && before(d, plus(nextMonday, 7)))) out.dayUnclear = true;
+  });
+  // "Friday in January", "every Friday starting next month"
+  take(new RegExp(`\\b(?:(starting|from|beginning) )?(?:(?:in|during|of|starting|from|beginning) (${M})|(?:in )?(next month)|^(${M})$)\\b`), (m) => {
+    const named = m[2] ?? m[4];
+    const month = named ? monthOf(named) : (today.m % 12) + 1;
+    if (!days.length) { out.loose = 'month'; out.month = month; return; }
+    if (days.every((d) => d.m === month)) return;
+    if (!only) { out.dayUnclear = true; return; }
+    const list = weekdaysIn(month, weekdayOf(days[0]), today);
+    days.splice(0, days.length, ...(/^(?:starting|from|beginning)/.test(m[0]) ? list.slice(0, 1) : list));
+  });
+  take(/\bnext year\b/, () => { if (days.length && !days.every((d) => d.y === today.y + 1)) out.dayUnclear = true; });
 
   // "Every Sunday starting January 3": the date is one of those Sundays, so it is the day.
   if (exactly.length === 1 && days.length > 1 && days.every((d) => weekdayOf(d) === weekdayOf(exactly[0]))) days.splice(0, days.length, exactly[0]);
@@ -171,19 +267,23 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   if (said.length && days.length === 1 && !said.includes(weekdayOf(days[0]))) add(coming(today, said[0]));
 
   // ── Part of the day ──
-  take(/\b(?:in the |at )?(morning|afternoon|evening|night)\b/, (m) => {
-    if (out.part && out.part !== m[1] && !(out.tonight && m[1] === 'night')) return false;
-    part(m[1]);
+  take(/\b(in the |at )?(morning|afternoon|evening|night)\b/, (m) => {
+    if (out.part && out.part !== m[2] && !(out.tonight && m[2] === 'night')) return false;
+    part(m[2]);
+    // "Girls night", "morning coffee": it says when, and it is also part of the name.
+    const prev = /([^\s#]+) $/.exec(s.slice(0, m.index))?.[1], then = /^ ([^\s#]+)/.exec(s.slice(m.index + m[0].length))?.[1];
+    if (!m[1] && ((prev && !PLAIN.has(prev)) || (then && !PLAIN.has(then) && !/\d/.test(then)))) return false;
   });
 
   // ── Another place's clock ──
-  const zone = /\b((?:am|pm|oclock|\d{1,2}(?::\d\d)?) (?:in )?)(eastern|pacific|central|mountain|e[sd]?t|p[sd]?t|c[sd]?t|m[sd]t|gmt|utc|bst|cet|london|uk|new york|la|chicago)(?: standard| daylight)?(?: time)?\b/.exec(s);
+  const zone = zoneIn(s, now);
   if (zone) {
-    if (!ownZone(zone[2], now)) out.problem = 'zone';
-    s = blank(s, zone.index + zone[1].length, zone.index + zone[0].length);
+    if (!zone.own) out.problem = 'zone';
+    s = blank(s, zone.from, zone.to);
   }
 
   // ── Times ──
+  kind = 'T';
   const times: { h: number; mi: number; half?: Half; at: number }[] = [];
   const HALF = '(?: ?(am|pm)\\b)?(?: (?:oclock|o clock)\\b)?(?: (am|pm)\\b)?';
   const put = (at: number, h: number, mi: number, half?: string, exact24 = false) => {
@@ -194,6 +294,15 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   const LEAD = '(?:\\b(?:at|around|about|by|from|starting(?: at)?|start(?: at)?|for|make it|say|to) )?';
   take(/\b(?:at )?(?:12 )?(?:midnight)\b/, (m) => { times.push({ h: 0, mi: 0, half: 'mid', at: m.index }); });
   take(/\b(?:at )?(?:12 )?noon\b/, (m) => { times.push({ h: 12, mi: 0, half: 'pm', at: m.index }); });
+  // "Between 7 and 9 pm" is when they are free, not when it starts.
+  take(/\bbetween \d{1,2}(?::\d\d)?(?: ?(?:am|pm))? (?:and|to) \d{1,2}(?::\d\d)?(?: ?(?:am|pm|oclock)\b)?/, () => { out.timeUnclear = true; });
+  // "Half an hour before 8 pm"
+  take(/\b(?:at )?(?:(half) an|an?|(\d)) hours (before|after) (\d{1,2})(?::(\d\d))? ?(am|pm)\b/, (m) => {
+    const h = Number(m[4]);
+    const total = ((h % 12) + (m[6] === 'pm' ? 12 : 0)) * 60 + Number(m[5] ?? 0) + (m[1] ? 30 : Number(m[2] ?? 1) * 60) * (m[3] === 'before' ? -1 : 1);
+    if (h > 12 || total < 0 || total >= 24 * 60) { out.timeUnclear = true; return; }
+    return put(m.index, Math.floor(total / 60), total % 60, undefined, true);
+  });
   // "half past seven", "half seven", "quarter to 8", "20 past 7"
   take(new RegExp(`${LEAD}\\b(half)(?: past| after)? (\\d{1,2})${HALF}\\b(?! (?:hours|minutes))`), (m) => put(m.index, Number(m[2]), 30, m[3] ?? m[4]));
   take(new RegExp(`${LEAD}\\b(?:an? )?(quarter|5|10|15|20(?: 5)?|25)( minutes)? (past|after|to|of|before) (\\d{1,2})(?!:)${HALF}\\b`), (m) => {
@@ -214,7 +323,9 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
     if (!half && m[6] && h <= 12) half = h % 12 < e % 12 ? m[6] : m[6] === 'pm' ? 'am' : 'pm';
     return put(m.index, h, Number(m[2] ?? 0), half);
   });
-  take(new RegExp(`${LEAD}\\b(\\d{1,2}):(\\d\\d)${HALF}`), (m) => put(m.index, Number(m[1]), Number(m[2]), m[3] ?? m[4], m[1].length === 2 && m[1][0] === '0'));
+  take(new RegExp(`${LEAD}\\b(\\d{1,2}):(\\d\\d)${HALF}`), (m) => {
+    if (put(m.index, Number(m[1]), Number(m[2]), m[3] ?? m[4], m[1].length === 2 && m[1][0] === '0') === false) out.timeUnclear = true; // 25:00
+  });
   take(new RegExp(`${LEAD}\\b(\\d{1,2}) (?:(\\d{2})|(?:oh|o) (\\d)|(20|30|40|50) (\\d)) ?(am|pm)\\b`), (m) =>
     put(m.index, Number(m[1]), m[3] ? Number(m[3]) : m[4] ? Number(m[4]) + Number(m[5]) : Number(m[2]), m[6]));
   take(new RegExp(`${LEAD}\\b(\\d{1,2})(\\d\\d) ?(am|pm|hours)\\b`), (m) => put(m.index, Number(m[1]), Number(m[2]), m[3] === 'hours' ? undefined : m[3], m[3] === 'hours'));
@@ -227,7 +338,7 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
   take(new RegExp(`\\b(?:at|around|about|by|from|starting(?: at)?|for|to) ${HM}(?:ish)?${AFTER}`), (m) => bare(m, m[1], m[2], m[3], m[4], m[5]));
   take(new RegExp(`# ${HM}${AFTER}`), (m) => bare(m, m[1], m[2], m[3], m[4], m[5]));
   take(new RegExp(`\\b${HM}(?= #)`), (m) => (days.length || out.part ? bare(m, m[1], m[2], m[3], m[4], m[5]) : false));
-  if (opts.asked === 'time') take(new RegExp(`(?:^|\\b(?:at|say|maybe|it|like|or) )${HM}(?= please$| ish$|$)`), (m) => bare(m, m[1], m[2], m[3], m[4], m[5]));
+  if (opts.asked === 'time') take(new RegExp(`(?:^|\\b(?:at|say|said|mean|meant|maybe|it|like|or|no|to) |# )${HM}(?= please$| ish$| #|$)`), (m) => bare(m, m[1], m[2], m[3], m[4], m[5]));
   take(/\bor (?:maybe )?(\d{1,2})\b(?=$| #)/, (m) => (times.length ? put(m.index, Number(m[1]), 0) : false));
 
   if (times.length > 1) {
@@ -237,24 +348,25 @@ export function readWhen(line: string, now: Date, opts: { locale?: string; asked
     if (times.length === 2 && a.h % 12 === b.h % 12 && a.mi === b.mi) times.splice(0, 2, a.half ? a : b);
     else { out.timeUnclear = true; times.length = 0; }
   }
+  // ── Words that move a day or a time, and were not understood ──
+  let marked = s;
+  for (const x of spans) marked = marked.slice(0, x.from) + x.kind.repeat(x.to - x.from) + marked.slice(x.to);
+  const unsure = (re: RegExp) => {
+    const m = re.exec(marked);
+    if (m) for (const w of m[0].matchAll(/[^\s#DT]+/g)) s = blank(s, m.index + w.index!, m.index + w.index! + w[0].length);
+    return !!m;
+  };
+  if (days.length && [MOVED_BEFORE, MOVED_AFTER, MOVED_MONTH, /\bexcept\b/].filter(unsure).length) out.dayUnclear = true;
+  if (times.length && unsure(/\b(?:(?:half |a |an |\d+ )*(?:hours|minutes) )?(?:after|before|past|than|between) (?:(?:the|at|like) )*T+/)) out.timeUnclear = true;
+  if (out.timeUnclear) times.length = 0;
+  if (out.dayUnclear) { days.length = 0; out.loose = undefined; out.month = undefined; }
+  if (out.notDay) { const ok = days.filter((d) => !out.notDay!(d)); days.splice(0, days.length, ...ok); }
+
   if (times.length) out.time = { h: times[0].h, mi: times[0].mi, half: times[0].half };
   if (days.length > 6) days.length = 6;
   out.days = days;
   out.rest = s;
   return out;
-}
-
-/** Is this clock the creator's own? */
-export function ownZone(said: string, now: Date): boolean {
-  const name = (style: 'long' | 'short') => new Intl.DateTimeFormat('en-US', { timeZoneName: style }).formatToParts(now).find((p) => p.type === 'timeZoneName')?.value.toLowerCase() ?? '';
-  const long = name('long'), short = name('short');
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone.toLowerCase().replace(/_/g, ' ');
-  if (/^(eastern|pacific|central|mountain)$/.test(said)) return long.startsWith(said) && !!short.match(/^[ecmp][sd]t$/);
-  if (/^[ecmp][sd]?t$/.test(said)) return /^[ecmp][sd]t$/.test(short) && short[0] === said[0];
-  if (said === 'uk' || said === 'london' || said === 'bst') return zone.endsWith('/london');
-  if (said === 'gmt' || said === 'utc') return now.getTimezoneOffset() === 0;
-  if (said === 'la') return zone.endsWith('/los angeles');
-  return zone.endsWith(`/${said}`);
 }
 
 /** The moment a clock shows this, or why there is none. Clocks changing: `gap` never happens, `twice` happens two times. */

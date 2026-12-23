@@ -1647,7 +1647,7 @@ model HeldShow {
 // already made. streamId is empty while the show is being made.
 model BookedOnce {
   userId    String
-  attemptId String
+  attemptId String // or "at:<time>", held only while a show for that moment is being made
   streamId  String?
   createdAt DateTime @default(now())
 

@@ -171,6 +171,20 @@ describe.skipIf(!isLocal)('studio helper (database)', async () => {
       expect((await call(c, 'POST', '/streams', show('press-0000003', slot()))).status).toBe(201);
       expect(await count(c)).toBe(2);
     });
+    it('two tabs at once, each with its own press, make one show for one moment', async () => {
+      const c = await person(), at = slot();
+      mux.wait = 80;
+      const all = await Promise.all(Array.from({ length: 8 }, (_, i) => call(c, 'POST', '/streams', show(`press-tab-000${i}`, at))));
+      expect(all.filter((r) => r.status === 201)).toHaveLength(1);
+      expect(all.filter((r) => r.status === 409)).toHaveLength(7);
+      expect(await count(c)).toBe(1);
+      const late = all.findIndex((r) => r.body.code === 'STILL_BOOKING');
+      expect((await call(c, 'POST', '/streams', show(`press-tab-000${late}`, at))).body.code).toBe('ALREADY_BOOKED');
+      // The place is given back: when the show is removed, the time is free again.
+      expect(await prisma.bookedOnce.count({ where: { userId: c.id } })).toBe(1);
+      await prisma.stream.deleteMany({ where: { creatorId: c.creatorId } });
+      expect((await call(c, 'POST', '/streams', show('press-tab-0009', at))).status).toBe(201);
+    });
     it('one person\'s press says nothing about another\'s', async () => {
       const [c, d] = [await person(), await person()], at = slot();
       const a = await call(c, 'POST', '/streams', show('press-0000004', at));

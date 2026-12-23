@@ -1,6 +1,6 @@
 import { GIFTS } from '../liveEffects/catalog';
 import type { Tally } from '../studio/calc';
-import { DAYS, MONTHS, blank, listen, rawOf, readNumber, type Heard } from './words';
+import { DAYS, MONTHS, blank, listen, namesTheShow, rawOf, readNumber, type Heard } from './words';
 import { readWhen, type When } from './when';
 
 /**
@@ -9,9 +9,9 @@ import { readWhen, type When } from './when';
  */
 
 export type PeriodId = 'today' | 'yesterday' | 'week' | 'lastweek' | 'month' | 'lastmonth' | 'year' | 'day' | 'since' | 'days';
-export interface PeriodRef { id: PeriodId; /** for 'days' */ n?: number; /** 0 is Sunday, for 'day' and 'since' */ weekday?: number }
+export interface PeriodRef { id: PeriodId; /** for 'days' */ n?: number; /** 0 is Sunday, for 'day' and 'since' */ weekday?: number; /** "last Friday", said on a Friday, is not today */ last?: boolean }
 
-export type NoWhy = 'other' | 'stop' | 'future' | 'someone' | 'pershow' | 'bygift' | 'currency' | 'booked';
+export type NoWhy = 'other' | 'stop' | 'future' | 'someone' | 'pershow' | 'bygift' | 'currency' | 'members' | 'booked';
 
 export type Reading =
   | { kind: 'schedule'; when: When; title: string; also?: boolean }
@@ -48,7 +48,7 @@ const EMPTY = new Set(('live show shows stream streams streaming event session t
   + 'time slot be do doing have host want would like i we you can could need lets let start from and just now right away so that this quick little will am is some okay ok hey hi hello today '
   + 'schedule book plan set add put down create make reserve um uh er also then really maybe sometime later soon by around about page screen camera take open launch begin').split(' '));
 /** Left over from a day or a time that was not understood. Never a title by themselves. */
-const NOISE = new Set(['class', 'thing', '1th', '2', 'hours', 'minutes', 'days', 'weeks', 'week', 'month', 'year', ...MONTHS]);
+const NOISE = new Set(['class', 'thing', '1th', '2', 'hours', 'minutes', 'days', 'weeks', 'week', 'month', 'year', 'morning', 'afternoon', 'evening', 'night', 'late', 'early', ...MONTHS]);
 const NOUN = 'live|show|class|session|stream|lesson|workshop|party|hangout|tutorial|concert|set|battle';
 
 const tidy = (t: string) => {
@@ -77,8 +77,10 @@ function topicOf(h: Heard, rest: string): string {
     // Away from the verb, only words that end in "class", "show" and so on are a title.
     else if (!new RegExp(`\\b(?:${NOUN})s?\\b`).test(run[0])) continue;
     const drop = (w: string) => EMPTY.has(w) && !['live', 'show', 'session', 'stream'].includes(w);
-    while (words.length && drop(words[0].w)) words.shift();
-    while (words.length && drop(words[words.length - 1].w)) words.pop();
+    while (words.length && drop(words[0].w) && !(words[0].w === 'new' && /^year/.test(words[1]?.w ?? ''))) words.shift();
+    // "Story time", but not "at that time".
+    const named = () => words.length > 1 && words[words.length - 1].w === 'time' && !EMPTY.has(words[words.length - 2].w);
+    while (words.length && drop(words[words.length - 1].w) && !named()) words.pop();
     // "live makeup tutorial": the live is what it is, not what it is called.
     while (words.length > 1 && ['live', 'show', 'stream', 'session'].includes(words[0].w)) { words.shift(); while (words.length && drop(words[0].w)) words.shift(); }
     if (words.length && !words.every(({ w }) => EMPTY.has(w) || NOISE.has(w))) {
@@ -105,26 +107,40 @@ function takeTitle(h: Heard, now: Date, locale?: string): { title: string; rest:
   if (!m) return { title: '', rest: h.norm };
   const head = h.norm.slice(0, m.index);
   const from = m.index + m[0].length;
-  const tail = h.norm.slice(from);
+  // "called Tea and tell my fans": the title ends where the errand starts.
+  const errand = TELL.exec(h.norm.slice(from));
+  const tail = errand && errand.index > 0 ? h.norm.slice(from, from + errand.index) : h.norm.slice(from);
+  const after = h.norm.slice(from + tail.length);
   if (!tail.trim()) return { title: '', rest: blank(h.norm, m.index, from) };
   // "called Cooking with Mia for Friday at 8 pm": the day and the time at the
   // end belong to the show, unless they were given before the title.
   const had = readWhen(head, now, { locale });
-  const hasDay = !!had.days.length || !!had.exact || !!had.loose, hasTime = !!had.time || !!had.timeUnclear || !!had.exact;
+  const hasDay = !!had.days.length || !!had.dayUnclear || !!had.exact || !!had.loose, hasTime = !!had.time || !!had.timeUnclear || !!had.exact;
   let cut = tail.length;
   if (!hasDay || !hasTime) {
     const starts = [...tail.matchAll(/ \S+/g)].map((x) => x.index! + 1).filter((i) => i > 1);
     for (const i of starts) {
+      // "Game night", "Taco Tuesday": the word belongs to the name before it.
+      const word = tail.slice(i).split(' ')[0];
+      if (/^(?:morning|afternoon|evening|night)$/.test(word) || (DAYS.includes(word) && namesTheShow(tail, i, word))) continue;
       const end = tail.slice(i);
       const w = readWhen(end, now, { locale });
       const all = !w.rest.replace(/#/g, '').replace(/\b(?:on|for|at|and|please|starting|from|in|the)\b/g, '').trim();
-      const adds = (!hasDay && (w.days.length || w.exact || w.loose)) || (!hasTime && (w.time || w.timeUnclear || w.exact));
+      const adds = (!hasDay && (w.days.length || w.dayUnclear || w.exact || w.loose)) || (!hasTime && (w.time || w.timeUnclear || w.exact));
       const repeats = (hasDay && w.days.length) || (hasTime && w.time);
       if (all && adds && !repeats) { cut = i; break; }
     }
   }
   const title = tidy(rawOf(h, from, from + cut));
-  return { title, rest: blank(h.norm, m.index, from + cut) };
+  let rest = blank(h.norm, m.index, from + cut);
+  // "called Taco Tuesday at 7 pm" is on a Tuesday, unless another day is given.
+  const own = new RegExp(`(?:^|.* )(${DAYS.join('|')})(?: funday)?$`).exec(tail.slice(0, cut).trimEnd());
+  const other = readWhen(`${tail.slice(cut)}${after}`, now, { locale });
+  if (own && !hasDay && !other.days.length && !other.dayUnclear && !other.loose && !other.exact) {
+    const start = from + tail.slice(0, cut).lastIndexOf(own[1]);
+    if (namesTheShow(h.norm, start, own[1]) === 'day') rest = rest.slice(0, start) + own[1] + rest.slice(start + own[1].length);
+  }
+  return { title, rest };
 }
 
 // ── Money ──
@@ -166,18 +182,25 @@ function tallyIn(line: string): Tally | null {
 const ODD = /\b(?:in|since|for|during|on) (?:january|february|march|april|may|june|july|august|september|october|november|december|christmas|the \d+th)\b|\blast year\b|\b\d+th\b|\blast (?:weekend|night)\b|\bthis (?:morning|weekend)\b|\bwhile i was\b/;
 
 function periodIn(line: string): { period: PeriodRef | null; odd?: boolean } {
-  const day = new RegExp(`\\b(since |after )?(?:on |last |this )?(${DAYS.join('|')})\\b`).exec(line);
+  // A stretch with two ends, or one end that is not a weekday: not one we add up.
+  const named = new Set([...line.matchAll(new RegExp(`\\b(?:${DAYS.join('|')})\\b`, 'g'))].map((m) => m[0]));
+  if (named.size > 1 || /\b(?:between|through|until|up to)\b|\b(?:before|after|by) (?!tax|taxes|fee|fees|the fee)|\bto (?:today|yesterday|now|the)\b/.test(line)
+    || /\b(?:every|each)\b/.test(line) || (/\blast week\b/.test(line) && /\bthis week\b/.test(line))
+    || new RegExp(`\\b(?:to|from) (?:last |this )?(?:${DAYS.join('|')})\\b`).test(line)
+    || new RegExp(`\\bsince (?!(?:last |this |on )*(?:${DAYS.join('|')}|today)\\b)`).test(line)) return { period: null, odd: true };
+  const day = new RegExp(`\\b(since )?(?:on )?(last |this )?(${DAYS.join('|')})\\b`).exec(line);
   const span = /\b(?:last|past|in the last|in the past) (\d{1,3}) (days|weeks)\b/.exec(line);
   const hits: PeriodRef[] = [];
   if (span) hits.push({ id: 'days', n: Number(span[1]) * (span[2] === 'weeks' ? 7 : 1) });
-  if (day) hits.push({ id: day[1] ? 'since' : 'day', weekday: DAYS.indexOf(day[2]) });
+  if (day) hits.push({ id: day[1] ? 'since' : 'day', weekday: DAYS.indexOf(day[3]), ...(day[2] === 'last ' && { last: true }) });
   if (/\b(?:today|tonight)\b/.test(line)) hits.push({ id: 'today' });
   if (/\byesterday\b/.test(line)) hits.push({ id: 'yesterday' });
   if (/\b(?:this|past|current) weeks?\b|\bthe week\b|\bweekly\b/.test(line)) hits.push({ id: 'week' });
-  else if (/\bin the last week\b/.test(line)) hits.push({ id: 'week' });
+  else if (/\b(?:in|over|during|for|within|from) the (?:last|past) week\b/.test(line)) hits.push({ id: 'week' });
   else if (/\blast weeks?\b/.test(line)) hits.push({ id: 'lastweek' });
   if (/\b(?:this|current) month\b|\bmonthly\b/.test(line)) hits.push({ id: 'month' });
-  if (/\blast month\b/.test(line)) hits.push({ id: 'lastmonth' });
+  if (/\bpast month\b|\b(?:in|over|during|for|within) the last month\b/.test(line)) hits.push({ id: 'days', n: 30 });
+  else if (/\blast month\b/.test(line)) hits.push({ id: 'lastmonth' });
   if (/\bthis year\b/.test(line)) hits.push({ id: 'year' });
   if (ODD.test(line) || hits.length > 1 || (span && (hits[0].n! < 1 || hits[0].n! > 366))) return { period: null, odd: true };
   return { period: hits[0] ?? null };
@@ -231,6 +254,7 @@ function money(line: string): Reading | null {
   const purse = asks && /\bmy money\b/.test(line);
   const did = /\b(?:did|have) (?:i|we) (?:make|made|earn|earned) (?:any|much|a lot)?(?: of)? ?(?:money)?\b/.test(line);
   if (mine || howMuch || doing || alone || did || purse) {
+    if (/\b(?:members?|memberships?|subs|subscribers?|subscriptions?|ads|sponsors?|sponsorships?|merch|tickets?)\b/.test(line)) return { kind: 'no', why: 'members' };
     if (GIFT_WORDS.some(([re]) => re.test(line))) return { kind: 'no', why: 'bygift' };
     if (/\b(?:last|latest|this|my|that|each|per|the) (?:\S+ )?(?:live|show|stream|class)s?\b/.test(line)) return { kind: 'no', why: 'pershow' };
     if (/\b(?:ever|all time|in total|altogether|so far in life)\b/.test(line)) return { kind: 'earned', period: null, odd: true };
@@ -245,7 +269,9 @@ const BOOK = /\b(?:schedule|book|plan|reserve|set up|set me up|put (?:me |us )?(
 const LIVE = new RegExp(`\\b(?:${NOUN})\\b`);
 const GO = /\b(?:go|going|get|be|getting|start|begin|do|doing|host|hosting|have|having|put me|take me|open|launch) (?:(?:on|a|an|my|the|me|new|another|quick|little|to|up|this|lie) )*(?:live|air|show|stream|streaming|camera|class)\b|\bgo lie\b/;
 const NOT_THIS = /\b(?:send|message|text|dm|email|post|tweet|share|gift|cash|withdraw|payout|transfer|delete|cancel|remove|block|ban|mute|change|edit|update|move|push back|postpone|reschedule|turn (?:on|off)|enable|disable|buy|refund|invite|follow|unfollow|end|remind|tell|announce|notify|pay)\b/;
-const ALSO = /\b(?:and|then) (?:then )?(?:also )?(?:send|message|text|dm|email|post|tweet|share|tell|announce|notify|invite|remind)\b[^#]*/;
+const ALSO = /\b(?:and|then) (?:then )?(?:also )?(?:send|message|text|dm|email|post|tweet|share|tell|announce|notify|invite|remind)\b(?:(?! (?:on|for|at|every|next|this|tomorrow|tonight|today|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b)[^#])*/;
+/** The same, said straight after a title. It has to be told to someone: "Show and Tell" is a name. */
+const TELL = / (?:and|then) (?:then )?(?:also )?(?:send|message|text|dm|email|post|tweet|share|tell|announce|notify|invite|remind)\b(?: (?:my|the|all|to|it|on|about|a|out|in|of))* (?:fans|followers|people|everyone|everybody|subscribers|members|viewers|friends|them|community|group|tiktok|instagram|twitter|facebook|x|post|text|email|message|reminder)\b/;
 
 export function read(raw: string, now: Date, opts: { locale?: string } = {}): Reading {
   const h = listen(raw.slice(0, 500));
@@ -269,14 +295,14 @@ export function read(raw: string, now: Date, opts: { locale?: string } = {}): Re
 
   if (/\b(?:do not|never|not going to)\b/.test(plain) && (booking || going)) return { kind: 'no', why: 'stop' };
   if (/\b(?:my|the|that|this) (?:\S+ ){0,3}(?:show|live|stream|class|booking)\b/.test(plain) && /\b(?:cancel|delete|remove|move|change|edit|reschedule|postpone|push)\b/.test(plain)) return { kind: 'no', why: 'booked' };
-  if (/\b(?:schedule|book|plan) (?:me )?(?:a|an|my|the|some)? ?(?:post|message|text|email|meeting|call|reel|story|appointment|reminder|payout|payment|dm|video|flight|table)s?\b/.test(rest)) return { kind: 'no', why: 'other' };
+  if (/\b(?:schedule|book|plan) (?:me )?(?:a|an|my|the|some)? ?(?:post|message|text|email|meeting|call|reel|story(?! time)|appointment|reminder|payout|payment|dm|video|flight|table|cash ?out|withdrawal|transfer|refund)s?\b/.test(rest)) return { kind: 'no', why: 'other' };
   const no = NOT_THIS.exec(rest);
   const start = Math.min(booking?.index ?? Infinity, going?.index ?? Infinity);
   if (no && no.index < start) return { kind: 'no', why: 'other' };
   if (/\b(?:when|what time|which day|what day) (?:should|is|are|was|do|did)\b|^(?:should|is|are|was|did|does|who|why|where)\b/.test(plain)) return { kind: 'unsure' };
 
   const when = readWhen(rest, now, { locale: opts.locale });
-  const hasDay = !!when.days.length || !!when.loose || !!when.exact || when.problem === 'pastday' || when.problem === 'noday';
+  const hasDay = !!when.days.length || !!when.dayUnclear || !!when.loose || !!when.exact || when.problem === 'pastday' || when.problem === 'noday';
   const hasTime = !!when.time || !!when.timeUnclear || !!when.exact;
   const later = hasDay || hasTime || !!when.weekly || !!when.problem || !!when.part;
   const nowWord = /\b(?:now|right away|immediately|asap|straight away)\b/.test(plain);
