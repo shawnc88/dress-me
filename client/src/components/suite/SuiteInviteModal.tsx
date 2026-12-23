@@ -18,8 +18,8 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
   const [expired, setExpired] = useState(false);
   const [error, setError] = useState('');
   const [age, setAge] = useState<AgeStep | null>(null);
-  const asking = useRef(false);
-  asking.current = !!age;
+  const close = useRef(onDecline);
+  close.current = onDecline;
 
   useEffect(() => {
     if (!isOpen || !expiresAt) return;
@@ -30,12 +30,18 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
       if (remaining <= 0) {
         clearInterval(interval);
         setExpired(true);
-        // Auto-close after showing expired message for 3 seconds
-        setTimeout(() => { if (!asking.current) onDecline(); }, 3000);
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [isOpen, expiresAt, onDecline]);
+  }, [isOpen, expiresAt]);
+
+  // Say that it ended for a few seconds, then close. Not behind the birth date
+  // question: someone who was answering it reads this when they are done.
+  useEffect(() => {
+    if (!expired || age) return;
+    const timer = setTimeout(() => close.current(), 4000);
+    return () => clearTimeout(timer);
+  }, [expired, age]);
 
   const handleAccept = useCallback(async () => {
     setResponding(true);
@@ -62,18 +68,17 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
         method: 'POST',
         body: JSON.stringify({ accept: false }),
       });
-      onDecline();
-    } catch {} finally {
-      setResponding(false);
-    }
+    } catch {} // already ended, or no connection: it runs out by itself
+    setResponding(false);
+    onDecline();
   }, [streamId, onDecline]);
 
   const minutes = Math.floor(timeLeft / 60);
   const seconds = timeLeft % 60;
 
-  // One sheet at a time: the invite waits behind the question.
+  // One sheet at a time: the invite waits behind the question. An answer under 18 has already ended it.
   if (age && isOpen) {
-    return <BirthDateSheet step={age} doing="go on camera" onClose={(under) => { setAge(null); if (expired || under) handleDecline(); }} onDone={() => { setAge(null); handleAccept(); }} />;
+    return <BirthDateSheet step={age} doing="go on camera" onClose={(under) => { setAge(null); if (under) onDecline(); }} onDone={() => { setAge(null); if (!expired) handleAccept(); }} />;
   }
 
   return (

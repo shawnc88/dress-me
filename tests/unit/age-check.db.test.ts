@@ -66,6 +66,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
   const { ageStatus } = await import('../../server/src/services/ageCheck');
   const { todayIn } = await import('../../server/src/utils/age');
   const { closePool, resolveExpiredPool } = await import('../../server/src/services/pools');
+  const { openAllowedShows } = await import('../../server/src/services/birthDate');
   const { bumpMissedRecurringShows, rollRecurringShow } = await import('../../server/src/services/recurrence');
   const { notifyShowsStartingSoon } = await import('../../server/src/services/smartPush');
   const { claimPlusGrant, createPlusGrant, handleGiftStripeEvent } = await import('../../server/src/services/plusGifts');
@@ -113,7 +114,10 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
     });
     expect(res.status).toBe(200);
   };
-  const goesActive = (show: { muxStreamId: string | null }) => mux('video.live_stream.active', { id: show.muxStreamId });
+  type Key = { muxStreamId: string | null };
+  const goesActive = (show: Key, asset?: string) => mux('video.live_stream.active', { id: show.muxStreamId, ...(asset && { active_asset_id: asset }) });
+  const goesIdle = (show: Key) => mux('video.live_stream.idle', { id: show.muxStreamId });
+  const recorded = (show: Key, asset: string) => mux('video.asset.ready', { id: asset, live_stream_id: show.muxStreamId, playback_ids: [{ id: `play_${asset}` }] });
   const show = (id: string) => prisma.stream.findUniqueOrThrow({ where: { id } });
   const coins = async (id: string) => (await prisma.user.findUniqueOrThrow({ where: { id } })).threadBalance;
   const earned = async (id: string) => (await prisma.creatorProfile.findUniqueOrThrow({ where: { id } })).threadBalance;
@@ -162,6 +166,14 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       expect((await give(userId, TEEN)).body).toEqual({ status: 'under_18' });
       expect((await give(userId, ADULT)).body).toEqual({ status: 'under_18' });
       expect((await prisma.ageCheck.findUniqueOrThrow({ where: { userId } })).birthDate.getUTCFullYear()).toBe(TEEN.year);
+    });
+
+    it('says whether I have answered, to me only and never the date', async () => {
+      const { userId } = await newCreator();
+      expect((await req('GET', userId, '/age')).text).toBe('{"status":"not_given"}');
+      await give(userId, TEEN);
+      expect((await req('GET', userId, '/age')).text).toBe('{"status":"under_18"}');
+      expect((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/age`)).status).toBe(401);
     });
 
     it('two answers at the same moment save one', async () => {
@@ -232,6 +244,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       expect(asked).toMatchObject({ status: 403, body: { code: 'BIRTH_DATE_NEEDED' } });
       expect(asked.body.error.message).toMatch(/birth date/); // what an older app shows
       expect(asked.body.error.message).not.toContain('18');
+      expect(asked.body.error.message).toMatch(/open it again in a few minutes/); // true while the older app is still out
       expect(out.made).toBe(before);
       await give(c.userId);
       expect((await ways[way](c)).status).toBeLessThan(300);
@@ -267,7 +280,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       out.muxDown = false;
       expect((await post(c.userId, '/livekit/token', { streamId: s.id })).status).toBe(200);
       expect(out.on).toEqual([s.muxStreamId]);
-      expect(await prisma.heldShow.count({ where: { userId: c.userId } })).toBe(0);
+      expect(await prisma.heldShow.count({ where: { userId: c.userId, closed: true } })).toBe(0);
     });
 
     it('streaming software: under 18 never goes live, and followers are not told', async () => {
@@ -292,6 +305,126 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       expect((await show(s.id)).status).toBe('LIVE');
       expect(out.off).toEqual([]);
       expect((await post(c.userId, `/streams/${s.id}/end`)).body.stream.status).toBe('ENDED');
+    });
+
+    // A key from a show that ended by itself still works, so an old show can be the one turned away.
+    const ago = (ms: number) => new Date(Date.now() - ms);
+    const aired = { startedAt: ago(864e5), endedAt: ago(8e7) };
+    const GOOD = 'https://stream.mux.com/good.m3u8';
+    for (const who of ['under 18', 'no birth date']) for (const status of ['ENDED', 'ARCHIVED'] as const) for (const named of [true, false]) {
+      it(`what was turned away is never a replay (${who}, ${status}, Mux ${named ? 'names' : 'does not name'} the recording)`, async () => {
+        const c = await newCreator();
+        const fan = await newUser();
+        if (who === 'under 18') await give(c.userId, TEEN);
+        const s = await newShow(c.id, { status, ...aired, replayUrl: status === 'ARCHIVED' ? GOOD : null });
+        await goesActive(s, named ? 'away' : undefined);
+        await recorded(s, 'away');
+        expect(await show(s.id)).toMatchObject({ status, replayUrl: status === 'ARCHIVED' ? GOOD : null });
+        expect((await req('GET', fan, `/streams/${s.id}`)).text).not.toContain('play_away');
+      });
+    }
+
+    it('what was turned away is not a replay when it is ready after the answer, and the real recordings are kept', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id, { status: 'ENDED', ...aired });
+      await goesActive(s, 'away');
+      await recorded(s, 'real'); // of the show before, ready late
+      expect(await show(s.id)).toMatchObject({ status: 'ARCHIVED', replayUrl: expect.stringContaining('play_real') });
+      await give(c.userId);
+      await recorded(s, 'away');
+      expect((await show(s.id)).replayUrl).toContain('play_real');
+      await goesActive(s, 'next');
+      await goesIdle(s);
+      await recorded(s, 'next');
+      expect(await show(s.id)).toMatchObject({ status: 'ARCHIVED', replayUrl: expect.stringContaining('play_next') });
+    });
+
+    it.each(['ENDED', 'ARCHIVED'] as const)('streaming software: a used key (%s) works again after an adult answer', async (status) => {
+      const c = await newCreator();
+      const s = await newShow(c.id, { status, ...aired });
+      await goesActive(s);
+      expect(out.off).toEqual([s.muxStreamId]);
+      await give(c.userId);
+      expect(out.on).toEqual([s.muxStreamId]);
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('LIVE');
+    });
+
+    it('the key of a show its creator ended is not opened again', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id);
+      await goesActive(s);
+      expect((await post(c.userId, `/streams/${s.id}/end`)).status).toBe(200);
+      await give(c.userId);
+      expect(out.on).toEqual([]);
+    });
+
+    it('a dropped live may come back once its recording is ready, for ten minutes', async () => {
+      const c = await newCreator();
+      const s = await newShow(c.id, { status: 'LIVE', startedAt: ago(36e5) });
+      await goesIdle(s);
+      await recorded(s, 'part1');
+      expect((await show(s.id)).status).toBe('ARCHIVED');
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('LIVE');
+      expect(out.off).toEqual([]);
+      await goesIdle(s);
+      await recorded(s, 'part2');
+      await prisma.stream.update({ where: { id: s.id }, data: { endedAt: ago(11 * 6e4) } });
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('ARCHIVED');
+    });
+
+    it('coming back does not start the clock again, so one live cannot go on for ever without an answer', async () => {
+      const c = await newCreator();
+      const startedAt = ago(11 * 36e5);
+      const s = await newShow(c.id, { status: 'LIVE', startedAt });
+      for (let i = 0; i < 3; i++) { await goesIdle(s); await goesActive(s); }
+      expect(await show(s.id)).toMatchObject({ status: 'LIVE', startedAt });
+      await prisma.stream.update({ where: { id: s.id }, data: { startedAt: ago(13 * 36e5) } });
+      await goesActive(s); // still going: not cut off
+      expect((await show(s.id)).status).toBe('LIVE');
+      await goesIdle(s);
+      await goesActive(s);
+      expect((await show(s.id)).status).toBe('ENDED');
+      expect(out.off).toEqual([s.muxStreamId]);
+      const adult = await newCreator();
+      await give(adult.userId);
+      const theirs = await newShow(adult.id, { status: 'ENDED', ...aired });
+      await goesActive(theirs);
+      expect((await show(theirs.id)).startedAt!.getTime()).toBeGreaterThan(Date.now() - 6e4);
+    });
+
+    it.each(['the go-live call', 'nothing but time'])('turning 18 opens a closed key (%s)', async (how) => {
+      const c = await newCreator();
+      await give(c.userId, TEEN);
+      const s = await newShow(c.id);
+      await goesActive(s);
+      await openAllowedShows();
+      expect(out.on).not.toContain(s.muxStreamId);
+      await prisma.ageCheck.update({ where: { userId: c.userId }, data: { birthDate: new Date('1990-05-01') } });
+      if (how === 'the go-live call') expect((await post(c.userId, `/streams/${s.id}/live`)).status).toBe(200);
+      else await openAllowedShows();
+      expect(out.on).toEqual([s.muxStreamId]);
+      expect(await prisma.heldShow.count({ where: { userId: c.userId, closed: true } })).toBe(0);
+    });
+
+    it('a weekly show ended by a mistaken answer gets its next date, and its people, when an owner corrects it', async () => {
+      const c = await newCreator();
+      const [owner, fan] = [await newUser('ADMIN'), await newUser()];
+      const weekly = { recurrenceRule: 'weekly', scheduledFor: ago(36e5) };
+      const old = await newShow(c.id, { title: 'Given up', status: 'ENDED', ...aired, ...weekly }); // before the answer: stays over
+      const s = await newShow(c.id, { title: 'Thursdays', status: 'LIVE', startedAt: new Date(), ...weekly });
+      await prisma.streamRsvp.create({ data: { streamId: s.id, userId: fan } });
+      await give(c.userId, TEEN);
+      await settle();
+      const next = () => prisma.stream.findMany({ where: { creatorId: c.id, status: 'SCHEDULED' } });
+      expect(await next()).toEqual([]);
+      for (let i = 0; i < 2; i++) expect((await req('PUT', owner, `/admin/users/${c.userId}/birth-date`, ADULT)).body).toEqual({ ageStatus: 'adult' });
+      const shows = await next();
+      expect(shows).toMatchObject([{ title: 'Thursdays' }]);
+      expect(await prisma.streamRsvp.count({ where: { streamId: shows[0].id, userId: fan } })).toBe(1);
+      expect((await show(old.id)).status).toBe('ENDED');
     });
 
     it('saying under 18 while live ends the live', async () => {

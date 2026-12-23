@@ -220,16 +220,6 @@ export default function AdminUsers() {
                           <span>{u._count.posts} posts</span>
                           <span>{u._count.chatMessages} msgs</span>
                         </div>
-                        {u.ageStatus && (
-                          <p className="mt-1 text-[11px] text-decorative">
-                            <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{AGE[u.ageStatus]}</span>
-                            {u.ageStatus !== 'not_given' && (
-                              <button type="button" onClick={() => setCorrecting(u)} className="ml-3 min-h-[44px] text-left text-tertiary underline underline-offset-2">
-                                Correct birth date
-                              </button>
-                            )}
-                          </p>
-                        )}
                         {u.liveStreamId && (
                           <Link
                             href={`/stream/${u.liveStreamId}`}
@@ -282,6 +272,16 @@ export default function AdminUsers() {
                         </div>
                       )}
                     </div>
+                    {u.ageStatus && (
+                      <p className="mt-1 pl-[60px] text-[11px] text-decorative">
+                        <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{AGE[u.ageStatus]}</span>
+                        {u.ageStatus !== 'not_given' && (
+                          <button type="button" onClick={() => setCorrecting(u)} className="ml-3 min-h-[44px] text-left text-tertiary underline underline-offset-2">
+                            Correct birth date
+                          </button>
+                        )}
+                      </p>
+                    )}
                   </motion.div>
                 );
               })}

@@ -15,6 +15,8 @@ CREATE TABLE "AgeCheck" (
 CREATE TABLE "HeldShow" (
     "streamId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
+    "closed" BOOLEAN NOT NULL DEFAULT true,
+    "assetIds" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "HeldShow_pkey" PRIMARY KEY ("streamId")

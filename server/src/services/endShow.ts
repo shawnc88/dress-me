@@ -23,6 +23,7 @@ export async function stopOutput(show: Output): Promise<void> {
 
 export async function endShow(show: Output & Pick<Stream, 'creatorId'>): Promise<Stream> {
   await stopOutput(show);
+  await prisma.heldShow.updateMany({ where: { streamId: show.id }, data: { closed: false } }); // over: its key is not opened again
   const stream = await prisma.stream.update({
     where: { id: show.id },
     data: { status: 'ENDED', endedAt: new Date() },

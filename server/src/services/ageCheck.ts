@@ -48,7 +48,9 @@ export async function assertMayBeOnAir(
   const status = await ageStatus(userId, db);
   if (status === 'adult' || (status === 'not_given' && already)) return;
   if (status === 'not_given') {
-    throw new AppError(403, `Before you go ${where}, we need your birth date. Close the app, open it again, then try again.`)
+    // Shown as it is by an app from before the form existed. The form may be a few minutes away.
+    // Short: it has to fit above the buttons on a small phone.
+    throw new AppError(403, "We need your birth date first. Can't add it here? Close the app and open it again in a few minutes.")
       .withCode('BIRTH_DATE_NEEDED');
   }
   throw new AppError(403, `You need to be 18 or over to go ${where}. If your birth date is wrong, write to ${SUPPORT_EMAIL}.`)

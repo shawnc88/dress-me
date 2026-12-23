@@ -8,6 +8,7 @@ import { egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, start
 import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { assertMayBeOnAir } from '../services/ageCheck';
+import { openShows } from '../services/birthDate';
 import { endShow } from '../services/endShow';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
@@ -506,6 +507,8 @@ streamRouter.post(
 
       // Asked again after the first answer was lost: it is on air, leave it there.
       if (existing.status === 'LIVE') return res.json({ stream: existing });
+
+      await openShows(req.user!.userId); // its key may still be closed from before they were 18
 
       const sid = req.params.id;
       // A booked show can be renamed as it starts.

@@ -60,6 +60,7 @@ import { recoverOpenPools } from './services/pools';
 import { sendPlaybookReminders, notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
+import { openAllowedShows } from './services/birthDate';
 import { sweepViewerCounts } from './services/presence';
 import { sweepGuests } from './services/suite/guests';
 import rateLimit from 'express-rate-limit';
@@ -304,6 +305,7 @@ httpServer.listen(env.PORT, () => {
     notifyShowsStartingSoon().catch(() => {});
     // Missed weekly shows roll themselves forward, RSVPs intact
     bumpMissedRecurringShows().catch(() => {});
+    openAllowedShows().catch(() => {});
   }, 5 * 60 * 1000);
 
   // People who close the app without leaving drop out of the viewer counts.

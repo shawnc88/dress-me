@@ -5,6 +5,13 @@ export function ageStepFor(code: unknown): AgeStep | null {
   return code === 'BIRTH_DATE_NEEDED' ? 'ask' : code === 'UNDER_18' ? 'under' : null;
 }
 
+/** What the server says about someone. The date itself never comes back. */
+export type AgeStatus = 'not_given' | 'adult' | 'under_18';
+
+export function ageStepForStatus(status: AgeStatus): AgeStep | null {
+  return status === 'not_given' ? 'ask' : status === 'under_18' ? 'under' : null;
+}
+
 export interface BirthDate { year: number; month: number; day: number }
 
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

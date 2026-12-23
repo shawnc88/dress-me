@@ -1631,11 +1631,13 @@ model AgeCheck {
   correctedAt   DateTime?
 }
 
-// A show whose picture was turned away by the age check. Mux refuses its
-// stream key until the creator may be on air; then it is opened again.
+// A show whose picture was turned away by the age check. Kept afterwards, so a
+// recording that is ready late is still known not to be part of the show.
 model HeldShow {
   streamId  String   @id
   userId    String
+  closed    Boolean  @default(true) // Mux refuses its stream key until the creator may be on air
+  assetIds  String[] @default([]) // Mux recordings of what was turned away
   createdAt DateTime @default(now())
 
   @@index([userId])

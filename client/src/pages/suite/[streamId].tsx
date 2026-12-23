@@ -82,8 +82,10 @@ export default function SuitePage() {
         holding.current = true;
         setPass({ token: join.token, wsUrl: join.wsUrl, host: stream.creator.user });
       } catch (err: any) {
-        if (live) setAge(ageStepFor(err?.code));
-        if (live) setProblem({ title: "Couldn't join", detail: err?.statusCode ? err.message : 'Check your connection and try again.' });
+        if (!live) return;
+        const step = ageStepFor(err?.code);
+        setAge(step);
+        setProblem({ title: "Couldn't join", detail: step === 'ask' ? 'We need your birth date before you go on camera. Tap Try again to add it.' : err?.statusCode ? err.message : 'Check your connection and try again.' });
       }
     })();
     return () => { live = false; };

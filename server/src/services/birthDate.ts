@@ -2,10 +2,11 @@ import { prisma } from '../utils/prisma';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPossibleBirthDate, isTimeZone, todayIn, type CalendarDate } from '../utils/age';
-import { ageStatus, type AgeStatus } from './ageCheck';
+import { ageStatus, ageStatuses, type AgeStatus } from './ageCheck';
 import { alertOwners } from './ownerAlerts';
 import { endShow, stopOutput } from './endShow';
 import { createNotification } from './notifications';
+import { rollRecurringShow } from './recurrence';
 import { removeGuest } from './suite/guests';
 import { enableMuxStream, isMuxConfigured } from './streaming/mux';
 
@@ -59,9 +60,10 @@ export async function giveBirthDate(userId: string, date: CalendarDate, zone?: s
 export async function correctBirthDate(userId: string, date: CalendarDate, ownerId: string): Promise<AgeStatus> {
   const [user, row] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { deletedAt: true } }),
-    prisma.ageCheck.findUnique({ where: { userId }, select: { timeZone: true } }),
+    prisma.ageCheck.findUnique({ where: { userId }, select: { timeZone: true, createdAt: true } }),
   ]);
   if (!user || user.deletedAt) throw new AppError(404, 'User not found');
+  const before = await ageStatus(userId);
   const data = { birthDate: checked(date, row?.timeZone ?? null), correctedById: ownerId, correctedAt: new Date() };
   await prisma.ageCheck
     .upsert({ where: { userId }, create: { userId, ...data }, update: data })
@@ -69,7 +71,18 @@ export async function correctBirthDate(userId: string, date: CalendarDate, owner
   const status = await ageStatus(userId);
   logger.info(`Birth date of ${userId} corrected by owner ${ownerId}`);
   await apply(userId, status);
+  if (row && before === 'under_18' && status === 'adult') await rollSkippedShows(userId, row.createdAt);
   return status;
+}
+
+/** Weekly shows that ended while their creator counted as under 18 got no next date. Give them one now. */
+async function rollSkippedShows(userId: string, since: Date): Promise<void> {
+  const ended = await prisma.stream.findMany({
+    where: { creator: { userId }, recurrenceRule: 'weekly', status: { in: ['ENDED', 'ARCHIVED'] }, endedAt: { gte: since } },
+    select: { id: true },
+    orderBy: { endedAt: 'desc' },
+  });
+  for (const { id } of ended) await rollRecurringShow(id); // one at a time: it skips a show that already has a next date
 }
 
 async function apply(userId: string, status: AgeStatus): Promise<void> {
@@ -86,16 +99,23 @@ async function apply(userId: string, status: AgeStatus): Promise<void> {
  */
 export async function openShows(userId: string): Promise<void> {
   if (!isMuxConfigured()) return;
-  const held = await prisma.heldShow.findMany({ where: { userId }, select: { streamId: true } });
+  const held = await prisma.heldShow.findMany({ where: { userId, closed: true }, select: { streamId: true } });
   for (const { streamId } of held) {
     try {
-      const show = await prisma.stream.findFirst({ where: { id: streamId, status: 'SCHEDULED' }, select: { muxStreamId: true } });
+      const show = await prisma.stream.findUnique({ where: { id: streamId }, select: { muxStreamId: true } });
       if (show?.muxStreamId) await enableMuxStream(show.muxStreamId);
-      await prisma.heldShow.deleteMany({ where: { streamId } });
+      await prisma.heldShow.updateMany({ where: { streamId }, data: { closed: false } });
     } catch (err: any) {
       logger.error(`Stream ${streamId}: Mux not turned back on: ${err?.message || err}`);
     }
   }
+}
+
+/** Every few minutes: people who turned 18, and keys Mux would not open the first time. */
+export async function openAllowedShows(): Promise<void> {
+  const held = await prisma.heldShow.findMany({ where: { closed: true }, distinct: ['userId'], select: { userId: true } });
+  const ages = await ageStatuses(held.map((h) => h.userId));
+  for (const { userId } of held) if (ages.get(userId) === 'adult') await openShows(userId);
 }
 
 async function takeOffAir(userId: string): Promise<void> {
@@ -117,42 +137,61 @@ async function takeOffAir(userId: string): Promise<void> {
 type Held = Parameters<typeof stopOutput>[0];
 
 /** Stop what is going out but keep the show booked. */
-async function hold(show: Held, userId: string): Promise<void> {
-  await prisma.heldShow.createMany({ data: [{ streamId: show.id, userId }], skipDuplicates: true });
+async function hold(show: Held, userId: string, assetId?: string): Promise<void> {
+  await prisma.heldShow.upsert({
+    where: { streamId: show.id },
+    create: { streamId: show.id, userId, assetIds: assetId ? [assetId] : [] },
+    update: { closed: true, ...(assetId ? { assetIds: { push: assetId } } : {}) },
+  });
   await stopOutput(show);
   await prisma.stream.update({ where: { id: show.id }, data: { livekitEgressId: null } });
 }
 
 /** An interrupted live may come back this long after it dropped. */
 const DROPPED_MS = 10 * 60 * 1000;
+/** No live runs longer than this: after it, coming back is a new start. */
+const LONGEST_SHOW_MS = 12 * 60 * 60 * 1000;
 
 /**
- * A picture has reached Mux. True when its creator may not be on air: it has
- * been turned away and must not be marked live. Streaming software only needs
- * a stream key, so this is the one check every way in has to pass.
+ * A picture has reached Mux. May its creator be on air?
+ *   start  yes
+ *   same   yes, as the same live as before: its start time stays, so it can't be stretched for ever
+ *   away   no: it has been turned away and must not be marked live
+ * Streaming software only needs a stream key, so this is the one check every way in has to pass.
  */
-export async function turnedAway(muxStreamId: string): Promise<boolean> {
+export async function admitShow(muxStreamId: string, assetId?: string): Promise<'start' | 'same' | 'away'> {
   const show = await prisma.stream.findFirst({ where: { muxStreamId }, include: { creator: { select: { userId: true } } } });
-  if (!show) return false;
+  if (!show) return 'start';
   const { userId } = show.creator;
   const status = await ageStatus(userId);
-  if (status === 'adult') return false;
+  if (status === 'adult') return 'start';
   // A live from before this check existed carries on, dropped connection included.
-  const dropped = show.status === 'ENDED' && !!show.startedAt && !!show.endedAt && Date.now() - show.endedAt.getTime() < DROPPED_MS;
-  if (status === 'not_given' && (show.status === 'LIVE' || dropped)) return false;
+  // It is ARCHIVED instead of ENDED once its recording is ready.
+  const dropped = ['ENDED', 'ARCHIVED'].includes(show.status) && !!show.startedAt && !!show.endedAt
+    && Date.now() - show.endedAt.getTime() < DROPPED_MS && Date.now() - show.startedAt.getTime() < LONGEST_SHOW_MS;
+  if (status === 'not_given' && (show.status === 'LIVE' || dropped)) return show.startedAt ? 'same' : 'start';
 
   logger.info(`Stream ${show.id}: turned away, age check is ${status}`);
   if (show.status === 'LIVE') await endShow(show);
-  else await hold(show, userId);
+  else await hold(show, userId, assetId);
   if (status === 'not_given') {
     await createNotification({
       userId,
       type: 'age_needed',
       title: "Your show didn't start",
-      body: 'We need your birth date first. Tap to add it, then start again.',
+      body: 'Tap to add your birth date, then start again. If nothing opens, reopen the app soon.',
       data: { url: '/dashboard/go-live?birthday=1' },
       url: '/dashboard/go-live?birthday=1',
     }).catch(() => {});
   }
-  return true;
+  return 'away';
+}
+
+/** True when a recording is the few seconds before a show was turned away, not the show. */
+export async function wasTurnedAway(muxStreamId: string, assetId: string): Promise<boolean> {
+  const show = await prisma.stream.findFirst({ where: { muxStreamId }, select: { id: true } });
+  const held = show && (await prisma.heldShow.findUnique({ where: { streamId: show.id } }));
+  if (!held) return false;
+  // Mux names the recording as the picture arrives. If it didn't, nothing is published while the key is closed.
+  return held.assetIds.length ? held.assetIds.includes(assetId) : held.closed;
 }

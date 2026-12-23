@@ -12,7 +12,7 @@ import { Stage } from '@/components/stage/Stage';
 import { DevicePreview, type PreviewChecks, type PreviewProblem } from '@/components/video/DevicePreview';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import { goBack } from '@/lib/back';
-import { ageStepFor, type AgeStep } from '@/lib/birthDate';
+import { ageStepFor, ageStepForStatus, type AgeStatus, type AgeStep } from '@/lib/birthDate';
 import { toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
 import { haptic } from '@/utils/native';
@@ -41,9 +41,17 @@ export default function GoLive() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState('');
   const [age, setAge] = useState<AgeStep | null>(null);
-  // From the notification that a show in streaming software was turned away.
+  const startAfterAge = useRef(false); // Go live was tapped and refused, so carry on with it after the answer
+  // From the notification that a show in streaming software was turned away. The question
+  // comes off the address at once, and is not put to someone who has answered.
   const fromNotice = router.query.birthday === '1';
-  useEffect(() => { if (fromNotice) setAge('ask'); }, [fromNotice]);
+  useEffect(() => {
+    if (!fromNotice) return;
+    const { birthday, ...query } = router.query;
+    router.replace({ pathname: router.pathname, query }, undefined, { shallow: true });
+    const ask = (step: AgeStep | null) => { startAfterAge.current = false; setAge(step); };
+    apiFetch<{ status: AgeStatus }>('/api/age').then(({ status }) => ask(ageStepForStatus(status))).catch(() => ask('ask'));
+  }, [fromNotice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [title, setTitle] = useState('');
   const [options, setOptions] = useState<ShowOptions>({ category: '', description: '' });
@@ -135,7 +143,7 @@ export default function GoLive() {
   /** True when a refusal is about age: the sheet explains it instead of the error line. */
   function askedForAge(data: any): boolean {
     const step = ageStepFor(data?.error?.code);
-    if (step) setAge(step);
+    if (step) { startAfterAge.current = true; setAge(step); }
     return !!step;
   }
 
@@ -396,7 +404,7 @@ export default function GoLive() {
 
   const afterAge = () => {
     setAge(null);
-    if (!fromNotice || title.trim()) goLive();
+    if (startAfterAge.current) goLive();
   };
 
   // ── On camera: nothing else on the screen, tab bar included ──
