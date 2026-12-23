@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { GiftShow, type ShowHandle } from '@/components/spectacle/GiftShow';
+import { AWAY, GiftShow, type ShowHandle } from '@/components/spectacle/GiftShow';
 import { thumbUrl } from '@/components/live-effects/glb/manifest';
 import { GIFTS } from '@/lib/liveEffects/catalog';
 import { firstName } from '@/lib/shows';
@@ -51,10 +51,10 @@ export function GiftMoment({ streamId, hostName = '', isHost = false, strip = fa
         who: d.pool ? `club ${giver}` : d.senderUsername || giver, avatar: d.pool ? null : d.senderAvatar, you: !d.pool && !!me?.username && me.username === d.senderUsername,
       };
       if (!document.hidden) show.current?.push(g);
-      else if (g.total >= BIG) missed = [...missed.slice(-9), { at: Date.now(), g }];
+      else if (g.total >= BIG) missed = [...missed.slice(-49), { at: Date.now(), g }];
     };
-    // Back in the app: the big ones of the last 20 seconds still play. The chat has the rest.
-    const back = () => { if (document.hidden) return; const m = missed; missed = []; m.filter((x) => Date.now() - x.at < 20_000).forEach((x) => show.current?.push(x.g)); };
+    // Back in the app: the big ones of the last minute still play. The chat has the rest.
+    const back = () => { if (document.hidden) return; const m = missed; missed = []; m.filter((x) => Date.now() - x.at < AWAY).forEach((x) => show.current?.push(x.g)); };
     socket.on('gift-received', onGift);
     document.addEventListener('visibilitychange', back);
     return () => { socket.off('gift-received', onGift); document.removeEventListener('visibilitychange', back); };

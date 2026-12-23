@@ -2,7 +2,7 @@ import dynamic from 'next/dynamic';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { CANVAS_IDLE, FLAT_TILT_MAX } from '@/lib/touch/constants';
 import { run } from '@/lib/touch/frameLoop';
-import { drag as turnTo, facing, goHome, grab as take, kick, letGo as release, slerp, step, still, turnBy, type Quat } from '@/lib/touch/spin';
+import { drag as turnTo, facing, goHome, grab as take, kick, letGo as release, mul, slerp, step, still, turnBy, type Quat } from '@/lib/touch/spin';
 import { useTouchDrag } from '@/lib/touch/useTouchDrag';
 import { useReducedMotionSafe } from '@/lib/touch/useReducedMotionSafe';
 import { MODELLESS, loadManifest, thumbUrl } from '@/components/live-effects/glb/manifest';
@@ -93,14 +93,23 @@ const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function G
   const idle = useRef<ReturnType<typeof setTimeout>>();
   const wish = useRef(0); // a drop cancels a wake that is still waiting for the manifest
   const now = useRef({ moves, hold, rank, held: false }); Object.assign(now.current, { moves, hold, rank });
-  const flat = MODELLESS.has(giftId) || broken;
+  const flat = MODELLESS.has(giftId) || broken, wheel = MODELLESS.has(giftId);
+  /** Fireworks is round and has no back: it spins on its face like a pinwheel. Degrees so far, and the last angle seen. */
+  const roll = useRef({ deg: 0, q: [0, 0, 0, 1] as Quat });
 
   const paint = useCallback(() => {
     const q = spin.current.q, l = leanOf(q);
     view.current = blend.current >= 1 ? q : slerp(turnBy([0, 0, 0, 1], l.pitch, l.yaw), q, blend.current);
     draw.current?.();
-    if (img.current) img.current.style.transform = `perspective(600px) rotateX(${-l.pitch}deg) rotateY(${l.yaw}deg)`;
-  }, []);
+    const w = roll.current;
+    if (wheel) { // side to side and up and down both turn it; left alone it finds its way upright again
+      const d = mul(q, [-w.q[0], -w.q[1], -w.q[2], w.q[3]]), s = d[3] < 0 ? -1 : 1, m = spin.current.mode;
+      w.deg += (2 * s * (d[0] + d[1]) * 180) / Math.PI;
+      if (m === 'home' || m === 'sway' || m === 'still') w.deg -= (((w.deg % 360) + 540) % 360 - 180) * 0.05;
+    }
+    w.q = q;
+    if (img.current) img.current.style.transform = `perspective(600px) rotateX(${-l.pitch}deg) rotateY(${l.yaw}deg)${wheel ? ` rotateZ(${w.deg}deg)` : ''}`;
+  }, [wheel]);
   const show = useCallback((on: boolean) => { swap.current = ''; readyNow.current = on; setReady(on); if (!on) blend.current = 0; }, []);
 
   const me = useRef<Claim>();
@@ -160,12 +169,12 @@ const GiftTurntable = forwardRef<TurntableHandle, GiftTurntableProps>(function G
   useEffect(() => { if (stageBusy) drop(); }, [stageBusy, drop]);
   useEffect(() => { const c = me.current!; setBroken(false); return () => { drop(); waiting.delete(c); }; }, [giftId, drop]);
   useEffect(() => () => stop.current(), []);
-  // Picked, or flying in: it moves from the first frame, and the model follows when it can.
+  // Picked, or flying in: it moves from the first frame. Setting up 3D can cost a few frames, so never in mid-flight.
   useEffect(() => {
     if (!moves) return;
     loop();
-    if (!stayFlat) { wakeRef.current(); countIdle(); }
-  }, [moves, stayFlat, giftId, loop, countIdle]);
+    if (!stayFlat && !hold) { wakeRef.current(); countIdle(); }
+  }, [moves, stayFlat, hold, giftId, loop, countIdle]);
   useEffect(() => {
     if (!box.current) return;
     let away = false;

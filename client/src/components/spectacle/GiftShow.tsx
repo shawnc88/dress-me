@@ -33,6 +33,8 @@ export interface GiftShowProps {
   /** For the test page. */
   onFrame?: (ms: number, level: number) => void;
 }
+/** Longer away than this and a celebration is old news; the chat has it. */
+export const AWAY = 60_000;
 interface View { acts: (Pick<Act, 'key' | 'gift' | 'count' | 'big'> & { size: number; landed: boolean })[]; banner: Act | null }
 
 /**
@@ -47,7 +49,7 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
   const [size, setSize] = useState({ W: 390, E: 528, right: 0 });
   const [quality] = useState(() => new Quality());
   const p = useRef({ originFor, onActive, solo, still, strip, onFrame }); p.current = { originFor, onActive, solo, still, strip, onFrame };
-  const g = useRef({ now: 1000, last: 0, E: 0, from: 0, to: 0, moved: 0, box: null as Box | null, director: new Director(), counts: new Counts(), river: new River(), plans: new Map<number, Plan>(), heroes: new Map<number, HeroHandle>(), landed: new Set<number>(), walls: [] as Rect[], walled: 0, stop: () => {}, off: undefined as ReturnType<typeof setTimeout> | undefined, big: false, dirty: true });
+  const g = useRef({ now: 1000, last: 0, E: 0, from: 0, to: 0, moved: 0, box: null as Box | null, director: new Director(), parked: { at: 0, gifts: [] as ShowGift[] }, counts: new Counts(), river: new River(), plans: new Map<number, Plan>(), heroes: new Map<number, HeroHandle>(), landed: new Set<number>(), walls: [] as Rect[], walled: 0, stop: () => {}, off: undefined as ReturnType<typeof setTimeout> | undefined, big: false, dirty: true });
 
   const measure = useCallback(() => {
     const s = g.current, el = root.current;
@@ -79,7 +81,7 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
     for (const a of s.director.acts) {
       if (s.plans.has(a.key)) continue;
       look();
-      const so = p.current.solo, l = lookOf(a.gift.type), x = p.current.originFor?.(a.gift.who) ?? 42, grow = more(a.count).size, id = a.gift.type;
+      const so = p.current.solo, l = lookOf(a.gift.type), x = p.current.originFor?.(a.gift.who) ?? 42, id = a.gift.type, grow = more(a.count).size * (id === 'fireworks' && !so ? 0.72 : 1); // the shells are the show
       const kind = so ? (id === 'outfit' ? 'drop' : 'solo') : a.big ? 'big' : id === 'heart' ? 'lead' : id === 'outfit' ? 'drop' : 'small';
       const sill = so || p.current.strip ? 0 : kind === 'big' ? 40 : 8; // the banner is on the picture: stand on it, not behind it
       const o = { x: so ? b.W / 2 : x, up: l.up, raise: sill, grow, stay: !!so?.stay || p.current.still, ...(so ? { at: { x: b.W / 2, y: so.y }, size: so.size } : {}) };
@@ -159,6 +161,7 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
     if (s.box) sync();
     setRows({ rows: [], extra: 0 });
   }, [sync]);
+  g.current.director.stay = !!solo?.stay;
   useImperativeHandle(ref, () => ({ push, clear }), [push, clear]);
 
   const alone = !!solo;
@@ -166,11 +169,18 @@ export const GiftShow = forwardRef<ShowHandle, GiftShowProps>(function GiftShow(
   useEffect(() => {
     const cap = detectCapability(), mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
     if (cap !== 'glb' || (mem !== undefined && mem < 4)) quality.at = Math.max(quality.at, 1);
-    const hide = () => { if (document.hidden) clear(); };
-    document.addEventListener('visibilitychange', hide);
     const s = g.current;
+    // Hidden: stop at once and free everything, but keep the big gifts nobody has seen yet. Back within a minute, they play.
+    const hide = () => {
+      if (document.hidden) { s.parked = { at: Date.now(), gifts: [...s.parked.gifts, ...s.director.park(s.now)] }; clear(); return; }
+      const { at, gifts } = s.parked;
+      s.parked = { at: 0, gifts: [] };
+      if (!gifts.length || (!p.current.solo && Date.now() - at > AWAY)) return;
+      measure(); s.director.resume(gifts, s.now); s.dirty = true; go();
+    };
+    document.addEventListener('visibilitychange', hide);
     return () => { document.removeEventListener('visibilitychange', hide); s.stop(); clearTimeout(s.off); s.director.clear(); s.river.clear(); s.counts.clear(); freeSprites(); if (s.big) p.current.onActive?.(false); s.big = false; };
-  }, [clear, quality]);
+  }, [clear, quality, measure, go]);
   useEffect(() => {
     if (!edge.current) return;
     const ro = new ResizeObserver(() => { measure(); look(); });

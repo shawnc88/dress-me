@@ -18,7 +18,7 @@ const cutOne = (t: string) => `${Array.from(t.replace(/…$/, '')).slice(0, -1).
 
 /** One line: who gave what to whom. A long name is cut, the gift never is. */
 export function GiftBanner({ type, count, giver, host, names, big, width, x, shape, still, onClose }: BannerProps) {
-  const l = lookOf(type), em = big ? 0.37 : 0.46, least = type === 'diamond' ? 24 : big ? 24 : 19, most = big ? 44 : 22, room = width - 34;
+  const l = lookOf(type), em = big ? 0.4 : 0.46, least = type === 'diamond' ? 24 : big ? 24 : 19, most = big ? 44 : 22, room = width - 34;
   const { parts, size } = useMemo(() => {
     const p = say(type, count, giver, host);
     while (wide(sentence(p), em) * least > room && p.giver.length > 4) p.giver = cutOne(p.giver);
@@ -39,7 +39,7 @@ export function GiftBanner({ type, count, giver, host, names, big, width, x, sha
         {type === 'diamond' && <span aria-hidden className={still ? '' : 'show-bands'} style={{ position: 'absolute', left: 0, right: 0, top: up, height: 3, backgroundImage: `linear-gradient(90deg, ${[...BANDS, BANDS[0]].join(',')})`, backgroundSize: '50% 100%' }} />}
         {!still && <span aria-hidden className={`show-sweep ${type === 'spotlight' ? 'show-late' : ''}`} style={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: 130, background: `linear-gradient(100deg, transparent, rgba(255,255,255,${bright ? 0.34 : 0.75}), transparent)` }} />}
         <span aria-hidden className={`relative flex h-full flex-col justify-center ${type === 'spotlight' && !still ? 'show-lit' : ''}`}>
-          <span className={`${big ? 't-moment' : 't-h2'} block whitespace-nowrap`} style={{ fontSize: size, lineHeight: 1.02 }}>{sentence(parts)}</span>
+          <span className={`${big ? 't-moment' : 't-h2'} block whitespace-nowrap`} style={{ fontSize: size, lineHeight: 1.02, ...(big ? { letterSpacing: '.012em', wordSpacing: '.04em' } : {}) }}>{sentence(parts)}</span>
           {extra && <span className="block truncate text-[14px] font-semibold leading-[18px]">{extra}</span>}
         </span>
       </motion.button>

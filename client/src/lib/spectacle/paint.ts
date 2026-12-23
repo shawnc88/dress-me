@@ -35,7 +35,7 @@ export function paint(c: CanvasRenderingContext2D, b: Box, scenes: Scene[], rive
   const n = shares(scenes.map((s) => ({ type: s.act.gift.type, count: s.act.count, waves: s.act.waves.length })), Math.min(river.size, river.room), level.pieces);
   let clear = 0;
   scenes.forEach((s, i) => {
-    const { act, plan, pos } = s, id = act.gift.type, look = lookOf(id), fx = FX[id], end = act.end - act.start, t = still ? Math.min(end * 0.42, 2000) : now - act.start, real = now - act.start;
+    const { act, plan, pos } = s, id = act.gift.type, look = lookOf(id), fx = FX[id], end = act.end - act.start, t = still ? Math.min(look.ms * 0.42, 2000) : now - act.start, real = now - act.start;
     let a = act.cut === null ? 1 : 1 - ease(span(now, act.cut, act.cut + (act.big ? 240 : 180)));
     if (still) a = Math.min(1, real / 120) * (1 - span(real, end - 300, end));
     const dim = (act.gift.total >= BIG || id === 'spotlight') && !b.solo ? a * ease(real / 260) * (1 - ease(span(real, end - 900, end - 200))) : 0;

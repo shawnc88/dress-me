@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { describe, expect, it } from 'vitest';
-import { Counts, Director, type ShowGift } from '../../client/src/lib/spectacle/director';
+import { bigLeast, Counts, Director, type ShowGift } from '../../client/src/lib/spectacle/director';
 import { LOOKS, MAX_PIECES, piecesOf, say, sentence } from '../../client/src/lib/spectacle/looks';
 import { clearLift, current, heroPos, inFace, leaveMs, makeBox, planHero } from '../../client/src/lib/spectacle/path';
 import { apart, drag, facing, grab, letGo, step, still, type Spin } from '../../client/src/lib/touch/spin';
@@ -18,14 +18,41 @@ describe('what plays when', () => {
     d.push(gift('diamond', 'nia'), 3004);
     expect(d.current).toMatchObject({ big: true, start: 3004, gift: { type: 'diamond' } });
   });
-  it('ten different big gifts all play, none dropped, dearest first, 1.6 s each', () => {
+  it('ten different big gifts all play, none dropped, dearest first, the last within ten seconds', () => {
     const d = new Director(), seen: { who: string; total: number; at: number }[] = [];
     for (let i = 0; i < 10; i++) d.push(gift('crown', `p${i}`, 1, 300 + ((i * 7) % 10) * 50), 0);
     runTo(d, 0, 40_000, (t) => { const c = d.current; if (c && !seen.some((s) => s.who === c.gift.who)) seen.push({ who: c.gift.who, total: c.gift.total, at: t }); });
     expect(seen).toHaveLength(10);
     const rest = seen.slice(1).map((s) => s.total);
     expect(rest).toEqual([...rest].sort((a, b) => b - a));
-    seen.slice(1).forEach((s, i) => { expect(s.at - seen[i].at).toBeGreaterThanOrEqual(1584); expect(s.at - seen[i].at).toBeLessThan(1650); });
+    seen.slice(1).forEach((s, i) => expect(s.at - seen[i].at).toBeGreaterThanOrEqual(884));
+    expect(seen[9].at).toBeLessThan(10_000);
+    expect(bigLeast(1)).toBe(1600);
+  });
+  it('hidden with big gifts waiting: every one plays once back, the interrupted one too, none twice', () => {
+    const d = new Director(), first = ['a', 'b', 'c', 'd', 'e'].map((w) => gift('crown', w));
+    first.forEach((g) => d.push(g, 0));
+    runTo(d, 0, 200);
+    const kept = d.park(200);
+    expect(d.busy).toBe(false);
+    expect(kept.map((g) => g.who).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+    d.resume(kept, 5000);
+    d.push(gift('diamond', 'nia'), 5000);
+    expect(d.push(first[2], 5001)).toBeNull();
+    const seen: string[] = [];
+    runTo(d, 5000, 40_000, () => { const c = d.current; if (c && seen[seen.length - 1] !== c.gift.who) seen.push(c.gift.who); });
+    expect([...seen].sort()).toEqual(['a', 'b', 'c', 'd', 'e', 'nia']);
+  });
+  it('a gift already leaving when the app is hidden does not play again', () => {
+    const d = new Director();
+    d.push(gift('crown'), 0);
+    expect(d.park(d.current!.leave + 1)).toEqual([]);
+  });
+  it('a replayed gift stays until it is closed', () => {
+    const d = new Director(); d.stay = true;
+    d.push(gift('heart', 'replay', 1, 0), 0);
+    runTo(d, 0, 60_000);
+    expect(d.current!.gift.type).toBe('heart');
   });
   it('the same gift told twice plays once', () => {
     const d = new Director(), g = gift('crown');

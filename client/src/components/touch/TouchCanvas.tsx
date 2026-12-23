@@ -56,7 +56,7 @@ function Room({ look, shine, onLost }: { look: GiftPose; shine: number; onLost: 
   }, [gl, scene]);
   useEffect(() => {
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    gl.toneMappingExposure = look.exposure * (1 + 0.7 * shine);
+    gl.toneMappingExposure = look.exposure * (1 + 0.3 * shine);
     scene.environmentIntensity = look.env;
     invalidate();
   }, [gl, scene, look, shine, invalidate]);
@@ -105,7 +105,8 @@ export default function TouchCanvas(p: Props) {
     <Canvas
       frameloop="demand"
       dpr={[1, isIOS() ? 1.5 : 1.75]}
-      resize={{ scroll: false, debounce: { scroll: 0, resize: 0 } }}
+      // Its real size, not the size it happens to be drawn at: a gift flies in small, and nothing measures again.
+      resize={{ scroll: false, offsetSize: true, debounce: { scroll: 0, resize: 0 } }}
       camera={{ position: [0, 0, 3.1], fov: 24, near: 0.1, far: 10 }}
       gl={{ alpha: true, antialias: true, stencil: false }}
       style={{ background: 'transparent', pointerEvents: 'none' }}

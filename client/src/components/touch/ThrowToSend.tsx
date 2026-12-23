@@ -32,6 +32,8 @@ export interface ThrowToSendProps {
    * That Send must run through the same guard: `guardFor(recipientId)`.
    */
   bare?: boolean;
+  /** No room for words beside it: they are only read out. */
+  wordless?: boolean;
   /** Called after an unknown result so the balance can be fetched again. */
   onRefreshBalance?: () => void;
 }
@@ -52,21 +54,26 @@ export function GiftHalo({ id }: { id: string }) {
 }
 
 /** No words: soon after a gift is picked, its ghost floats up onto the picture once. Three times ever, or until a throw. */
-function ThrowCue({ id, size, on, stageRef }: { id: string; size: number; on: boolean; stageRef: RefObject<HTMLElement> }) {
+function ThrowCue({ id, size, on, stageRef, spotRef }: { id: string; size: number; on: boolean; stageRef: RefObject<HTMLElement>; spotRef: RefObject<HTMLElement> }) {
   const el = useRef<HTMLImageElement>(null), ok = useRef(on);
   ok.current = on;
   useEffect(() => {
     const t = setTimeout(() => {
-      const me = el.current, s = stageRef.current?.getBoundingClientRect(), n = cues();
-      if (!me || !s || !ok.current || n >= 3) return;
+      const me = el.current, s = stageRef.current?.getBoundingClientRect(), b = spotRef.current?.getBoundingClientRect(), n = cues();
+      if (!me?.animate || !s || !b || !ok.current || n >= 3) return;
       setCues(n + 1);
-      const up = s.bottom - 40 - (me.getBoundingClientRect().top + size / 2);
-      me.animate?.([{ transform: 'none', opacity: 0 }, { opacity: 0.45, offset: 0.25 }, { opacity: 0.4, offset: 0.7 }, { transform: `translateY(${up}px) scale(.9)`, opacity: 0 }], { duration: 900, easing: 'cubic-bezier(.3,.7,.3,1)' });
+      // Over everything, like the thrown gift itself: inside the tray it would be cut off at the tray's top.
+      const at = (x: number, y: number, k: number) => `translate3d(${x - size / 2}px,${y - size / 2}px,0) scale(${k})`;
+      const x = b.left + size / 2, y = b.top + size / 2, up = s.bottom - Math.min(110, s.height * 0.3), to = s.right - 72;
+      me.animate([
+        { transform: at(x, y, 1), opacity: 0 }, { transform: at(x, y - 10, 1.04), opacity: 0.8, offset: 0.16 },
+        { transform: at(x + (to - x) * 0.45, up - 6, 1.1), opacity: 0.8, offset: 0.62 }, { transform: at(to, up, 0.8), opacity: 0 },
+      ], { duration: 1150, easing: 'cubic-bezier(.35,.1,.25,1)' });
     }, 700);
     return () => clearTimeout(t);
-  }, [size, stageRef]);
+  }, [size, stageRef, spotRef]);
   // eslint-disable-next-line @next/next/no-img-element
-  return <img ref={el} aria-hidden src={`/gifts/thumbs/${id}.png`} alt="" width={size} height={size} className="pointer-events-none absolute inset-0 z-[88]" style={{ opacity: 0 }} />;
+  return createPortal(<img ref={el} data-testid="throw-cue" aria-hidden src={`/gifts/thumbs/${id}.png`} alt="" width={size} height={size} className="pointer-events-none fixed left-0 top-0 max-w-none object-contain" style={{ width: size, height: size, opacity: 0, zIndex: 88 }} />, portalRoot());
 }
 
 export default function ThrowToSend(p: ThrowToSendProps) {
@@ -230,14 +237,14 @@ export default function ThrowToSend(p: ThrowToSendProps) {
     <div className={p.bare ? 'relative flex w-full items-center justify-center' : 'flex flex-col items-center gap-2'}>
       <div ref={spot} className="relative" style={{ width: size, height: size }}>
         <GiftHalo id={gift.id} />
-        <ThrowCue key={gift.id} id={gift.id} size={size} on={canThrow && !flying} stageRef={stageRef} />
+        <ThrowCue key={gift.id} id={gift.id} size={size} on={canThrow && !flying} stageRef={stageRef} spotRef={spot} />
         <div ref={drag.ref} style={{ touchAction: 'none', opacity: flying ? 0 : 1, transition: flying ? 'opacity 140ms linear' : undefined, WebkitTouchCallout: 'none' }}>
           <GiftTurntable ref={table} giftId={gift.id} label={gift.label} size={size} interactive={false} sway />
         </div>
       </div>
       {p.bare ? (
         <div className="absolute inset-y-0 right-0 flex items-center" style={{ left: `calc(50% + ${size / 2 + 12}px)` }}>
-          <p aria-hidden className="text-label text-secondary">{phase === 'missed' ? steps : ''}</p>
+          <p aria-hidden className="text-label text-secondary">{phase === 'missed' && !p.wordless ? steps : ''}</p>
           <p className="sr-only" aria-live="polite">{steps}</p>
         </div>
       ) : (<>

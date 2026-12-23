@@ -25,13 +25,17 @@ export interface Act {
 /** What else to show for a gift: hearts for the river, a name with a count, a small picture going up. */
 export interface Also { hearts: number; pill: boolean; rise: boolean }
 
-const TAIL = 2300, BIG_LEAST = 1600, SMALL_LEAST = 1200, HOLD_MAX = 4000;
+/** How long a big gift has the picture to itself while others wait: less the more of them there are. */
+export const bigLeast = (waiting: number) => Math.max(900, 1800 - 200 * waiting);
+const TAIL = 2300, FOREVER = 1e12, SMALL_LEAST = 1200, HOLD_MAX = 4000;
 const same = (a: ShowGift, b: ShowGift) => a.who === b.who && a.type === b.type;
 
 export class Director {
   acts: Act[] = [];
   big: ShowGift[] = [];
   small: ShowGift[] = [];
+  /** A replay: the gift stays until it is closed. */
+  stay = false;
   private seen: string[] = [];
   private n = 0;
   private lastHeart = -1e9;
@@ -45,7 +49,7 @@ export class Director {
     const l = lookOf(gift.type), big = gift.total >= BIG, x = more(gift.count);
     const inMs = big ? 620 : 520;
     const leave = now + inMs + l.show + x.ms;
-    this.acts.push({ key: ++this.n, gift: { ...gift }, count: gift.count, big, start: now, leave, end: Math.max(now + l.ms + x.ms, leave + (big ? 600 : 0) + l.up), cut: null, waves: [], held: 0 });
+    this.acts.push({ key: ++this.n, gift: { ...gift }, count: gift.count, big, start: now, leave, end: this.stay ? FOREVER : Math.max(now + l.ms + x.ms, leave + (big ? 600 : 0) + l.up), cut: null, waves: [], held: 0 });
   }
   private cut(a: Act, now: number) { a.cut = now; a.leave = Math.min(a.leave, now); a.end = Math.min(a.end, now + 1300); }
   private join(a: Act, g: ShowGift, now: number, max: number) {
@@ -93,7 +97,7 @@ export class Director {
     const before = this.acts.length, key = this.current?.key;
     this.acts = this.acts.filter((a) => now < a.end);
     const cur = this.current;
-    if (this.big.length && (!cur || !cur.big || now - cur.start >= BIG_LEAST)) this.start(this.big.shift()!, now);
+    if (this.big.length && (!cur || !cur.big || now - cur.start >= bigLeast(this.big.length))) this.start(this.big.shift()!, now);
     else if (!this.big.length && this.small.length && (!cur || (!cur.big && now - cur.start >= SMALL_LEAST))) this.start(this.small.shift()!, now);
     return before !== this.acts.length || key !== this.current?.key;
   }
@@ -105,6 +109,18 @@ export class Director {
     return true;
   }
   clear() { this.acts = []; this.big = []; this.small = []; }
+  /** The app is being hidden: everything big that has not been seen yet, the one on screen included. Then empty. */
+  park(now: number): ShowGift[] {
+    const cur = this.current, kept = [...(cur && (this.stay || (cur.big && now < cur.leave)) ? [{ ...cur.gift, count: cur.count }] : []), ...this.big];
+    this.clear();
+    return kept;
+  }
+  /** Back again: they play from the start. They were counted when they came. */
+  resume(kept: ShowGift[], now: number) {
+    if (this.stay) { if (kept[0]) this.start(kept[0], now); return; }
+    this.big.push(...kept);
+    this.big.sort((a, b) => b.total - a.total);
+  }
 }
 
 export interface Row { key: string; giver: string; who: string; type: string; avatar?: string | null; count: number }
