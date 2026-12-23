@@ -21,7 +21,7 @@ export function mixByDate<T extends { creatorId: string; username: string; at: n
   return [...spread(items.filter((i) => !isHouseAccount(i.username))), ...spread(items.filter((i) => isHouseAccount(i.username)))];
 }
 
-/** A still from a Mux video, uncropped, so a sideways recording is shown whole. */
+/** A still from a clip, uncropped, so a sideways one is shown whole. For a recorded show use lib/recordingStill. */
 export function muxStill(playbackId: string | null | undefined, width = 720): string | null {
   return playbackId ? `https://image.mux.com/${playbackId}/thumbnail.jpg?time=2&width=${width}` : null;
 }

@@ -2,6 +2,7 @@ import Head from 'next/head';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { Layout } from '@/components/layout/Layout';
+import { PrizeInspector } from '@/components/touch';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { goSignIn } from '@/lib/signIn';
 
@@ -114,6 +115,7 @@ export default function Giveaways() {
 }
 
 function GiveawayItem({ giveaway: g, onEnter, isEntering }: { giveaway: Giveaway; onEnter: () => void; isEntering: boolean }) {
+  const [look, setLook] = useState(false);
   const ends = new Date(g.endDate).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
   const facts: [string, string][] = [
     ['Prize', `${g.prizeDetails}, worth $${(g.prizeValueUsd / 100).toFixed(0)}`],
@@ -134,9 +136,18 @@ function GiveawayItem({ giveaway: g, onEnter, isEntering }: { giveaway: Giveaway
           </div>
         ))}
       </dl>
-      <button type="button" onClick={onEnter} disabled={isEntering} aria-busy={isEntering || undefined} className="q-btn q-btn-lg q-btn-quiet mt-4 w-full">
+      <button type="button" onClick={() => setLook(true)} aria-haspopup="dialog" aria-label={`Look at the prize: ${g.title}`} className="mt-1 flex min-h-[44px] items-center text-body font-semibold text-primary active:opacity-60">Look at the prize</button>
+      <button type="button" onClick={onEnter} disabled={isEntering} aria-busy={isEntering || undefined} className="q-btn q-btn-lg q-btn-quiet mt-2 w-full">
         {isEntering ? 'Entering' : 'Enter for free'}
       </button>
+      {look && (
+        <PrizeInspector
+          open
+          onClose={() => setLook(false)}
+          item={{ kind: 'prize', title: g.title, details: g.prizeDetails, valueUsd: Math.round(g.prizeValueUsd / 100), endsAt: g.endDate }}
+          facts={[{ label: 'From', value: g.creator.user.displayName }]}
+        />
+      )}
     </section>
   );
 }

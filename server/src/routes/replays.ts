@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
 import { canWatchStream } from '../services/streamAccess';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
+import { recordingStill } from '../utils/recordingStill';
 import { threadsToCents } from '../utils/revenue';
 
 export const replayRouter = Router();
@@ -56,11 +57,8 @@ async function shelfCreatorIds(userId: string, following: boolean): Promise<stri
   return featured.map((f) => f.creatorId);
 }
 
-/** A still from the recording itself, for shows that never set a cover. */
-function stillFrom(replayUrl: string | null): string | null {
-  const id = /stream\.mux\.com\/([^./?]+)/.exec(replayUrl || '')?.[1];
-  return id ? `https://image.mux.com/${id}/thumbnail.jpg?time=2&width=480&height=854&fit_mode=crop` : null;
-}
+/** For shows that never set a cover. */
+const STILL_SIZE = 'width=480&height=854&fit_mode=crop';
 
 async function loadReplays(
   userId: string,
@@ -114,7 +112,7 @@ async function loadReplays(
       streamId: s.id,
       title: s.title,
       endedAt: s.endedAt ? s.endedAt.toISOString() : null,
-      thumbnailUrl: s.thumbnailUrl || stillFrom(s.replayUrl),
+      thumbnailUrl: s.thumbnailUrl || recordingStill(s.replayUrl, STILL_SIZE),
       creator: {
         creatorId: s.creator?.id ?? s.creatorId,
         username: s.creator?.user?.username ?? null,
@@ -174,7 +172,7 @@ replayRouter.get('/recent', optionalAuth, async (req: Request, res: Response, ne
         endedAt: s.endedAt!.toISOString(),
         seconds,
         playbackId: /stream\.mux\.com\/([^./?]+)/.exec(s.replayUrl || '')?.[1] ?? null,
-        thumbnailUrl: s.thumbnailUrl || stillFrom(s.replayUrl),
+        thumbnailUrl: s.thumbnailUrl || recordingStill(s.replayUrl, STILL_SIZE),
         creator: { creatorId: s.creatorId, ...s.creator.user },
       });
       if (replays.length >= limit) break;

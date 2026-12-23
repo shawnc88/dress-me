@@ -23,7 +23,7 @@ import { Layout } from '@/components/layout/Layout';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import PlusBadge from '@/components/plus/PlusBadge';
-import { PlusCard } from '@/components/plus/PlusCard';
+import { PlusCard, PlusInspector } from '@/components/plus/PlusCard';
 import { HaloGlyph, PinGlyph, ReplayGlyph, ComboGlyph } from '@/components/plus/PlusGlyphs';
 import { usePlus, invalidatePlus, openPlusPaywall } from '@/lib/plus';
 import { shouldUseAppleIAP } from '@/utils/platform';
@@ -51,6 +51,7 @@ function monthYear(iso: string | null): string {
 export default function PlusSettings() {
   const router = useRouter();
   const { plus, loading, data, refresh } = usePlus();
+  const [look, setLook] = useState(false);
   const useAppleIAP = shouldUseAppleIAP();
   const appleSub = data.provider === 'APPLE_IAP' || useAppleIAP;
 
@@ -243,7 +244,7 @@ export default function PlusSettings() {
               <section className="mt-8">
                 <h2 className="t-h2">This month</h2>
                 <ul className="mt-1 list-none">
-                  <Row icon={<PlusBadge size="lg" />} title="Gold badge" detail="Beside your name in every room" />
+                  <Row icon={<PlusBadge size="lg" />} title="Gold badge" detail="Beside your name in every room" onClick={() => setLook(true)} />
                   <Row
                     icon={<HaloGlyph size={24} />}
                     title="Halo"
@@ -335,8 +336,10 @@ export default function PlusSettings() {
           )}
         </div>
 
+      {look && <PlusInspector data={data} onClose={() => setLook(false)} />}
+
       {/* ─── Cancel confirm: equal weight, neither button is the "right" one ─── */}
-      <GlassBottomSheet open={confirming} onClose={() => setConfirming(false)} title="Cancel Plus?" maxHeight="88dvh">
+      <GlassBottomSheet open={confirming} onClose={() => setConfirming(false)} title="Cancel Plus?" maxHeight="88dvh" locked={working}>
         <p className="text-chat text-secondary">
           You keep everything until {endsOn || 'the end of this period'}. After that there are no monthly {CURRENCY.many}, no gold badge and no Halo.
           The {currencyAmount(dropLeft)} left from this month stay in your balance.
@@ -354,14 +357,22 @@ export default function PlusSettings() {
   );
 }
 
-function Row({ icon, title, detail }: { icon: ReactNode; title: string; detail: string }) {
-  return (
-    <li className="flex min-h-[64px] items-center gap-3 border-t border-hairline py-2.5 first:border-t-0">
+function Row({ icon, title, detail, onClick }: { icon: ReactNode; title: string; detail: string; onClick?: () => void }) {
+  const line = 'flex w-full items-center gap-3 py-2.5 text-left';
+  const body = (
+    <>
       <span className="flex w-8 shrink-0 justify-center">{icon}</span>
-      <div className="min-w-0">
+      <span className="min-w-0">
         <b className="t-name block">{title}</b>
         <span className="block text-body text-secondary">{detail}</span>
-      </div>
+      </span>
+    </>
+  );
+  return (
+    <li className="flex min-h-[64px] border-t border-hairline first:border-t-0">
+      {onClick
+        ? <button type="button" onClick={onClick} aria-haspopup="dialog" className={`${line} active:opacity-60`}>{body}</button>
+        : <div className={line}>{body}</div>}
     </li>
   );
 }

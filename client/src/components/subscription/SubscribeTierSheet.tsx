@@ -356,7 +356,7 @@ export function SubscribeTierSheet({
   // sheet, one question.
   if (switchTarget) {
     return (
-      <GlassBottomSheet open={isOpen} onClose={backFromSwitch} title="Switch your membership?" maxHeight="88dvh">
+      <GlassBottomSheet open={isOpen} onClose={backFromSwitch} title="Switch your membership?" maxHeight="88dvh" locked={switching}>
         {myMemberships.length > 1 && (
           <div role="radiogroup" aria-label="Which membership to move" className="mb-3">
             <p className="mb-1 text-body text-secondary">Which one should move?</p>
@@ -402,7 +402,7 @@ export function SubscribeTierSheet({
     && !pickFreeSlotProduct(iapStore.products, 'SUPPORTER', 'month', activeTxs.map(t => t.productId));
 
   return (
-    <GlassBottomSheet open={isOpen} onClose={onClose} title={isSubscribed ? 'Your membership' : `Join ${creatorName}`} maxHeight="90dvh">
+    <GlassBottomSheet open={isOpen} onClose={onClose} title={isSubscribed ? 'Your membership' : `Join ${creatorName}`} maxHeight="90dvh" locked={subscribing || canceling || restoring || iapStore.purchasing}>
       {!isSubscribed && <p className="mb-4 text-body text-secondary">Pick a membership. Cancel any time.</p>}
 
       {/* Every membership slot is in use (iOS): choosing here offers a switch */}

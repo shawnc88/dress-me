@@ -90,7 +90,7 @@ export function ReportSheet({ open, onClose, targetUserId, targetCreatorId, targ
   }
 
   return (
-    <GlassBottomSheet open={open} onClose={handleClose} title={submitted ? undefined : 'Report'} maxHeight="85vh">
+    <GlassBottomSheet open={open} onClose={handleClose} title={submitted ? undefined : 'Report'} locked={submitting || blocking} maxHeight="85vh">
       {submitted ? (
         <div className="py-3">
           <h2 className="t-h2 text-primary">Report sent</h2>

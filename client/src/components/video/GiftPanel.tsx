@@ -1,16 +1,20 @@
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo, type RefObject } from 'react';
 import { Check, ChevronLeft, Minus, Plus as PlusIcon, X } from 'lucide-react';
 import { BuyCoinsModal } from '@/components/payment/BuyCoinsModal';
+import { GiftTurntable, ThrowToSend } from '@/components/touch';
+import { postGift } from '@/lib/giftSend';
+import { bindPending, disarmPending, dropPending, payPending, readPending, writePending } from '@/lib/pendingGift';
+import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
 import { haptic } from '@/utils/native';
 import { track, trackPlusPromptShown } from '@/lib/analytics';
 import { GIFTS_BY_COST, getGift, type GiftDef } from '@/lib/liveEffects/catalog';
 import { approxFanUsd } from '@/lib/money';
 import { usePlus, openPlusPaywall } from '@/lib/plus';
+import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 import PlusBadge from '@/components/plus/PlusBadge';
 import { GiftArt } from '@/components/gift/GiftArt';
 import { Row } from '@/components/ui/Row';
 import { ROOM_FOOT } from '@/components/room/GiftMoment';
-import { attemptFor, attemptKey, isAnswer, settleAttempt, UNSURE } from '@/lib/giftAttempt';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { firstName } from '@/lib/shows';
 // Knows which gift pictures exist. Carries no three.js.
@@ -24,10 +28,6 @@ import { usePool, formatPoolClock, poolTimeLeft } from '@/lib/pools';
 const COMBO_WINDOW_MS = 5000;
 const LONG_PRESS_MS = 400;
 const QUANTITIES = [1, 10, 99] as const;
-
-/** A send that outran the balance. Survives the Stripe redirect / StoreKit reload. */
-const PENDING_KEY = 'bwm:pending-gift';
-const PENDING_TTL_MS = 10 * 60 * 1000;
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
@@ -47,52 +47,12 @@ const FALLBACK_PACKS: Pack[] = [
   { id: 'pack_11500', coins: 6250, priceLabel: '$49.99', usdAmount: 4999, bonusLabel: '+25%' },
 ];
 
-interface PendingSend {
-  streamId: string;
-  giftType: string;
-  quantity: number;
-  at: number;
-  /**
-   * True only when the fan tapped the fused "Add N & send" CTA. A bare 402
-   * parks the selection but never arms an automatic send — nobody's threads
-   * get spent by a page reload.
-   */
-  armed: boolean;
-}
+/** Repeats by tapping stay as quick as they were. A throw keeps the guard's longer pause. */
+const TAP_COOLDOWN_MS = 250;
+const quoteFor = (g: GiftDef, quantity: number) => ({ giftId: g.id, label: g.label, quantity, total: g.cost * quantity });
 
-function readPending(): PendingSend | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = sessionStorage.getItem(PENDING_KEY);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as PendingSend;
-    if (!p?.giftType || Date.now() - p.at > PENDING_TTL_MS) {
-      sessionStorage.removeItem(PENDING_KEY);
-      return null;
-    }
-    return p;
-  } catch {
-    return null;
-  }
-}
-
-function writePending(p: PendingSend | null) {
-  if (typeof window === 'undefined') return;
-  try {
-    if (p) sessionStorage.setItem(PENDING_KEY, JSON.stringify(p));
-    else sessionStorage.removeItem(PENDING_KEY);
-  } catch {}
-}
-
-/**
- * Does an armed send exist for this room? The room page calls this on mount so
- * a fan coming back from Stripe/StoreKit lands with the sheet already open and
- * the gift they picked already going out.
- */
-export function hasArmedGift(streamId: string): boolean {
-  const p = readPending();
-  return !!p && p.streamId === streamId && p.armed;
-}
+/** Under this height the row for turning and throwing would push gifts off the screen, so the gift turns in its own tile. */
+const TIGHT_HEIGHT = 620;
 
 interface GiftPanelProps {
   streamId: string;
@@ -104,12 +64,16 @@ interface GiftPanelProps {
   doubleImpact?: { active: boolean; label?: string | null } | null;
   /** Fill the strip under the picture: its own close button, Send pinned at the foot. Else it sits in a sheet. */
   inline?: boolean;
+  /** The picture above the tray. With it, the picked gift can be thrown onto it. */
+  stageRef?: RefObject<HTMLElement>;
+  canThrow?: boolean;
 }
 
-export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline }: GiftPanelProps) {
+export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline, stageRef, canThrow = false }: GiftPanelProps) {
+  const { guard, view } = useSendGuard(streamId);
+  const sending = !!view.pending;
   const [selected, setSelected] = useState<string | null>(null);
   const [quantity, setQuantity] = useState<number>(1);
-  const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   // The panel stays open after a send. Repeats inside a rolling window are
@@ -117,10 +81,25 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   const [combo, setCombo] = useState(0);
   const [sentAt, setSentAt] = useState(0);
   const comboTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSendRef = useRef(0);
 
   const [balance, setBalance] = useState<number | null>(null);
   const [showBuy, setShowBuy] = useState(false);
+  // Closing the coin sheet without buying calls off "Add and send".
+  const buying = useRef({ bought: false });
+  // So does closing the tray: nothing is ever sent from a tray that is not there. (React's dev mode
+  // unmounts and mounts once at the start, so wait to see that it stays gone.)
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => { here.current = false; setTimeout(() => { if (!here.current) disarmPending(); }); };
+  }, []);
+  const openBuy = (forGift = false) => {
+    if (!forGift) dropPending();
+    buying.current.bought = false;
+    setShowBuy(true);
+  };
+  const { full } = useVisibleHeight();
+  const tight = (full || window.innerHeight) < TIGHT_HEIGHT;
   const [packs, setPacks] = useState<Pack[]>(FALLBACK_PACKS);
 
   const { plus, data: plusData, plusPurchasable } = usePlus();
@@ -160,7 +139,12 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     [gifts, selected]
   );
   const lineCost = selectedGift ? selectedGift.cost * quantity : 0;
-  const short = balance !== null && selectedGift ? Math.max(0, lineCost - balance) : 0;
+  const missing = balance !== null && selectedGift ? Math.max(0, lineCost - balance) : 0;
+  // This very gift may be what the coins went on: we never got the answer. Then ask the server again, which
+  // charges nothing twice, before asking for money. Only once it says the coins are missing do they need more.
+  const [refused, setRefused] = useState('');
+  const recheck = missing > 0 && refused !== `${selected}:${quantity}` && !!guard.unanswered((q) => q.giftId === selected && q.quantity === quantity);
+  const short = recheck ? 0 : missing;
 
   /** The two smallest packs that cover the shortfall — never a menu, just a choice. */
   const coveringPacks = useMemo(() => {
@@ -250,109 +234,85 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   }
 
   /**
-   * One send path. `override` lets the resume-after-purchase flow fire a gift
-   * the panel isn't currently showing (the sheet may have been remounted).
+   * The one send. Only the guard calls it, so the button, a throw and a
+   * resumed purchase can never run two at once. It always settles, and says
+   * `failed` only when the server refused.
    */
-  const sendGift = useCallback(
-    async (override?: { giftType: string; quantity: number }) => {
-      const giftId = override?.giftType ?? selected;
-      const qty = override?.quantity ?? quantity;
-      const gift = GIFTS_BY_COST.find((g) => g.id === giftId);
-      if (!gift) return false;
+  const performSend = useCallback<OnSend>(async ({ attemptId, giftId, quantity: qty }) => {
+    const gift = GIFTS_BY_COST.find((g) => g.id === giftId);
+    if (!gift) return 'failed';
+    setError('');
+    setToast('');
+    setRefused('');
+    const token = localStorage.getItem('token');
+    if (!token) { setError('Sign in to send a gift.'); return 'failed'; }
 
-      // Just enough debounce to stop accidental double-fires
-      const now = Date.now();
-      if (now - lastSendRef.current < 250) return false;
-      lastSendRef.current = now;
+    // Parked, never armed: a reload in the middle of this brings the selection
+    // back. The guard remembers the id, so sending it again is the same gift.
+    const parked = { streamId, giftType: gift.id, quantity: qty, at: Date.now(), armed: false };
+    writePending(parked);
 
-      setSending(true);
-      setError('');
-      try {
-        const token = localStorage.getItem('token');
-        if (!token) throw new Error('Sign in to send a gift.');
+    const { result, status, data } = await postGift({ streamId, giftType: gift.id, surface: 'live', quantity: qty, attemptId }, token);
 
-        const key = attemptKey(streamId, gift.id, qty);
-        const attemptId = attemptFor(key);
-        const res = await fetch(`${API_URL}/api/threads/gift`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            streamId,
-            giftType: gift.id,
-            surface: 'live',
-            quantity: qty,
-            attemptId,
-          }),
-        });
-        if (isAnswer(res.status)) settleAttempt(key, attemptId);
+    // The line dropped or the server broke mid-send: we can't know, so the panel says what to look at.
+    if (result === 'unknown') { refreshBalance(); return result; }
 
-        if (!res.ok) {
-          const data = await res.json().catch(() => null);
-          const code = data?.code || data?.error?.code;
-
-          if (res.status === 402 || code === 'INSUFFICIENT_THREADS') {
-            // Not an error — a top-up moment. Show the ember row, keep the
-            // selection, and park the send so a purchase can resume it.
-            const bal = Number(data?.balance ?? data?.error?.balance);
-            if (Number.isFinite(bal)) setBalance(bal);
-            else await refreshBalance();
-            setSelected(gift.id);
-            setQuantity(qty);
-            writePending({ streamId, giftType: gift.id, quantity: qty, at: Date.now(), armed: false });
-            setSending(false);
-            return false;
-          }
-          if (res.status === 403 && code === 'PLUS_REQUIRED') {
-            setSending(false);
-            openPlusPaywall('halo');
-            return false;
-          }
-          if (res.status === 400 && code === 'SELF_GIFT') {
-            setSending(false);
-            setToast("You can't gift yourself");
-            return false;
-          }
-          if (!isAnswer(res.status)) { refreshBalance(); throw new Error(UNSURE); }
-          throw new Error(data?.error?.message || data?.message || "The gift didn't send. Try again.");
-        }
-
-        const ok = await res.json().catch(() => null);
-        if (ok?.balance != null) setBalance(ok.balance);
-        else refreshBalance();
-        writePending(null);
-
-        // The gift broadcast is emitted server-side from POST /api/threads/gift
-        // (threads.ts) to everyone in the room — no client socket needed here.
-
-        track('gift_sent', { streamId, giftType: gift.id, threads: gift.cost * qty, quantity: qty });
-        haptic(qty > 1 || combo >= 4 ? 'heavy' : combo >= 1 ? 'medium' : 'light');
-        setCombo((c) => c + 1);
-        setSentAt(Date.now());
-        if (comboTimerRef.current) clearTimeout(comboTimerRef.current);
-        comboTimerRef.current = setTimeout(() => setCombo(0), COMBO_WINDOW_MS);
-        // Fan-club progress moves with every send
-        refreshClub();
-        return true;
-      } catch (err: any) {
-        // The line dropped mid-send: we can't know. The same gift again carries the same attempt.
-        if (err instanceof TypeError) { setError(UNSURE); refreshBalance(); }
-        else setError(err.message || "The gift didn't send. Try again.");
-        return false;
-      } finally {
-        setSending(false);
+    if (result === 'failed') {
+      const code = data?.code || data?.error?.code;
+      if (status === 402 || code === 'INSUFFICIENT_THREADS') {
+        // Not an error — a top-up moment. Show the ember row, keep the
+        // selection, and park the send so a purchase can resume it.
+        const bal = Number(data?.balance ?? data?.error?.balance);
+        if (Number.isFinite(bal)) setBalance(bal);
+        else await refreshBalance();
+        setSelected(gift.id);
+        setQuantity(qty);
+        setRefused(`${gift.id}:${qty}`);
+        writePending(parked);
+        return result;
       }
-    },
-    [selected, quantity, streamId, combo, refreshClub, refreshBalance]
-  );
+      writePending(null);
+      if (status === 403 && code === 'PLUS_REQUIRED') openPlusPaywall('halo');
+      else if (status === 400 && code === 'SELF_GIFT') setToast("You can't gift yourself");
+      else setError(data?.error?.message || data?.message || "The gift didn't send. Try again.");
+      return result;
+    }
+
+    if (data?.balance != null) setBalance(data.balance);
+    else refreshBalance();
+    writePending(null);
+
+    // The gift broadcast is emitted server-side from POST /api/threads/gift
+    // (threads.ts) to everyone in the room — no client socket needed here.
+
+    // An earlier try had gone through after all. Nothing new was sent or charged, so never say "Sent".
+    if (data?.duplicate) {
+      setToast(`Your ${gift.label}${qty > 1 ? ` ×${qty}` : ''} had already gone through, and you paid once. Tap Send for another.`);
+      return result;
+    }
+
+    track('gift_sent', { streamId, giftType: gift.id, threads: gift.cost * qty, quantity: qty });
+    haptic(qty > 1 || combo >= 4 ? 'heavy' : combo >= 1 ? 'medium' : 'light');
+    setCombo((c) => c + 1);
+    setSentAt(Date.now());
+    if (comboTimerRef.current) clearTimeout(comboTimerRef.current);
+    comboTimerRef.current = setTimeout(() => setCombo(0), COMBO_WINDOW_MS);
+    // Fan-club progress moves with every send
+    refreshClub();
+    return result;
+  }, [streamId, combo, refreshClub, refreshBalance]);
+
+  const sendGift = () => {
+    if (selectedGift) guard.run(quoteFor(selectedGift, quantity), performSend, undefined, TAP_COOLDOWN_MS);
+  };
 
   /**
    * Resume a parked send. Threads land asynchronously (Stripe redirect, Apple
    * receipt sync), so poll the balance for 20 s before giving up — the fan
    * never has to re-pick the gift they already chose.
    */
+  const performRef = useRef(performSend);
+  performRef.current = performSend;
   const resumePending = useCallback(async () => {
     const pending = readPending();
     if (!pending || pending.streamId !== streamId) return;
@@ -361,29 +321,27 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
 
     setSelected(pending.giftType);
     setQuantity(pending.quantity);
-    // Parked, not armed: bring the selection back and let them decide.
-    if (!pending.armed) { refreshBalance(); return; }
-    const need = gift.cost * pending.quantity;
+    const quote = quoteFor(gift, pending.quantity);
+    // Parked, or the payment it waited for was never finished: bring the selection back and let them decide.
+    if (!pending.armed || !pending.paid) { disarmPending(); refreshBalance(); return; }
 
     for (let i = 0; i < 10; i++) {
       const bal = await refreshBalance();
-      // Another resume, or the fan, may have sent it while this one was waiting.
-      if (!readPending()?.armed) return;
-      if (bal != null && bal >= need) {
-        await sendGift({ giftType: pending.giftType, quantity: pending.quantity });
-        return;
-      }
+      // A purchase can report itself more than once, and each report waits here.
+      // Only the first to find it still armed may send: sending disarms it.
+      const now = readPending();
+      if (!here.current || !now?.armed || now.at !== pending.at) return;
+      if (bal != null && bal >= quote.total && guard.run(quote, performRef.current, undefined, TAP_COOLDOWN_MS)) return;
       await new Promise((r) => setTimeout(r, 2000));
     }
-  }, [streamId, refreshBalance, sendGift]);
+    // The coins never came. If they turn up later, sending is up to the fan.
+    if (readPending()?.at === pending.at) dropPending();
+  }, [streamId, refreshBalance, guard]);
 
-  // A purchase can complete three ways — a Stripe return (page reload), an IAP
-  // sync, or the modal's own callback. All three land here.
+  // Back from Stripe, or from the reload after an Apple payment. A purchase that
+  // finishes without leaving the page comes through the modal's onPurchased.
   useEffect(() => {
     resumePending();
-    const onPurchased = () => { resumePending(); };
-    window.addEventListener('bwm:purchase-completed', onPurchased);
-    return () => window.removeEventListener('bwm:purchase-completed', onPurchased);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [streamId]);
 
@@ -394,7 +352,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   useEffect(() => () => { if (comboTimerRef.current) clearTimeout(comboTimerRef.current); }, []);
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(''), 3200);
+    const t = setTimeout(() => setToast(''), Math.max(3200, toast.length * 80));
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -444,6 +402,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
       return;
     }
     haptic('light');
+    dropPending();
     setSelected(gift.id);
   }
 
@@ -454,6 +413,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
       longPressFiredRef.current = true;
       if (gift.plusOnly && !plus) { openPlusPaywall('halo'); return; }
       // Hold = repeat. The tap path still exists for anyone who can't hold.
+      dropPending();
       setSelected(gift.id);
       setQuantity(10);
       haptic('medium');
@@ -477,7 +437,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
     if (!selectedGift || !fusedPack) return;
     writePending({ streamId, giftType: selectedGift.id, quantity, at: Date.now(), armed: true });
     track('paywall_viewed', { surface: 'gift_topup', streamId, packId: fusedPack.id });
-    setShowBuy(true);
+    openBuy(true);
   }
 
   const doubleOn = !!doubleImpact?.active;
@@ -496,7 +456,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
   const step = QUANTITIES.indexOf(quantity as (typeof QUANTITIES)[number]);
   const setStep = (d: 1 | -1) => {
     const next = QUANTITIES[step + d];
-    if (next) { setQuantity(next); haptic('light'); }
+    if (next) { dropPending(); setQuantity(next); haptic('light'); }
   };
   const topUp = short > 0 && !!selectedGift && !!fusedPack;
   const what = selectedGift ? `${selectedGift.label}${quantity > 1 ? ` ×${quantity}` : ''}` : '';
@@ -513,7 +473,7 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
             {balance !== null && `You have ${currencyAmount(balance)}`}
           </p>
         </div>
-        <button type="button" onClick={() => setShowBuy(true)} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
+        <button type="button" onClick={() => openBuy()} aria-label={`Add ${CURRENCY.many}`} className="q-btn q-btn-sm q-btn-quiet flex-none">Add</button>
         {inline && (
           <button type="button" onClick={onClose} aria-label="Close gifts" className="top-action -mr-2.5 flex-none">
             <X aria-hidden className="h-6 w-6" strokeWidth={1.9} />
@@ -525,11 +485,11 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         {topUp ? (
           /* ─── Short: the packs that cover it, in the same place ─── */
           <div>
-            <button type="button" onClick={() => setSelected(null)} className="flex min-h-[44px] items-center gap-1 text-body text-secondary active:opacity-60">
+            <button type="button" onClick={() => { dropPending(); setSelected(null); }} className="flex min-h-[44px] items-center gap-1 text-body text-secondary active:opacity-60">
               <ChevronLeft aria-hidden className="-ml-1.5 h-5 w-5" strokeWidth={1.9} /> All gifts
             </button>
             <div className="flex items-center gap-3 pb-1">
-              <GiftArt id={selectedGift!.id} size={56} />
+              <GiftTurntable giftId={selectedGift!.id} label={selectedGift!.label} size={56} />
               <p className="t-name min-w-0 flex-1 text-primary">You need {currencyAmount(short)} more for {quantity > 1 ? what : `a ${selectedGift!.label}`}.</p>
             </div>
             <div role="radiogroup" aria-label={`Add ${CURRENCY.many}`}>
@@ -556,14 +516,32 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
           </div>
         ) : (
           <>
+            {/* ─── The one they picked, to turn or throw. Send stays at the foot. Its room is
+                kept from the start: if picking moved the grid, a second tap would land on another gift. ─── */}
+            {stageRef && !tight && (
+              <div className="flex items-center pb-1" style={{ height: 84 }}>
+                {selectedGift ? <ThrowToSend
+                  bare
+                  size={80}
+                  gift={{ id: selectedGift.id, label: selectedGift.label, unitCost: selectedGift.cost, quantity }}
+                  currency={CURRENCY.many}
+                  balance={balance ?? 0}
+                  recipientId={streamId}
+                  stageRef={stageRef}
+                  enabled={canThrow && !(selectedGift.plusOnly && !plus)}
+                  onSend={performSend}
+                /> : <p className="text-body text-secondary">Pick a gift. You can turn it here.</p>}
+              </div>
+            )}
             {/* ─── The eight gifts, price ascending ─── */}
             <div role="group" aria-label="Choose a gift" className="grid grid-cols-4 gap-1">
               {gifts.map((gift) => {
                 const locked = !!gift.plusOnly && !plus;
                 const isSelected = selected === gift.id;
+                const turns = tight && isSelected && !!stageRef;
                 return (
+                  <div key={gift.id} className="relative min-w-0">
                   <button
-                    key={gift.id}
                     type="button"
                     onPointerDown={() => startLongPress(gift)}
                     onPointerUp={endLongPress}
@@ -577,13 +555,15 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
                         ? `${gift.label}, for Plus members`
                         : `${gift.label}, ${currencyAmount(gift.cost)}, ${about(gift.cost)}`
                     }
-                    className={`flex min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'bg-ink-800' : ''}`}
+                    className={`flex w-full min-w-0 select-none flex-col items-center rounded-2xl px-1 pb-2 pt-1.5 text-center transition-opacity duration-[90ms] active:opacity-60 ${isSelected ? 'bg-ink-800' : ''}`}
                     style={{ boxShadow: isSelected ? 'inset 0 0 0 2px #F5C044' : undefined, touchAction: 'pan-y', WebkitTouchCallout: 'none' }}
                   >
-                    <GiftArt id={gift.id} size={56} />
+                    <span className="block" style={{ opacity: turns ? 0 : 1 }}><GiftArt id={gift.id} size={56} /></span>
                     <span className="mt-1 block max-w-full truncate text-body font-[650] text-primary">{gift.label}</span>
                     <span className="block text-label tabular-nums text-secondary">{gift.plusOnly && locked ? 'Plus' : gift.cost.toLocaleString()}</span>
                   </button>
+                  {turns && <div className="absolute inset-x-0 top-1.5 flex justify-center"><GiftTurntable giftId={gift.id} label={gift.label} size={56} /></div>}
+                  </div>
                 );
               })}
             </div>
@@ -632,6 +612,12 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         )}
       </div>
 
+      {view.warning && !sending && (
+        <div role="alert" className="flex flex-none items-center gap-2 text-body text-live">
+          <p className="min-w-0 flex-1">We couldn&apos;t confirm your {view.warning.label}. Check what you have. Sending the same gift again won&apos;t charge you twice.</p>
+          <button type="button" onClick={() => guard.dismiss()} aria-label="OK, hide this message" className="q-btn q-btn-sm q-btn-quiet flex-none">OK</button>
+        </div>
+      )}
       {(error || toast) && (
         <p role={error ? 'alert' : 'status'} className={`flex-none py-1.5 text-body ${error ? 'text-live' : 'text-secondary'}`}>{error || toast}</p>
       )}
@@ -693,17 +679,22 @@ export function GiftPanel({ streamId, onClose, creatorName, doubleImpact, inline
         joiningClub={joiningClub}
         balance={balance}
         onBalance={(b) => setBalance(b)}
-        onShort={() => setShowBuy(true)}
+        onShort={() => openBuy()}
+        onRefreshBalance={refreshBalance}
       />
 
       <BuyCoinsModal
         open={showBuy}
-        onClose={() => setShowBuy(false)}
+        onClose={() => { if (!buying.current.bought) dropPending(); setShowBuy(false); }}
         currentBalance={balance || 0}
         packId={topUp ? fusedPack!.id : undefined}
+        beforeLeave={(checkout) => { if (checkout) bindPending(checkout); else payPending(); }}
         onPurchased={(newBal) => {
+          buying.current.bought = true;
+          payPending();
           setBalance(newBal);
-          resumePending();
+          // Coins bought with plain Add send nothing and change nothing that is picked.
+          if (readPending()?.armed) resumePending();
         }}
       />
     </div>

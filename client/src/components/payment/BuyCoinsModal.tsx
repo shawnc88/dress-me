@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { isIAPAvailable, purchaseThreads, syncThreadPurchaseToBackend } from '@/services/iap';
+import { useAuthStore } from '@/store/authStore';
 import { useIAPStore } from '@/store/iapStore';
 import { haptic } from '@/utils/native';
 import { useMonetizationEvents } from '@/hooks/useMonetizationEvents';
@@ -32,12 +33,15 @@ interface BuyCoinsModalProps {
   open: boolean;
   onClose: () => void;
   currentBalance: number;
+  /** The caller carries on from here, for example with the gift the coins were for. Without it the page reloads. */
   onPurchased?: (newBalance: number) => void;
+  /** The page is about to go away: for this Stripe checkout, or (nothing passed) to reload after an Apple payment. */
+  beforeLeave?: (checkout?: string) => void;
   /** Open with this pack chosen. */
   packId?: string;
 }
 
-export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, packId }: BuyCoinsModalProps) {
+export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, beforeLeave, packId }: BuyCoinsModalProps) {
   const [selected, setSelected] = useState<number>(1);
   const [purchasing, setPurchasing] = useState(false);
   const [error, setError] = useState('');
@@ -75,6 +79,14 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
   }, [open]);
   const coinsOf = (p: (typeof PACKAGES)[number]) => credited[p.id] ?? p.coins;
 
+  /** A reload here would kill whatever the caller starts with the new coins, such as sending a gift. */
+  function bought(balance: number) {
+    if (!onPurchased) { onClose(); window.location.reload(); return; }
+    onPurchased(balance);
+    onClose();
+    useAuthStore.getState().fetchMe().catch(() => {});
+  }
+
   async function handlePurchase() {
     if (purchasing) return;
     const pkg = PACKAGES[selected];
@@ -92,12 +104,12 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
           track('coin_purchase_success', { packageId: pkg.id, threads: coinsOf(pkg), provider: 'apple_iap' });
           try {
             const { balance } = await syncThreadPurchaseToBackend(result.transaction);
-            onPurchased?.(balance);
-            onClose();
-            window.location.reload();
+            bought(balance);
           } catch {
             setError(`Paid. Your ${CURRENCY.many} will show up shortly.`);
-            setTimeout(() => { onClose(); window.location.reload(); }, 2000);
+            // Not onClose: that would call off a gift still waiting for these coins.
+            beforeLeave?.();
+            setTimeout(() => window.location.reload(), 2000);
           }
         } else if (result.status === 'cancelled') {
           // noop
@@ -125,13 +137,12 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
       if (!res.ok) {
         setError(data?.error?.message || "The payment didn't go through.");
       } else if (data.url) {
+        if (data.sessionId) beforeLeave?.(data.sessionId);
         window.location.href = data.url;
       } else if (data.devMode) {
         haptic('success');
         track('coin_purchase_success', { packageId: pkg.id, threads: coinsOf(pkg), provider: 'stripe_dev' });
-        onPurchased?.(data.balance);
-        onClose();
-        window.location.reload();
+        bought(data.balance);
       }
     } catch {
       setError("The payment didn't go through. Try again.");
@@ -150,7 +161,7 @@ export function BuyCoinsModal({ open, onClose, currentBalance, onPurchased, pack
   // Its own layer on the page: it opens from inside sheets and the room's strip.
   return createPortal(
     <div className="relative z-[9999]">
-      <GlassBottomSheet open={open} onClose={onClose} title={`Add ${CURRENCY.many}`} maxHeight="92vh">
+      <GlassBottomSheet open={open} onClose={onClose} title={`Add ${CURRENCY.many}`} maxHeight="92vh" locked={purchasing}>
         <p className="text-body tabular-nums text-secondary">You have {currencyAmount(currentBalance)}</p>
 
         <div role="radiogroup" aria-label={`How many ${CURRENCY.many}`} className="mt-2">

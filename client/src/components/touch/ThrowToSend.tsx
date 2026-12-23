@@ -1,0 +1,256 @@
+import { useCallback, useEffect, useReducer, useRef, useState, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { LIFT_CONE, LINE_FROM_BOTTOM } from '@/lib/touch/constants';
+import { run } from '@/lib/touch/frameLoop';
+import { stepSpring, springDone } from '@/lib/touch/physics';
+import { RESTING, canLiftFrom, reduce, sameQuote, throwAllowed, type Quote, type ThrowEvent, type ThrowState } from '@/lib/touch/sendMachine';
+import { useSendGuard, type OnSend } from '@/lib/touch/useSendGuard';
+import { useTouchDrag } from '@/lib/touch/useTouchDrag';
+import { useReducedMotionSafe } from '@/lib/touch/useReducedMotionSafe';
+import { haptic } from '@/utils/native';
+import GiftTurntable, { type TurntableHandle } from './GiftTurntable';
+import { portalRoot } from './portalRoot';
+
+export interface ThrowToSendProps {
+  gift: { id: string; label: string; unitCost: number; quantity: number };
+  /** Word for the currency, for example "coins". */
+  currency: string;
+  balance: number;
+  /** Stream or creator id. The send lock and unconfirmed sends are kept per recipient, outside this component. */
+  recipientId: string;
+  /** The picture. The line is drawn over it. The gift must sit below it, or it can only be turned. */
+  stageRef: RefObject<HTMLElement>;
+  /** False when signed out, Plus is needed, the keyboard is open or the stream ended. Turning still works. */
+  enabled?: boolean;
+  size?: number;
+  /** Must always settle. Resolve 'failed' only when the server clearly refused. Pass `attemptId` to the server. */
+  onSend: OnSend;
+  onNeedMore?: () => void;
+  /**
+   * One row and no button, for a panel that already has its own Send and its own words for the result.
+   * That Send must run through the same guard: `guardFor(recipientId)`.
+   */
+  bare?: boolean;
+  /** Called after an unknown result so the balance can be fetched again. */
+  onRefreshBalance?: () => void;
+}
+const HINT = 'bwm_throw_hint';
+const quoteOf = ({ gift: g }: ThrowToSendProps): Quote => ({ giftId: g.id, label: g.label, quantity: g.quantity, total: g.unitCost * g.quantity });
+const nameOf = (q: Quote) => (q.quantity > 1 ? `${q.quantity} ${q.label}s` : q.label);
+
+export default function ThrowToSend(p: ThrowToSendProps) {
+  const { gift, currency, balance, stageRef, enabled = true, size = 132 } = p;
+  const quote = quoteOf(p);
+  const reduced = useReducedMotionSafe();
+  const { guard, view } = useSendGuard(p.recipientId);
+  const [, rerender] = useReducer((n: number) => n + 1, 0);
+  const st = useRef<ThrowState>(RESTING);
+  const table = useRef<TurntableHandle>(null);
+  const spot = useRef<HTMLDivElement>(null);
+  const fly = useRef<HTMLDivElement>(null);
+  // Where the picture was when the gift was lifted. The line is drawn from this and judged by this.
+  const geo = useRef({ lineY: 0, left: 0, top: 0, stage: { left: 0, top: 0, width: 0, height: 0 } });
+  const g = useRef({ mode: '' as '' | 'turn' | 'lift', y: 0, ox: 0, oy: 0, stop: () => {} });
+  const [flying, setFlying] = useState(false);
+  const [hint, setHint] = useState(false);
+  const canThrow = enabled && !reduced && throwAllowed(quote, balance);
+  const latest = useRef({ p, canThrow }); latest.current = { p, canThrow };
+
+  useEffect(() => { try { setHint(!localStorage.getItem(HINT)); } catch { /* private mode */ } }, []);
+
+  const dispatch = useCallback((e: ThrowEvent) => {
+    const before = st.current;
+    const r = reduce(before, e);
+    st.current = r.state;
+    if (r.state.phase !== before.phase || r.state.arm !== before.arm) {
+      if (r.state.phase === 'armed') haptic('medium');
+      rerender();
+    }
+    return r.send;
+  }, []);
+
+  const send = (q: Quote) => guard.run(q, latest.current.p.onSend, (result) => {
+    if (result === 'sent') haptic('success');
+    if (result === 'unknown') latest.current.p.onRefreshBalance?.();
+  });
+
+  const place = (x: number, y: number, s = 1, o = 1) => {
+    if (!fly.current) return;
+    fly.current.style.transform = `translate3d(${x}px,${y}px,0) scale(${s})`;
+    fly.current.style.opacity = String(o);
+  };
+  /** Spring the picture of the gift somewhere, then put it away. */
+  const glide = (tx: number, ty: number, vx: number, vy: number, shrink: boolean) => {
+    let sx = { x: g.current.ox, v: vx }, sy = { x: g.current.oy, v: vy };
+    const y0 = sy.x;
+    g.current.stop();
+    g.current.stop = run((dt) => {
+      sx = stepSpring(sx, tx, dt); sy = stepSpring(sy, ty, dt);
+      g.current.ox = sx.x; g.current.oy = sy.x;
+      const k = shrink ? Math.min(1, Math.abs(sy.x - y0) / Math.max(1, Math.abs(ty - y0))) : 0;
+      place(sx.x, sy.x, 1 - 0.45 * k, 1 - k * 0.9);
+      if (springDone(sx, tx) && springDone(sy, ty)) { setFlying(false); return false; }
+      return true;
+    });
+  };
+
+  const cancel = () => {
+    const { mode } = g.current;
+    g.current.mode = '';
+    if (mode === 'turn') table.current?.letGo(0);
+    if (mode === 'lift') { dispatch({ type: 'cancel' }); glide(0, 0, 0, 0, false); }
+  };
+  /** The picture moved or changed size, so the line on screen is no longer where it was promised. */
+  const stageMoved = () => {
+    const s = stageRef.current?.getBoundingClientRect(), o = geo.current.stage;
+    return !s || Math.abs(s.top - o.top) > 1 || Math.abs(s.left - o.left) > 1 || Math.abs(s.width - o.width) > 1 || Math.abs(s.height - o.height) > 1;
+  };
+  const lineOf = (s: DOMRect) => s.bottom - LINE_FROM_BOTTOM;
+
+  const drag = useTouchDrag({
+    onPress: () => { guard.clearResult(); dispatch({ type: 'rest' }); table.current?.grab(); },
+    // Down belongs to the page or the sheet around us. Up is ours only when it could be a throw.
+    accept: (dx, dy) => Math.abs(dx) >= Math.abs(dy) || (dy < 0 && canThrow),
+    holdScroll: (dx, dy) => canThrow && dy < 0 && -dy > Math.abs(dx),
+    onStart: (i) => {
+      const angle = (Math.atan2(Math.abs(i.dx), -i.dy) * 180) / Math.PI;
+      const s = stageRef.current?.getBoundingClientRect(), b = spot.current?.getBoundingClientRect();
+      if (!(canThrow && !guard.get().locked && s && b && angle <= LIFT_CONE && canLiftFrom(i.y - i.dy, lineOf(s)))) {
+        g.current.mode = 'turn';
+        return;
+      }
+      geo.current = { lineY: lineOf(s), left: b.left, top: b.top, stage: { left: s.left, top: s.top, width: s.width, height: s.height } };
+      g.current.stop();
+      Object.assign(g.current, { mode: 'lift', ox: i.dx, oy: i.dy, y: i.y });
+      table.current?.rest();
+      setFlying(true);
+      setHint(false);
+      try { localStorage.setItem(HINT, '1'); } catch { /* private mode */ }
+      dispatch({ type: 'lift', quote, y: i.y - i.dy, lineY: geo.current.lineY });
+      haptic('light');
+      g.current.stop = run((_dt, now) => {
+        if (g.current.mode !== 'lift') return false;
+        if (stageMoved()) { stopThrow(); return false; }
+        dispatch({ type: 'frame', y: g.current.y, lineY: geo.current.lineY, t: now });
+        place(g.current.ox, g.current.oy);
+        return true;
+      });
+    },
+    onMove: (i) => {
+      if (g.current.mode === 'turn') table.current?.turn(i.dx, i.dy);
+      if (g.current.mode === 'lift') {
+        Object.assign(g.current, { ox: i.dx, oy: i.dy, y: i.y });
+        dispatch({ type: 'move', y: i.y, lineY: geo.current.lineY });
+      }
+    },
+    onEnd: (i) => {
+      if (g.current.mode === 'turn') { g.current.mode = ''; table.current?.letGo(i.vx); return; }
+      if (g.current.mode !== 'lift') return;
+      const now = latest.current, frozen = st.current.quote;
+      // Last look at everything the offer depended on. A frame may not have run since it changed.
+      if (!frozen || stageMoved() || !now.canThrow || !sameQuote(frozen, quoteOf(now.p))) { cancel(); return; }
+      g.current.mode = '';
+      if (dispatch({ type: 'release', vy: i.vy, y: i.y, lineY: geo.current.lineY }) && send(frozen)) {
+        const { stage: s, left, top } = geo.current;
+        glide(s.left + s.width / 2 - left - size / 2, s.top + s.height * 0.62 - top - size / 2, i.vx, i.vy, true);
+      } else glide(0, 0, i.vx, i.vy, false);
+    },
+    onCancel: () => { if (g.current.mode) cancel(); else table.current?.letGo(0); },
+  });
+
+  // Anything that changes what would be bought, or whether it can be, ends the throw.
+  const stopThrow = drag.cancel;
+  useEffect(() => { stopThrow(); guard.clearResult(); dispatch({ type: 'rest' }); }, [gift.id, gift.quantity, quote.total, enabled, guard, stopThrow, dispatch]);
+  useEffect(() => { if (!canThrow) stopThrow(); }, [canThrow, stopThrow]);
+  useEffect(() => { const c = g.current; return () => { c.mode = ''; c.stop(); }; }, []);
+
+  const { phase, arm } = st.current;
+  const held = phase === 'lifted' || phase === 'armed';
+  // Letting go counts only after the armed state has really been on the glass: committed, then two frames.
+  useEffect(() => {
+    if (phase !== 'armed') return;
+    let r = requestAnimationFrame(() => { r = requestAnimationFrame(() => dispatch({ type: 'painted', arm })); });
+    return () => cancelAnimationFrame(r);
+  }, [phase, arm, dispatch]);
+  useEffect(() => {
+    if (phase !== 'missed') return;
+    const t = setTimeout(() => dispatch({ type: 'rest' }), 4000);
+    return () => clearTimeout(t);
+  }, [phase, dispatch]);
+
+  const name = nameOf(quote);
+  const cost = `${quote.total.toLocaleString()} ${currency}`;
+  const short = quote.total > balance;
+  const { pending, slow, locked, result, warning } = view;
+  const off = locked || held || !enabled;
+  const doubt = !held && !result && (!pending || slow) ? warning : null;
+  const status =
+    phase === 'lifted' ? `${name}, ${cost}. Drag past the line to send.` :
+    phase === 'armed' ? `${name}, ${cost}. Let go to send, or drag back to cancel.` :
+    doubt ? `${nameOf(doubt)} not confirmed. Check your balance before trying again.` :
+    pending ? 'Sending' : result?.kind === 'sent' ? 'Sent' :
+    result?.kind === 'failed' ? "Didn't send. You weren't charged." :
+    phase === 'missed' ? 'Not sent. Hold past the line until it turns gold.' : '';
+  const { lineY, stage } = geo.current;
+  const fromLeft = geo.current.left + size / 2 < stage.left + stage.width / 3;
+  const steps = phase === 'lifted' || phase === 'armed' || phase === 'missed' ? status : '';
+
+  return (
+    <div className={p.bare ? 'flex items-center gap-3' : 'flex flex-col items-center gap-2'}>
+      <div ref={spot} style={{ width: size, height: size }}>
+        <div ref={drag.ref} style={{ touchAction: 'pan-y', opacity: flying ? 0 : 1, transition: flying ? 'opacity 140ms linear' : undefined, WebkitTouchCallout: 'none' }}>
+          <GiftTurntable ref={table} giftId={gift.id} label={gift.label} size={size} interactive={false} />
+        </div>
+      </div>
+      {p.bare ? (
+        <div className="min-w-0 flex-1">
+          <p aria-hidden className="text-body text-secondary">
+            {steps || (canThrow ? 'Turn it, or drag it up onto the picture. Let go when the line turns gold.' : reduced ? '' : 'Turn it with your finger.')}
+          </p>
+          <p className="sr-only" aria-live="polite">{steps}</p>
+        </div>
+      ) : (<>
+      {/* Always this tall, so no message can move the button that spends coins. */}
+      <div className="flex w-full items-center justify-center gap-2" style={{ height: 44 }}>
+        <p aria-hidden className="text-center text-[14px] leading-5 text-white/75">
+          {(status !== 'Sending' && status !== 'Sent' && status) || (hint && canThrow && !status ? 'Drag up to send' : '')}
+        </p>
+        {doubt && <button type="button" onClick={() => guard.dismiss()} aria-label="OK, hide this message" className="h-11 shrink-0 rounded-full px-3 text-[14px] font-semibold text-white">OK</button>}
+      </div>
+      <p className="sr-only" aria-live="polite">{status}</p>
+      {/* aria-disabled, not disabled: a disabled button would drop keyboard focus in the middle of a send. */}
+      <button
+        type="button"
+        aria-disabled={off}
+        onKeyDown={(e) => { if (e.repeat) e.preventDefault(); }}
+        onClick={() => {
+          if (!enabled || held || guard.get().locked) return;
+          if (short) p.onNeedMore?.(); else send(quote);
+        }}
+        className="min-h-[52px] w-full rounded-full bg-gold-400 px-5 text-[17px] font-bold text-[#07060E]"
+        style={{ opacity: off ? 0.5 : 1 }}
+      >
+        {pending ? (slow ? 'Still checking' : 'Sending') : locked && result?.kind === 'sent' ? 'Sent' : short ? `Get more ${currency}` : `Send ${name}, ${cost}`}
+      </button>
+      </>)}
+      {(held || flying) && createPortal(
+        <div className="pointer-events-none" aria-hidden>
+          {held && <div data-testid="send-line" className="fixed" style={{ left: stage.left, width: stage.width, top: lineY - 2, height: 2, zIndex: 89, background: phase === 'armed' ? '#F5C044' : '#fff' }} />}
+          {flying && (
+            <div ref={fly} className="fixed" style={{ left: geo.current.left, top: geo.current.top, width: size, height: size, zIndex: 90, willChange: 'transform', transform: `translate3d(${g.current.ox}px,${g.current.oy}px,0)` }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={`/gifts/thumbs/${gift.id}.png`} alt="" width={size} height={size} draggable={false} className="h-full w-full object-contain" />
+            </div>
+          )}
+          {/* On the side the gift did not come from, and under it, so the words never hide what is in the hand.
+              On the right it stays clear of the sound button. */}
+          {held && (
+            <p className="fixed rounded-lg bg-[#07060E] px-2.5 py-1.5 text-[13px] font-semibold leading-4 text-white" style={{ ...(fromLeft ? { right: window.innerWidth - stage.left - stage.width + 72 } : { left: stage.left + 8 }), top: lineY + 8, maxWidth: Math.max(88, stage.width / 2 - size / 2 - 16), zIndex: 89 }}>
+              {phase === 'armed' && <span className="block text-gold-400">Let go to send</span>}
+              {name}<br />{cost}
+            </p>
+          )}
+        </div>, portalRoot())}
+    </div>
+  );
+}

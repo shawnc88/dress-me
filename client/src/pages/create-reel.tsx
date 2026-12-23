@@ -223,7 +223,7 @@ export default function CreateReel() {
         {error && !preview && <p role="alert" className="pt-3 text-body text-live">{error}</p>}
       </div>
 
-      <GlassBottomSheet open={optionsOpen} onClose={() => { stopMusic(); setOptionsOpen(false); }} title="Options" maxHeight="86vh">
+      <GlassBottomSheet open={optionsOpen} onClose={() => { stopMusic(); setOptionsOpen(false); }} title="Options" maxHeight="86vh" keepsText>
         <div className="space-y-6 pb-2">
           <fieldset>
             <legend className="t-name pb-2.5">Category</legend>

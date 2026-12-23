@@ -222,9 +222,52 @@ export interface OpenPoolInput {
   streamId: string;
   giftType: string;
   sendPartial?: boolean;
+  /** The opener's own id for this press. A repeat of it gets the first pool back. */
+  attemptId?: string;
 }
 
-export async function openPool(input: OpenPoolInput): Promise<SerializedPool> {
+const attemptReused = () => new PoolError(409, 'That try was already used for something else.', 'ATTEMPT_REUSED');
+
+/**
+ * One press, one result. `first` looks up what this attempt already did. It is
+ * asked before any rule, because the pool may have filled or closed since, and
+ * again when `run` fails: a copy sent at the same moment may have won.
+ */
+async function once<T extends object>(
+  attemptId: string | undefined,
+  first: (attemptId: string) => Promise<T | null>,
+  run: () => Promise<T>,
+): Promise<T & { duplicate?: true }> {
+  const before = attemptId ? await first(attemptId) : null;
+  if (before) return { ...before, duplicate: true };
+  try {
+    return await run();
+  } catch (err) {
+    const twin = attemptId ? await first(attemptId) : null;
+    if (twin) return { ...twin, duplicate: true };
+    throw err;
+  }
+}
+
+export async function openPool(input: OpenPoolInput): Promise<SerializedPool & { duplicate?: true }> {
+  return once(
+    input.attemptId,
+    async (attemptId) => {
+      const pool = await prisma.giftPool.findUnique({
+        where: { openerId_attemptId: { openerId: input.openerId, attemptId } },
+        select: { id: true, streamId: true, giftType: true, sendPartial: true },
+      });
+      if (!pool) return null;
+      if (pool.streamId !== input.streamId || pool.giftType !== input.giftType || pool.sendPartial !== !!input.sendPartial) {
+        throw attemptReused();
+      }
+      return serialize(pool.id);
+    },
+    () => startPool(input),
+  );
+}
+
+async function startPool(input: OpenPoolInput): Promise<SerializedPool> {
   const target = poolTarget(input.giftType);
   if (!(POOL_GIFT_TYPES as readonly string[]).includes(input.giftType) || !target) {
     throw new PoolError(400, 'Pools are for Crown, Halo and Diamond.', 'POOL_GIFT_INVALID');
@@ -309,6 +352,7 @@ export async function openPool(input: OpenPoolInput): Promise<SerializedPool> {
         target,
         sendPartial: !!input.sendPartial,
         expiresAt: new Date(now.getTime() + POOL_WINDOW_MS),
+        attemptId: input.attemptId ?? null,
       },
     });
   });
@@ -328,9 +372,31 @@ export interface ChipResult {
   balance: number;
   contributed: number;
   fired: boolean;
+  /** This attempt had already gone through. Nothing new was charged. */
+  duplicate?: true;
 }
 
-export async function chipIn(poolId: string, userId: string, threads: number): Promise<ChipResult> {
+export async function chipIn(poolId: string, userId: string, threads: number, attemptId?: string): Promise<ChipResult> {
+  return once(
+    attemptId,
+    async (id) => {
+      const chip = await prisma.giftPoolContribution.findUnique({
+        where: { userId_attemptId: { userId, attemptId: id } },
+        select: { poolId: true, threads: true, requested: true },
+      });
+      if (!chip) return null;
+      if (chip.poolId !== poolId || chip.requested !== threads) throw attemptReused();
+      const [pool, me] = await Promise.all([
+        serialize(poolId),
+        prisma.user.findUnique({ where: { id: userId }, select: { threadBalance: true } }),
+      ]);
+      return { pool: pool!, balance: me?.threadBalance ?? 0, contributed: chip.threads, fired: pool!.status === 'FIRED' };
+    },
+    () => takeChip(poolId, userId, threads, attemptId),
+  );
+}
+
+async function takeChip(poolId: string, userId: string, threads: number, attemptId?: string): Promise<ChipResult> {
   if (!Number.isInteger(threads) || threads < POOL_MIN_CHIP) {
     throw new PoolError(400, `Chip in at least ${POOL_MIN_CHIP} Threads.`, 'MIN_CHIP', {
       min: POOL_MIN_CHIP,
@@ -405,7 +471,7 @@ export async function chipIn(poolId: string, userId: string, threads: number): P
         data: { threadBalance: { decrement: amount } },
         select: { threadBalance: true },
       });
-      await tx.giftPoolContribution.create({ data: { poolId, userId, threads: amount } });
+      await tx.giftPoolContribution.create({ data: { poolId, userId, threads: amount, attemptId: attemptId ?? null, requested: threads } });
       const updated = await tx.giftPool.update({
         where: { id: poolId },
         data: { raised: { increment: amount } },

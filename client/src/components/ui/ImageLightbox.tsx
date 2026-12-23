@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
+// Straight from the file: the picture must not wait for a lazy wrapper.
+import DragToDismiss from '@/components/touch/DragToDismiss';
 
 interface Props {
   /** Image to show full screen; null/undefined = closed. */
@@ -11,11 +13,12 @@ interface Props {
 }
 
 /**
- * Full-screen photo viewer for avatars and post photos. Tap anywhere or
- * press Escape to close; the image itself allows native pinch-zoom.
+ * Full-screen photo viewer for avatars and post photos. Tap anywhere,
+ * drag the photo up or down, or press Escape to close. Native pinch-zoom works.
  */
 export function ImageLightbox({ src, onClose, alt = '' }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  const veil = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!src) return;
     const before = document.activeElement as HTMLElement | null;
@@ -51,10 +54,15 @@ export function ImageLightbox({ src, onClose, alt = '' }: Props) {
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
           onClick={onClose}
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-ground"
+          className="fixed inset-0 z-[120]"
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={src} alt={alt} className="max-h-[100dvh] max-w-full object-contain" style={{ touchAction: 'pinch-zoom' }} />
+          <div ref={veil} aria-hidden className="absolute inset-0 bg-ground" />
+          <DragToDismiss key={src} onDismiss={onClose} backdropRef={veil} className="absolute inset-0">
+            <div className="flex h-full items-center justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt={alt} draggable={false} className="max-h-[100dvh] max-w-full object-contain" />
+            </div>
+          </DragToDismiss>
           <button
             ref={closeRef}
             type="button"

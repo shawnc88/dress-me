@@ -87,7 +87,7 @@ export function ShowOptionsSheet({ open, onClose, value, onChange }: {
   const id = useId();
   const isClass = value.category === 'education';
   return (
-    <GlassBottomSheet open={open} onClose={onClose} title="Options" maxHeight="86vh">
+    <GlassBottomSheet open={open} onClose={onClose} title="Options" maxHeight="86vh" keepsText>
       <div className="space-y-5 pb-2">
         <SwitchRow
           title="This is a class"

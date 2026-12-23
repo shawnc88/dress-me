@@ -280,7 +280,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
         )}
       </GlassBottomSheet>
 
-      <GlassBottomSheet open={sheet === 'end'} onClose={() => setSheet(null)} title="End your show?">
+      <GlassBottomSheet open={sheet === 'end'} onClose={() => setSheet(null)} title="End your show?" locked={pub.ending}>
         <p className="pb-5 text-body text-secondary">
           {room.ready && here > 0 ? `${here === 1 ? '1 person is' : `${here} people are`} here. They'll see that it ended.` : 'You can start another one any time.'}
         </p>

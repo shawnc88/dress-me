@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom';
 import Head from 'next/head';
 import dynamic from 'next/dynamic';
 import { MoreHorizontal, Volume2, VolumeX, X } from 'lucide-react';
-import { muxStill } from '@/components/home/ClipApron';
+import { recordingStill } from '@/lib/recordingStill';
 import { Stage, type StageMode } from '@/components/stage/Stage';
 import { ShowPoster } from '@/components/stage/ShowPoster';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
@@ -14,7 +14,8 @@ import { GiftMoment, ROOM_FOOT, ROOM_FOOT_KEYBOARD } from '@/components/room/Gif
 import { RoomChat } from '@/components/chat/RoomChat';
 import { RoomComposer } from '@/components/chat/RoomComposer';
 import { ChatPin } from '@/components/chat/ChatPin';
-import { GiftPanel, hasArmedGift } from '@/components/video/GiftPanel';
+import { GiftPanel } from '@/components/video/GiftPanel';
+import { hasArmedGift } from '@/lib/pendingGift';
 import { PollOverlay } from '@/components/video/PollOverlay';
 import { roomVideo } from '@/components/video/roomVideo';
 import type { VideoState } from '@/components/video/VideoSurface';
@@ -421,6 +422,7 @@ export default function StreamPage() {
   // One slim line above the chat at a time: arrival, poll, pool, goal.
   const [arrival, setArrival] = useState(false);
   const [bigGift, setBigGift] = useState(false);
+  const picture = useRef<HTMLDivElement>(null);
   const pools = usePool(watching ? id : undefined);
   const poll = stream?.polls?.[0];
   const poolOn = !!(pools.pool || pools.fired || pools.refunded);
@@ -521,8 +523,7 @@ export default function StreamPage() {
   );
 
   if (stream && (gated || (ended && stream.status !== 'SCHEDULED'))) {
-    const recording = /stream\.mux\.com\/([^./?]+)/.exec(stream.replayUrl ?? '')?.[1];
-    const still = stream.thumbnailUrl || muxStill(recording);
+    const still = stream.thumbnailUrl || recordingStill(stream.replayUrl);
     return (
       <>
         <Head><title>{`${stream.title || name} - Be With Me`}</title></Head>
@@ -623,6 +624,7 @@ export default function StreamPage() {
         still={stream?.thumbnailUrl}
         top={top}
         onPicture={!edge && soundButton ? <div className="flex justify-end">{soundButton}</div> : undefined}
+        pictureRef={picture}
         edge={edge && (
           <div className="relative">
             <PeopleEdge people={room.people} total={room.total} />
@@ -631,7 +633,7 @@ export default function StreamPage() {
           </div>
         )}
         apron={gifts && id ? (
-          <GiftPanel inline streamId={id} onClose={() => setGifts(false)} creatorName={name} streamTitle={stream?.title} doubleImpact={doubleImpact} />
+          <GiftPanel inline stageRef={picture} canThrow={watching && !own} streamId={id} onClose={() => setGifts(false)} creatorName={name} streamTitle={stream?.title} doubleImpact={doubleImpact} />
         ) : chatBox && <Slot node={chatBox} />}
       />
       {chat}

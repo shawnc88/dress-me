@@ -1,6 +1,7 @@
-import { ReactNode, useEffect, useId, useRef } from 'react';
-import { motion, AnimatePresence, useDragControls, useReducedMotion } from 'framer-motion';
+import { ReactNode, useCallback, useEffect, useId, useRef } from 'react';
+import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useSheetDrag } from '@/components/touch/useSheetDrag';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
 
 interface GlassBottomSheetProps {
@@ -12,19 +13,44 @@ interface GlassBottomSheetProps {
   footer?: ReactNode;
   /** CSS height limit; the content scrolls inside it. */
   maxHeight?: string;
+  /** A payment or a save is running: a swipe does not close it. The X, Escape and the backdrop are as before. */
+  locked?: boolean;
+  /** What is typed here is kept when the sheet closes, so a swipe may close it. Otherwise typed text locks it. */
+  keepsText?: boolean;
 }
 
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
 
+const TEXT = 'textarea,input:not([type]),input[type="text"],input[type="number"],input[type="email"],input[type="url"],input[type="tel"]';
+
 /** The app's one sheet. Closes on Escape, the backdrop, the X or a swipe down. Open one at a time. */
-export function GlassBottomSheet({ open, onClose, title, children, footer, maxHeight = '60vh' }: GlassBottomSheetProps) {
+export function GlassBottomSheet({ open, onClose, title, children, footer, maxHeight = '60vh', locked = false, keepsText = false }: GlassBottomSheetProps) {
   const panel = useRef<HTMLDivElement>(null);
-  const drag = useDragControls();
+  const body = useRef<HTMLDivElement>(null);
+  const veil = useRef<HTMLDivElement>(null);
   const still = useReducedMotion();
   const titleId = useId();
   const v = useVisibleHeight();
   const close = useRef(onClose);
   close.current = onClose;
+
+  // Fields as they were when first touched. One that reads differently now holds unsaved text.
+  const asFound = useRef(new WeakMap<Element, string>());
+  const unsaved = () => !keepsText && Array.from(panel.current?.querySelectorAll<HTMLInputElement>(TEXT) ?? [])
+    .some((f) => asFound.current.has(f) && f.value !== asFound.current.get(f));
+
+  // Closing may be refused, or lead to another step in this same sheet: then it comes back up.
+  const back = useRef<ReturnType<typeof setTimeout>>();
+  const dragged = useCallback(() => {
+    close.current();
+    clearTimeout(back.current);
+    back.current = setTimeout(() => restoreRef.current(), 600);
+  }, []);
+  const { sheetProps, handleProps, restore } = useSheetDrag({ onClose: dragged, scrollRef: body, backdropRef: veil, locked: () => locked || unsaved() });
+  const restoreRef = useRef(restore);
+  restoreRef.current = () => { if (open) restore(); };
+  useEffect(() => { if (open) restoreRef.current(); }, [open, title]);
+  useEffect(() => () => clearTimeout(back.current), []);
 
   useEffect(() => {
     if (!open) return;
@@ -64,8 +90,10 @@ export function GlassBottomSheet({ open, onClose, title, children, footer, maxHe
             exit={{ opacity: 0 }}
             transition={{ duration: 0.16 }}
             onClick={onClose}
-            className="fixed inset-0 z-[55] bg-black/50"
-          />
+            className="fixed inset-0 z-[55]"
+          >
+            <div ref={veil} className="h-full bg-black/50" />
+          </motion.div>
           <motion.div
             key="panel"
             ref={panel}
@@ -78,19 +106,16 @@ export function GlassBottomSheet({ open, onClose, title, children, footer, maxHe
             animate={still ? { opacity: 1 } : { y: 0 }}
             exit={{ ...away, transition: { duration: still ? 0.12 : 0.2 } }}
             transition={{ duration: still ? 0.12 : 0.26, ease: [0.2, 0.8, 0.2, 1] }}
-            drag={still ? false : 'y'}
-            dragListener={false}
-            dragControls={drag}
-            dragConstraints={{ top: 0, bottom: 0 }}
-            dragElastic={{ top: 0, bottom: 1 }}
-            onDragEnd={(_, i) => { if (i.offset.y > 90 || i.velocity.y > 600) onClose(); }}
-            className="fixed inset-x-0 bottom-0 z-[60] mx-auto flex max-w-[630px] flex-col overflow-hidden rounded-t-[20px] bg-ink-900 text-primary outline-none"
+            onFocus={(e) => { const f = e.target as unknown as HTMLInputElement; if (f.matches(TEXT) && !asFound.current.has(f)) asFound.current.set(f, f.value); }}
+            className="fixed inset-x-0 bottom-0 z-[60] mx-auto flex max-w-[630px] flex-col text-primary outline-none"
             style={v.keyboard
               ? { maxHeight: v.height - 12, bottom: Math.max(0, v.full - v.offsetTop - v.height) }
               : { maxHeight }}
           >
-            {/* Swipe from here down to close; the content below scrolls on its own. */}
-            <div onPointerDown={(e) => { if (!(e.target as HTMLElement).closest('button')) drag.start(e); }} className="flex-none touch-none">
+            {/* The outer box slides in and out; this one follows the finger. */}
+            <div {...sheetProps} className="flex min-h-0 flex-auto flex-col overflow-hidden rounded-t-[20px] bg-ink-900">
+            {/* Swipe from here at any time, or from the content once it is scrolled to its top. */}
+            <div {...handleProps} className="flex-none">
               <div className="flex justify-center pb-1 pt-2.5"><span className="h-[5px] w-9 rounded-full bg-ink-600" /></div>
               {title && (
                 <div className="flex items-center justify-between gap-3 pl-4 pr-1.5">
@@ -101,10 +126,11 @@ export function GlassBottomSheet({ open, onClose, title, children, footer, maxHe
                 </div>
               )}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1" style={{ paddingBottom: footer ? 0 : foot }}>
+            <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pt-1" style={{ paddingBottom: footer ? 0 : foot }}>
               {children}
             </div>
             {footer && <div className="flex-none px-4 pt-2" style={{ paddingBottom: foot }}>{footer}</div>}
+            </div>
           </motion.div>
         </>
       )}

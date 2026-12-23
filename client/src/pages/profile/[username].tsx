@@ -14,6 +14,7 @@ import { EmptyLine } from '@/components/ui/EmptyLine';
 import { LiveTag } from '@/components/ui/LiveTag';
 import { ReportSheet } from '@/components/ui/ReportSheet';
 import { VipBadge } from '@/components/ui/VipBadge';
+import { PrizeInspector } from '@/components/touch';
 import { TiltCard } from '@/components/3d/couture/TiltCard';
 import { ShareProfileButton, shareProfileUrl } from '@/components/ui/ShareProfileButton';
 import OffStageGiftSheet from '@/components/gift/OffStageGiftSheet';
@@ -143,6 +144,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
   const [showSubscribe, setShowSubscribe] = useState(false);
   const [showTierCompare, setShowTierCompare] = useState(false);
   const [mySubscription, setMySubscription] = useState<any>(null);
+  const [showMyBadge, setShowMyBadge] = useState(false);
 
   useEffect(() => {
     if (!username) return;
@@ -721,7 +723,9 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         {user.isCreator && mySubscription && (
           <div className="mt-6 flex items-center justify-between p-3.5 rounded-[20px] border border-hairline bg-ink-900">
             <div className="flex items-center gap-2.5">
-              <VipBadge tier={(mySubscription.tier?.name || 'supporter').toLowerCase()} size="md" />
+              <button type="button" onClick={() => setShowMyBadge(true)} aria-haspopup="dialog" aria-label="Look at your membership badge" className="-my-2.5 flex py-2.5 active:opacity-60">
+                <VipBadge tier={(mySubscription.tier?.name || 'supporter').toLowerCase()} size="md" />
+              </button>
               <p className="text-secondary text-[13px] leading-[16.5px]">Active membership</p>
             </div>
             <div className="flex items-center gap-2">
@@ -803,6 +807,18 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
         onBlocked={() => router.replace('/')}
       />
       {storyOpen && stories && <StoryViewer groups={[stories]} initialIndex={0} onClose={() => setStoryOpen(false)} />}
+      {showMyBadge && mySubscription && (
+        <PrizeInspector
+          open
+          onClose={() => setShowMyBadge(false)}
+          item={{ kind: 'badge', badge: ({ inner_circle: 'inner_circle', elite: 'elite', vip: 'vip' } as const)[String(mySubscription.tier?.name).toLowerCase()] ?? 'supporter' }}
+          facts={[
+            { label: 'Membership with', value: user.displayName },
+            ...(mySubscription.startedAt ? [{ label: 'Since', value: new Date(mySubscription.startedAt).toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) }] : []),
+            ...(mySubscription.currentPeriodEnd ? [{ label: mySubscription.cancelAtPeriodEnd ? 'Ends' : 'Renews', value: new Date(mySubscription.currentPeriodEnd).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) }] : []),
+          ]}
+        />
+      )}
       <ImageLightbox src={zoomSrc} onClose={() => setZoomSrc(null)} />
     </Layout>
   );

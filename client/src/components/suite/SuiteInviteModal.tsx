@@ -65,7 +65,7 @@ export function SuiteInviteModal({ streamId, isOpen, onAccept, onDecline, expire
   const seconds = timeLeft % 60;
 
   return (
-    <GlassBottomSheet open={isOpen} onClose={handleDecline} title={expired ? 'This invite has ended' : "You're invited on camera"}>
+    <GlassBottomSheet open={isOpen} onClose={handleDecline} locked={responding} title={expired ? 'This invite has ended' : "You're invited on camera"}>
       {expired ? (
         <p role="status" className="pb-2 text-body text-secondary">You can keep watching from here.</p>
       ) : (

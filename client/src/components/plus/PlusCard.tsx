@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { ChevronRight, AlertTriangle } from 'lucide-react';
 import { CURRENCY, currencyAmount } from '@/lib/currency';
 import { shouldUseAppleIAP } from '@/utils/platform';
+import { PrizeInspector } from '@/components/touch';
 import { usePlus, openPlusPaywall, type PlusMe } from '@/lib/plus';
 import { PlusWordmark, HaloGlyph, PinGlyph, ReplayGlyph, CalendarGlyph, PortraitDot } from '@/components/plus/PlusGlyphs';
 
@@ -148,6 +149,7 @@ function PlusMemberCard({
   const pastDue = data.status === 'PAST_DUE';
   const canceling = data.cancelAtPeriodEnd;
   const endsOn = dayMonth(data.currentPeriodEnd);
+  const [look, setLook] = useState(false);
 
   return (
     <div
@@ -155,7 +157,9 @@ function PlusMemberCard({
     >
       {/* Wordmark + since line */}
       <div className="relative flex items-end justify-between gap-3">
-        <PlusWordmark size={38} eyebrow={false} />
+        <button type="button" onClick={() => setLook(true)} aria-haspopup="dialog" aria-label="Look at your Plus badge" className="-m-2 block p-2 text-left active:opacity-60">
+          <PlusWordmark size={38} eyebrow={false} />
+        </button>
         <span className="text-[13px] font-semibold text-tertiary pb-1.5 text-right">
           {data.since ? `Since ${monthYear(data.since)}` : ''}
         </span>
@@ -307,7 +311,28 @@ function PlusMemberCard({
       >
         Gift Plus to a friend
       </Link>
+
+      {look && <PlusInspector data={data} onClose={() => setLook(false)} />}
     </div>
+  );
+}
+
+/** Your own Plus badge, to pick up and turn. */
+export function PlusInspector({ data, onClose }: { data: PlusMe; onClose: () => void }) {
+  const total = data.dropThreads || 500;
+  const ending = data.cancelAtPeriodEnd && !!data.currentPeriodEnd;
+  return (
+    <PrizeInspector
+      open
+      onClose={onClose}
+      item={{ kind: 'badge', badge: 'plus' }}
+      facts={[
+        ...(data.since ? [{ label: 'Member since', value: monthYear(data.since) }] : []),
+        { label: 'Left this month', value: currencyAmount(Math.max(0, Math.min(data.dropRemaining, total))) },
+        ...(ending ? [{ label: 'Ends', value: dayMonth(data.currentPeriodEnd) }]
+          : data.nextDropAt ? [{ label: `Next ${currencyAmount(total)}`, value: dayMonth(data.nextDropAt) }] : []),
+      ]}
+    />
   );
 }
 

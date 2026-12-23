@@ -16,6 +16,9 @@ import {
 
 export const poolRouter = Router();
 
+/** The client's own id for one press, so a repeat is never a second pool or a second charge. */
+const attemptId = z.string().min(8).max(80).optional();
+
 // ─── Club pools ("send as club") ─────────────────────────────────────────
 // All the money and all the rules live in services/pools.ts; this file is
 // only the HTTP shape. PoolError carries the machine code the clients branch
@@ -57,16 +60,18 @@ poolRouter.post('/', authenticate, async (req: Request, res: Response, next: Nex
         streamId: z.string(),
         giftType: z.enum(POOL_GIFT_TYPES),
         sendPartial: z.boolean().optional(),
+        attemptId,
       })
       .parse(req.body ?? {});
 
-    const pool = await openPool({
+    const { duplicate, ...pool } = await openPool({
       openerId: req.user!.userId,
       streamId: body.streamId,
       giftType: body.giftType,
       sendPartial: body.sendPartial,
+      attemptId: body.attemptId,
     });
-    res.status(201).json({ pool });
+    res.status(duplicate ? 200 : 201).json({ pool, duplicate });
   } catch (err) {
     next(toAppError(err));
   }
@@ -75,16 +80,17 @@ poolRouter.post('/', authenticate, async (req: Request, res: Response, next: Nex
 // POST /api/pools/:id/chip — min 10, server clamps to what's remaining
 poolRouter.post('/:id/chip', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { threads } = z
-      .object({ threads: z.number().int().min(1).max(100_000) })
+    const body = z
+      .object({ threads: z.number().int().min(1).max(100_000), attemptId })
       .parse(req.body ?? {});
-    const result = await chipIn(req.params.id, req.user!.userId, threads);
+    const result = await chipIn(req.params.id, req.user!.userId, body.threads, body.attemptId);
     res.json({
       success: true,
       pool: result.pool,
       balance: result.balance,
       contributed: result.contributed,
       fired: result.fired,
+      duplicate: result.duplicate,
     });
   } catch (err) {
     next(toAppError(err));

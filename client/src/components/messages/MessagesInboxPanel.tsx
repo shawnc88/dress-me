@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight } from 'lucide-react';
+// Straight from the file: the list must not wait for a lazy wrapper.
+import PullToRefresh from '@/components/touch/PullToRefresh';
 import { NotesRow } from '@/components/messages/NotesRow';
 import { findShowLink } from '@/components/messages/ShowMessageCard';
 import { ShowPoster } from '@/components/stage/ShowPoster';
@@ -36,11 +38,16 @@ export function MessagesInboxPanel({ embedded = false, onBack }: { embedded?: bo
   const [people, setPeople] = useState<Person[] | null>(null);
   const [show, setShow] = useState<Show | null>(null);
 
-  const load = useCallback(() => {
-    apiFetch<{ conversations: ConvItem[] }>('/api/messages')
-      .then((d) => { setConversations(d.conversations ?? []); setFailed(false); })
-      .catch(() => setFailed(true));
+  const [round, setRound] = useState(0);
+
+  const read = useCallback(async () => {
+    const d = await apiFetch<{ conversations: ConvItem[] }>('/api/messages');
+    setConversations(d.conversations ?? []);
+    setFailed(false);
   }, []);
+  const load = useCallback(() => { read().catch(() => setFailed(true)); }, [read]);
+  /** Pulled down: the same list again, then what hangs off it. A failure is said, and the old list stays. */
+  const refresh = useCallback(async () => { await read(); setRound((n) => n + 1); }, [read]);
 
   useEffect(() => {
     const token = localStorage.getItem('token');
@@ -75,9 +82,13 @@ export function MessagesInboxPanel({ embedded = false, onBack }: { embedded?: bo
       if (on) setPeople(list);
     })().catch(() => { if (on) setPeople(null); });
     return () => { on = false; };
-  }, [ready]);
+  }, [ready, round]);
 
   const empty = ready && conversations.length === 0;
+  // In the home pager the panel scrolls by itself and belongs to Home, which has no pull.
+  const pull = (list: ReactNode) => (embedded ? list : (
+    <PullToRefresh onRefresh={refresh} disabled={!ready} className="min-h-[calc(100vh-60px)]">{list}</PullToRefresh>
+  ));
 
   return (
     <div className={`${embedded ? 'min-h-full' : 'min-h-screen'} bg-ground text-primary`}>
@@ -92,7 +103,7 @@ export function MessagesInboxPanel({ embedded = false, onBack }: { embedded?: bo
         </div>
       </header>
 
-      <div className="mx-auto max-w-[630px] px-4" style={{ paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}>
+      {pull(<div className="mx-auto max-w-[630px] px-4" style={{ paddingBottom: 'calc(var(--tabbar-h) + 28px)' }}>
         {loggedOut ? (
           <EmptyLine
             title="Sign in to see your messages."
@@ -151,10 +162,10 @@ export function MessagesInboxPanel({ embedded = false, onBack }: { embedded?: bo
               <Link href="/search" className="q-btn q-btn-quiet mt-5">Find people</Link>
             )}
 
-            <Section><NotesRow /></Section>
+            <Section><NotesRow refreshKey={round} /></Section>
           </>
         )}
-      </div>
+      </div>)}
     </div>
   );
 }
@@ -199,7 +210,7 @@ function SayHello({ people }: { people: Person[] }) {
       <h2 className="t-h2">Say hello</h2>
       <p className="mt-0.5 text-body text-secondary">People you follow and have not messaged</p>
       {error && <p role="alert" className="mt-2 text-body text-live">{error}</p>}
-      <div data-pager-exempt-x className="scrollbar-hide -mx-4 mt-3.5 flex gap-2.5 overflow-x-auto px-4">
+      <div data-pager-exempt-x className="scrollbar-hide -mx-4 mt-3.5 flex gap-2.5 overflow-x-auto overflow-y-hidden px-4">
         {people.map((p) => (
           <button
             key={p.id}
