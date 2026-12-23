@@ -9,7 +9,7 @@ import { applyCreatorBoost } from './growth';
 import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
-import { liveAlertData } from '../services/liveAlerts';
+import { liveAlertData, SAME_LIVE_MS } from '../services/liveAlerts';
 import { admitShow, wasTurnedAway } from '../services/birthDate';
 
 export const muxWebhookRouter = Router();
@@ -93,8 +93,17 @@ async function processEvent(event: any) {
       // Broadcast has started — update stream status to LIVE
       const muxStreamId = data?.id;
       if (muxStreamId) {
+        // First, before anything is written: a show that is turned away keeps
+        // its old end, is never live and alerts nobody.
         const admitted = await admitShow(muxStreamId, data.active_asset_id);
         if (admitted === 'away') break;
+        // Back within the half hour is the same live going on: it has not
+        // ended. Left in place, that old end would make a later message about
+        // this live look like a new one.
+        await prisma.stream.updateMany({
+          where: { muxStreamId, endedAt: { gt: new Date(Date.now() - SAME_LIVE_MS) } },
+          data: { endedAt: null },
+        });
         await prisma.stream.updateMany({
           where: { muxStreamId },
           data: {
@@ -102,6 +111,10 @@ async function processEvent(event: any) {
             ...(admitted === 'start' ? { startedAt: new Date() } : {}),
           },
         });
+
+        // They may have said they are under 18 while this was being written, too
+        // late for their answer to find a live show. This ends it.
+        if ((await admitShow(muxStreamId)) === 'away') break;
 
         // Mark creator as live
         const stream = await prisma.stream.findFirst({

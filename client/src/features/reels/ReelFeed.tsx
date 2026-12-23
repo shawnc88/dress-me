@@ -41,7 +41,7 @@ export function ReelFeed({ seedReel, showBack = false }: { seedReel?: ReelData; 
     if (!localStorage.getItem('token')) { goSignIn(); return; }
     const next = !followed[creatorId];
     setFollowed((f) => ({ ...f, [creatorId]: next }));
-    apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId }) })
+    apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId, follow: next }) })
       .catch(() => setFollowed((f) => ({ ...f, [creatorId]: !next })));
   }
 

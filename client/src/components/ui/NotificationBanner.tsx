@@ -10,7 +10,7 @@ import { giftOf } from '@/lib/giftNote';
 import { openReplay } from '@/lib/spectacle/replay';
 import { useAuthStore } from '@/store/authStore';
 import {
-  BannerQueue, hideAfter, hidesLiveCard, liveCardOf, userIdOf,
+  BannerQueue, FOLLOWED_EVENT, hideAfter, hidesLiveCard, liveCardOf, spokenLive, userIdOf,
   type LiveCard, type Notif, type VideoState,
 } from '@/lib/bannerQueue';
 
@@ -104,7 +104,7 @@ export function NotificationBanner() {
       : { y: above, pointerEvents: 'none' as const }),
   };
   const spoken = !shown ? '' : shown.live
-    ? [`${shown.live.name} is live now`, shown.live.title].filter(Boolean).join('. ')
+    ? spokenLive(shown.live)
     : [shown.n.title, shown.n.body].filter(Boolean).join('. ');
 
   return (
@@ -135,7 +135,7 @@ export function NotificationBanner() {
             onTouchStart={(e) => e.stopPropagation()}
             onTouchMove={(e) => e.stopPropagation()}
             onTouchEnd={(e) => e.stopPropagation()}
-            className="fixed inset-x-3 z-[95] mx-auto max-w-[430px]"
+            className="fixed inset-x-3 z-[95] mx-auto max-w-[430px] overflow-hidden rounded-2xl bg-ink-800 shadow-[0_12px_32px_rgba(0,0,0,0.55)]"
             style={{ top: 'calc(env(safe-area-inset-top, 0px) + 8px)' }}
           >
             <button
@@ -144,7 +144,7 @@ export function NotificationBanner() {
               onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) banner.hold('focus'); }}
               onBlur={() => banner.release('focus')}
               aria-label={shown.live ? `${spoken}. Open the room.` : undefined}
-              className="block w-full touch-none select-none overflow-hidden rounded-2xl bg-ink-800 text-left shadow-[0_12px_32px_rgba(0,0,0,0.55)] active:opacity-90"
+              className="block w-full touch-none select-none text-left active:opacity-90"
             >
               {shown.live ? (
                 <>
@@ -162,13 +162,16 @@ export function NotificationBanner() {
                   )}
                   <span className="flex items-center gap-3 px-4 pt-3">
                     <span className="min-w-0 flex-1">
-                      <span className="line-clamp-2 break-words text-body-lg text-primary">
-                        <span className="t-name">{shown.live.name}</span> <span className="whitespace-nowrap">is live now</span>
+                      {shown.live.first && <span className="mb-0.5 block text-label text-secondary">New on Be With Me</span>}
+                      {/* A long name is cut, never the news: that goes to its own line. */}
+                      <span className="flex flex-wrap gap-x-[0.28em] text-body-lg text-primary">
+                        <span className="t-name max-w-full truncate">{shown.live.name}</span>
+                        <span>{shown.live.first ? 'is live for the first time' : 'is live now'}</span>
                       </span>
-                      {shown.live.title && <span className="block truncate text-body text-secondary">{shown.live.title}</span>}
+                      {shown.live.first ? <span className="block text-body text-secondary">Come say hi.</span> : shown.live.title && <span className="block truncate text-body text-secondary">{shown.live.title}</span>}
                       {shown.live.channel && <span className="mt-1 block truncate text-label text-tertiary">{shown.live.channel}</span>}
                     </span>
-                    <span className="shrink-0 rounded-full bg-paper px-4 py-2 text-label text-black">Watch</span>
+                    {!shown.live.followId && <span className="shrink-0 rounded-full bg-paper px-4 py-2 text-label text-black">Watch</span>}
                   </span>
                 </>
               ) : (
@@ -177,15 +180,73 @@ export function NotificationBanner() {
                   <span className="line-clamp-2 text-body text-secondary">{shown.n.body}</span>
                 </span>
               )}
-              {/* drag affordance */}
-              <span className="flex justify-center pb-2 pt-2.5" aria-hidden>
-                <span className="h-1 w-9 rounded-full bg-white/15" />
-              </span>
+              {!shown.live?.followId && <Grip />}
             </button>
+            {shown.live?.followId && (
+              <div className="touch-none select-none">
+                <div className="flex gap-2.5 px-4 pt-3">
+                  <FollowButton
+                    creatorId={shown.live.followId}
+                    name={shown.live.name}
+                    pressed={(e) => !notATap.current || e.detail === 0}
+                    onFocus={() => banner.hold('focus')}
+                    onBlur={() => banner.release('focus')}
+                  />
+                  {/* The picture above opens the room too; this is the same thing to a screen reader. */}
+                  <button type="button" tabIndex={-1} aria-hidden onClick={(e) => open(e, shown.n)} className="q-btn min-w-0 flex-1 bg-paper text-black">Watch</button>
+                </div>
+                <Grip />
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
     </>
+  );
+}
+
+/** The small bar that says the card can be pushed up. */
+const Grip = () => (
+  <span className="flex justify-center pb-2 pt-2.5" aria-hidden>
+    <span className="h-1 w-9 rounded-full bg-white/15" />
+  </span>
+);
+
+/** Follows and stays put: the card goes up by itself, and unfollowing is not done from here. */
+function FollowButton({ creatorId, name, pressed, onFocus, onBlur }: {
+  creatorId: string;
+  name: string;
+  /** False at the end of a drag. */
+  pressed: (e: React.MouseEvent) => boolean;
+  onFocus: () => void;
+  onBlur: () => void;
+}) {
+  const [state, setState] = useState<'no' | 'saving' | 'yes' | 'failed'>('no');
+  const done = state === 'saving' || state === 'yes';
+  function follow(e: React.MouseEvent) {
+    if (done || !pressed(e)) return;
+    setState('saving');
+    // `follow: true`: if they already follow from somewhere else, it stays that way.
+    apiFetch<{ followed: boolean }>('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId, follow: true }) })
+      .then((d) => {
+        setState(d?.followed ? 'yes' : 'failed');
+        if (d?.followed) window.dispatchEvent(new CustomEvent(FOLLOWED_EVENT, { detail: { creatorId } }));
+      })
+      .catch(() => setState('failed'));
+  }
+  const label = done ? 'Following' : state === 'failed' ? 'Try again' : 'Follow';
+  return (
+    <button
+      type="button"
+      onClick={follow}
+      onFocus={(e) => { if (e.currentTarget.matches(':focus-visible')) onFocus(); }}
+      onBlur={onBlur}
+      aria-disabled={done || undefined}
+      aria-label={state === 'failed' ? `Follow didn't save. Try again to follow ${name}` : `${label} ${name}`}
+      className="q-btn q-btn-quiet min-w-0 flex-1 !bg-ink-700"
+    >
+      {label}
+    </button>
   );
 }
 

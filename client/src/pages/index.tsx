@@ -5,6 +5,8 @@ import dynamic from 'next/dynamic';
 import { motion, useMotionValue, animate, useReducedMotion } from 'framer-motion';
 import { ClipApron, ClipMoreSheet, Note, SoundButton, lengthLabel, mixByDate, muxStill, shareLink } from '@/components/home/ClipApron';
 import { LivePreview, LiveTab, type Tile } from '@/components/home/LiveTab';
+import { FOLLOWED_EVENT } from '@/lib/bannerQueue';
+import { NewHere, useNewcomers } from '@/components/home/NewHere';
 import { NextShowStrip } from '@/components/home/NextShowStrip';
 import { Stage } from '@/components/stage/Stage';
 import { EmptyLine } from '@/components/ui/EmptyLine';
@@ -202,11 +204,20 @@ export default function Home() {
       })
       .catch(() => {});
   }, []);
+  // Followed on the drop-down card, over this screen.
+  useEffect(() => {
+    const onFollowed = (e: Event) => {
+      const id = (e as CustomEvent<{ creatorId: string }>).detail.creatorId;
+      setFollowed((prev) => ({ ...prev, [id]: true }));
+    };
+    window.addEventListener(FOLLOWED_EVENT, onFollowed);
+    return () => window.removeEventListener(FOLLOWED_EVENT, onFollowed);
+  }, []);
   const toggleFollow = useCallback((creatorId: string) => {
     if (!localStorage.getItem('token')) { goSignIn(); return; }
     const next = !followedRef.current[creatorId];
     setFollowed((prev) => ({ ...prev, [creatorId]: next }));
-    apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId }) })
+    apiFetch('/api/feed/follow', { method: 'POST', body: JSON.stringify({ creatorId, follow: next }) })
       .catch(() => {
         setFollowed((prev) => ({ ...prev, [creatorId]: !next }));
         setNote(next ? "Follow didn't save. Try again." : "Unfollow didn't save. Try again.");
@@ -226,6 +237,8 @@ export default function Home() {
     }
     return [...live, ...mixed];
   }, [tab, feed, shows, liveOnTop, followedHere, blocked]);
+
+  const newcomers = useNewcomers(tab === 'following');
 
   /* ─── Likes ──────────────────────────────────────────────────────────── */
   const [liked, setLiked] = useState<Record<string, boolean>>({});
@@ -800,6 +813,7 @@ export default function Home() {
   }
 
   const people = suggestions(feed ?? [], blocked);
+  const newHere = newcomers.filter((p) => !blocked.has(p.creatorId));
   const recording = (feed ?? []).find((i) => i.kind === 'waslive' && !blocked.has(i.creatorId));
   const solid = scrolled || (items.length === 0 && tab !== 'live');
   // The next show's poster is under the tabs, in its host's color.
@@ -897,7 +911,8 @@ export default function Home() {
                     <>
                       <EmptyLine title="Follow a few people" detail="Their clips and shows come here." className="!pb-3" />
                       {!me && <Row title="Sign in" detail="To follow people and get told when they start" href="/auth/login" />}
-                      {people.map((p) => {
+                      <NewHere people={newHere} followed={followed} onToggle={(id) => { haptic('light'); toggleFollow(id); }} />
+                      {people.filter((p) => !newHere.some((n) => n.creatorId === p.creatorId)).map((p) => {
                         const on = !!followed[p.creatorId];
                         return (
                           <Row

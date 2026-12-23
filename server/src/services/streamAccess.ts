@@ -40,6 +40,18 @@ export async function canWatchStream(
   return !!(await getActiveFanSubGrant(user.userId, stream.creatorId, db));
 }
 
+/** Everyone the members' door opens for: the same two ways in as above. */
+export async function memberUserIds(creatorId: string): Promise<string[]> {
+  const [subs, grants] = await Promise.all([
+    prisma.fanSubscription.findMany({ where: { creatorId, status: 'ACTIVE' }, select: { userId: true } }),
+    prisma.fanSubGrant.findMany({
+      where: { creatorId, status: 'ACTIVE', currentPeriodEnd: { gt: new Date() } },
+      select: { recipientUserId: true },
+    }),
+  ]);
+  return [...new Set([...subs.map((s) => s.userId), ...grants.map((g) => g.recipientUserId)])];
+}
+
 export interface Playback {
   playbackUrl: string | null;
   tokens: { video?: string; thumbnail?: string; storyboard?: string } | null;

@@ -8,7 +8,8 @@ import { sendModerationAlert } from './email';
  * registered by the native app via /api/push/register-device).
  *
  * Env-gated and fully inert until configured, so it can deploy ahead of the
- * 1.1 binary. Required env on Render:
+ * 1.1 binary. Resolves to true when Apple took it for at least one phone.
+ * Required env on Render:
  *   APNS_KEY        — contents of the .p8 APNs auth key (BEGIN/END PRIVATE KEY)
  *   APNS_KEY_ID     — the key's 10-char id from developer.apple.com → Keys
  *   APNS_TEAM_ID    — 86CMXZP2MZ
@@ -46,14 +47,14 @@ function getProvider(): apn.Provider | null {
 export async function sendApnsToUser(
   userId: string,
   payload: { title: string; body: string; url?: string },
-): Promise<void> {
+): Promise<boolean> {
   const p = getProvider();
-  if (!p) return; // not configured yet — web push still covers browsers
+  if (!p) return false; // not configured yet — web push still covers browsers
 
   const devices = await prisma.pushDevice.findMany({
     where: { userId, platform: 'ios', isActive: true },
   });
-  if (devices.length === 0) return;
+  if (devices.length === 0) return false;
 
   const note = new apn.Notification();
   note.alert = { title: payload.title, body: payload.body };
@@ -95,7 +96,9 @@ export async function sendApnsToUser(
     if (result.sent.length > 0) {
       logger.debug(`APNs: ${result.sent.length}/${devices.length} delivered for user ${userId}`);
     }
+    return result.sent.length > 0;
   } catch (err: any) {
     logger.error(`APNs send failed: ${err.message}`);
+    return false;
   }
 }

@@ -1,11 +1,15 @@
 import { prisma } from '../utils/prisma';
-import { sendPushToUser } from './pushNotifications';
+import { peopleWithPush, ringUser, sendPushToUser } from './pushNotifications';
 import { logger } from '../utils/logger';
 import { alertOwners } from './ownerAlerts';
 import { ageStatus } from './ageCheck';
 import { emitNotifications } from './notifications';
-import { claimLiveAlert, liveAlertData, LOUD_ALERT_EVERY_MS, preferencesAllow } from './liveAlerts';
-import { getBlockedUserIds } from '../utils/moderation';
+import {
+  claimLiveAlert, didRing, IN_APP, isFirstLive, lateAtNight, LIVE_ALERT_TYPES, liveAlertData, LOUD_ALERT_EVERY_MS,
+  preferencesAllow, RANG, RINGING, STRANGER_RINGS_PER_DAY, strangerLock,
+} from './liveAlerts';
+import { memberUserIds } from './streamAccess';
+import { getBlockedUserIds, LISTED_PERSON } from '../utils/moderation';
 
 // ─── Check if notification should be sent ───────────────────────
 
@@ -45,12 +49,13 @@ async function recordDelivery(userId: string, type: string, title: string, body:
 
 // ─── Smart notification senders ─────────────────────────────────
 
-// While the community is small, a live room is news for everyone: every
-// person with the app installed hears about it, not only followers. Past
-// this many installed devices it falls back to followers + RSVPs so it never
-// turns into spam at scale.
-const GO_LIVE_BROADCAST_MAX_DEVICES = 500;
-const PUSHES_AT_ONCE = 10;
+// While the community is small, a live room is news for everyone, not only
+// followers: phones ring, and people without phone alerts find it in their
+// notifications list. Past this many phones (or this many people, for the
+// list) it falls back to followers + RSVPs, so neither the noise nor the rows
+// grow with the community.
+const GO_LIVE_BROADCAST_MAX = 500;
+const PUSHES_AT_ONCE = 20;
 
 /**
  * Never tell the broadcaster about their own show, or anyone on either side of
@@ -66,14 +71,60 @@ async function notForThem(creatorUserId: string | undefined): Promise<Set<string
   return skip;
 }
 
+/**
+ * Everyone who is not a fan but may hear about this live, and whether their
+ * phones may ring. A members-only show is news for members: anyone else would
+ * tap through to a locked door.
+ */
+async function strangersToTell(creatorId: string, streamType: string | undefined): Promise<{ ids: string[]; mayRing: boolean }> {
+  if (streamType !== 'PUBLIC') return { ids: await memberUserIds(creatorId), mayRing: true };
+  const [phones, people] = await Promise.all([
+    peopleWithPush(),
+    prisma.user.findMany({
+      where: { ...LISTED_PERSON, deletedAt: null },
+      select: { id: true },
+      take: GO_LIVE_BROADCAST_MAX + 1,
+    }),
+  ]);
+  const mayRing = phones.size <= GO_LIVE_BROADCAST_MAX;
+  return {
+    ids: [
+      ...(mayRing ? phones : []),
+      ...(people.length <= GO_LIVE_BROADCAST_MAX ? people.map(p => p.id) : []),
+    ],
+    mayRing,
+  };
+}
+
+/** Do this for each, a few at a time. A slow one holds up only its own place. */
+async function eachOf<T>(items: T[], atOnce: number, work: (item: T) => Promise<void>) {
+  const waiting = items.values();
+  await Promise.all(Array.from({ length: Math.min(atOnce, items.length) }, async () => {
+    for (const item of waiting) await work(item);
+  }));
+}
+
+/**
+ * Tell people that a creator is live.
+ *
+ * Fans (followers, and anyone who said yes to this show) are always rung.
+ * Everyone else is rung for at most STRANGER_RINGS_PER_DAY creators a day and
+ * never late at night; past that it is in the app only. Own switches and quiet
+ * hours come first for everybody. A hidden creator reaches fans only, a deleted
+ * one nobody.
+ */
 export async function notifyCreatorLive(creatorId: string, creatorName: string, streamTitle: string, streamId: string) {
-  const creator = await prisma.creatorProfile.findUnique({
-    where: { id: creatorId },
-    select: {
-      userId: true,
-      user: { select: { hiddenFromPublic: true, username: true, displayName: true, avatarUrl: true } },
-    },
-  });
+  const [creator, stream] = await Promise.all([
+    prisma.creatorProfile.findUnique({
+      where: { id: creatorId },
+      select: {
+        userId: true,
+        user: { select: { hiddenFromPublic: true, deletedAt: true, username: true, displayName: true, avatarUrl: true } },
+      },
+    }),
+    prisma.stream.findUnique({ where: { id: streamId }, select: { streamType: true } }),
+  ]);
+  if (creator?.user.deletedAt) return;
 
   // Followers + RSVP'd viewers (RSVP is a stronger commitment than a follow
   // and works without following), deduped.
@@ -89,107 +140,136 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
   const going = new Set(rsvps.map(r => r.userId));
   const fans = new Set([...followers, ...going]);
 
-  // Everyone else with the app installed. Skipped for hidden (test/review)
-  // accounts, whose rooms should not page real people.
-  const everyone = new Set<string>();
-  if (creator && !creator.user.hiddenFromPublic) {
-    const devices = await prisma.pushDevice.findMany({
-      where: { isActive: true },
-      select: { userId: true },
-      distinct: ['userId'],
-    });
-    if (devices.length <= GO_LIVE_BROADCAST_MAX_DEVICES) {
-      devices.forEach(d => everyone.add(d.userId));
-    }
-  }
+  const [others, skip] = await Promise.all([
+    !creator || creator.user.hiddenFromPublic ? { ids: [], mayRing: false } : strangersToTell(creatorId, stream?.streamType),
+    notForThem(creator?.userId),
+  ]);
+  const candidates = [...new Set([...fans, ...others.ids])].filter(id => !skip.has(id));
 
-  const skip = await notForThem(creator?.userId);
-  const candidates = [...new Set([...fans, ...everyone])].filter(id => !skip.has(id));
-
-  // Follows and RSVPs can outlive an account, so check it still exists.
-  const [people, prefs] = await Promise.all([
-    prisma.user.findMany({ where: { id: { in: candidates }, deletedAt: null }, select: { id: true } }),
+  // Follows and RSVPs can outlive an account, so check it still exists. Our own
+  // house, test and review accounts hear only about people they follow.
+  const [people, prefs, phones] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: candidates }, deletedAt: null, OR: [{ id: { in: [...fans] } }, LISTED_PERSON] },
+      select: { id: true },
+    }),
     prisma.notificationPreference.findMany({ where: { userId: { in: candidates } } }),
+    peopleWithPush(candidates),
   ]);
   const prefsOf = new Map(prefs.map(p => [p.userId, p]));
-  const wanted = people.map(p => p.id).filter(id => preferencesAllow(prefsOf.get(id), 'creator_live'));
+  const wanted = people
+    .map(p => p.id)
+    .filter(id => preferencesAllow(prefsOf.get(id), 'creator_live'));
+  if (wanted.length === 0) return;
 
-  const body = streamTitle || 'Live now';
   const live = liveAlertData(
     { id: streamId, title: streamTitle, creatorId },
     creator && { userId: creator.userId, ...creator.user },
     creatorName,
   );
-  const titleFor = (id: string) => (fans.has(id) ? `${creatorName} is live now` : `${creatorName} just went live`);
-
-  const cardFor = (userId: string) => ({
-    userId,
-    type: 'stream_live',
-    title: titleFor(userId),
-    body,
-    data: { ...live, follows: followers.has(userId), going: going.has(userId) },
-  });
+  const cardFor = (userId: string, first: boolean) => {
+    const firstLive = first && !fans.has(userId);
+    return {
+      userId,
+      type: 'stream_live',
+      title: firstLive ? 'New on Be With Me' : `${creatorName} is live now`,
+      body: firstLive ? `${creatorName} is live for the first time. Come say hi.` : streamTitle || 'Live now',
+      data: { ...live, follows: followers.has(userId), going: going.has(userId), firstLive },
+    };
+  };
 
   // A creator who starts three times in a quarter of an hour rings each phone
-  // once. The later lives only drop down in an app that is open. Someone who
-  // said yes to this very show is always rung for it, once.
+  // once and leaves one row in the list. The later lives only drop down in an
+  // app that is open. Someone who said yes to this very show is always rung
+  // for it, once.
   // The bell row and the record that they were told are saved together: one
   // without the other means a lost alert, or a second one on a reconnect.
-  const { rows, quiet } = wanted.length === 0 ? { rows: [], quiet: [] as string[] } : await claimLiveAlert('fans', streamId, async (tx, since) => {
-    const [told, rung] = await Promise.all([
-      tx.notificationDelivery.findMany({
-        where: {
-          userId: { in: wanted },
-          notificationType: { in: ['creator_live', 'creator_live_in_app'] },
-          data: { path: ['streamId'], equals: streamId },
-          sentAt: { gt: since },
-        },
-        select: { userId: true },
-      }),
-      tx.notificationDelivery.findMany({
-        where: {
-          userId: { in: wanted },
-          notificationType: { in: ['creator_live'] },
-          data: { path: ['creatorId'], equals: creatorId },
-          sentAt: { gt: new Date(Date.now() - LOUD_ALERT_EVERY_MS) },
-        },
-        select: { userId: true, data: true },
-      }),
-    ]);
-    const already = new Set(told.map(d => d.userId));
-    const rungLately = new Set(rung.map(d => d.userId));
-    const rungForThis = new Set(rung.filter(d => (d.data as { streamId?: string } | null)?.streamId === streamId).map(d => d.userId));
-    const fresh = wanted.filter(id => !already.has(id));
-    const isLoud = (id: string) => !rungLately.has(id) || (going.has(id) && !rungForThis.has(id));
-    const loud = fresh.filter(isLoud);
-    const quiet = fresh.filter(id => !isLoud(id));
-    if (fresh.length === 0) return { rows: [], quiet };
-    await tx.notificationDelivery.createMany({
-      data: fresh.map(userId => ({
-        userId,
-        notificationType: isLoud(userId) ? 'creator_live' : 'creator_live_in_app',
-        title: titleFor(userId),
-        body,
-        data: { streamId, creatorId },
-      })),
+  const claimed = await claimLiveAlert('fans', streamId, async (tx, since) => {
+    const lately = await tx.notificationDelivery.findMany({
+      where: {
+        userId: { in: wanted },
+        notificationType: { in: [...LIVE_ALERT_TYPES] },
+        data: { path: ['creatorId'], equals: creatorId },
+        sentAt: { gt: new Date(Math.min(since.getTime(), Date.now() - LOUD_ALERT_EVERY_MS)) },
+      },
+      select: { userId: true, notificationType: true, data: true, sentAt: true },
     });
-    return { rows: await tx.notification.createManyAndReturn({ data: loud.map(cardFor) }), quiet };
+    const already = new Set<string>();
+    const rung = new Set<string>(); // rung by this creator in the last hours
+    const rungForThis = new Set<string>();
+    const listed = new Set<string>(); // has a row about them in the list from the last hours
+    const listedForThis = new Set<string>();
+    const toldFirst = new Set<string>(); // heard "for the first time" already, before a restart
+    for (const d of lately) {
+      const about = d.data as { streamId?: string; listed?: boolean; first?: boolean; stranger?: boolean } | null;
+      const thisRoom = about?.streamId === streamId;
+      if (thisRoom && d.sentAt > since) already.add(d.userId);
+      if (about?.first && about.stranger) toldFirst.add(d.userId);
+      if (d.sentAt.getTime() <= Date.now() - LOUD_ALERT_EVERY_MS) continue;
+      const rang = didRing(d);
+      if (rang) { rung.add(d.userId); if (thisRoom) rungForThis.add(d.userId); }
+      if (rang || about?.listed) { listed.add(d.userId); if (thisRoom) listedForThis.add(d.userId); }
+    }
+    const fresh = wanted.filter(id => !already.has(id));
+    if (fresh.length === 0) return { rows: [], toRing: [], unlisted: [], first: false };
+    const first = await isFirstLive(tx, creatorId, streamId, since);
+
+    const due = (id: string, had: Set<string>, hadForThis: Set<string>) => !had.has(id) || (going.has(id) && !hadForThis.has(id));
+    const canRing = fresh.filter(id => phones.has(id) && due(id, rung, rungForThis));
+    const loud = new Set(canRing.filter(id => fans.has(id)));
+    const strangers = others.mayRing ? canRing.filter(id => !fans.has(id)) : [];
+    if (strangers.length > 0 && !lateAtNight()) {
+      // Counted under one lock for everybody, so creators who start at the
+      // same moment cannot each see room for one more.
+      await strangerLock(tx);
+      const today = await tx.notificationDelivery.findMany({
+        where: {
+          userId: { in: strangers },
+          notificationType: { in: [RANG, RINGING] },
+          data: { path: ['stranger'], equals: true },
+          sentAt: { gt: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+        },
+        select: { userId: true, notificationType: true, sentAt: true },
+      });
+      const rings = new Map<string, number>();
+      for (const d of today.filter(didRing)) rings.set(d.userId, (rings.get(d.userId) ?? 0) + 1);
+      for (const id of strangers) if ((rings.get(id) ?? 0) < STRANGER_RINGS_PER_DAY) loud.add(id);
+    }
+
+    const inList = new Set(fresh.filter(id => loud.has(id) || due(id, listed, listedForThis)));
+    const cards = fresh.map(id => cardFor(id, first && !toldFirst.has(id)));
+    const told = await tx.notificationDelivery.createManyAndReturn({
+      data: cards.map(({ userId, title, body }) => ({
+        userId,
+        notificationType: loud.has(userId) ? RINGING : IN_APP,
+        title,
+        body,
+        data: { streamId, creatorId, first, stranger: !fans.has(userId), listed: inList.has(userId) },
+      })),
+      select: { id: true, userId: true, notificationType: true, title: true, body: true },
+    });
+    const rows = await tx.notification.createManyAndReturn({ data: cards.filter(c => inList.has(c.userId)) });
+    return { rows, toRing: told.filter(d => d.notificationType === RINGING), unlisted: cards.filter(c => !inList.has(c.userId)), first };
   }, creatorId);
 
   // Open apps first, then the phones. A push can take a second each, and the
   // drop-down must not wait in that line.
   emitNotifications([
-    ...rows,
-    ...quiet.map(userId => ({ ...cardFor(userId), id: `live-${streamId}-${Date.now()}`, isRead: true, createdAt: new Date() })),
+    ...claimed.rows,
+    ...claimed.unlisted.map(card => ({ ...card, id: `live-${streamId}-${Date.now()}`, isRead: true, createdAt: new Date() })),
   ]);
-  for (let i = 0; i < rows.length; i += PUSHES_AT_ONCE) {
-    await Promise.allSettled(
-      rows.slice(i, i + PUSHES_AT_ONCE).map(row =>
-        sendPushToUser(row.userId, { title: row.title, body, url: `/stream/${streamId}` }),
-      ),
-    );
-  }
-  logger.info(`Smart push: creator_live for ${creatorName} rang ${rows.length}/${candidates.length}, in-app only ${quiet.length} (${fans.size} followers+rsvps, ${everyone.size} installed)`);
+  // Each is written down as soon as it is known. A phone that did not take the
+  // push was not rung: it must not use up one of the day's alerts, or keep the
+  // next live quiet. The same goes for those a restart cut off.
+  let rang = 0;
+  await eachOf(claimed.toRing, PUSHES_AT_ONCE, async ({ id, userId, title, body }) => {
+    const took = await ringUser(userId, { title, body, url: `/stream/${streamId}` }).catch(() => false);
+    if (took) rang++;
+    await prisma.notificationDelivery
+      .updateMany({ where: { id }, data: { notificationType: took ? RANG : IN_APP } })
+      .catch((err) => logger.error(`Smart push: could not record a ring: ${err.message}`));
+  });
+  logger.info(`Smart push: creator_live for ${creatorName}${claimed.first ? ' (first live)' : ''} rang ${rang}/${candidates.length}, listed ${claimed.rows.length}, dropped down only ${claimed.unlisted.length} (${fans.size} followers+rsvps)`);
 }
 
 // T-minus-15 reminder for scheduled shows. Swept every 5 minutes from
@@ -323,109 +403,4 @@ export async function notifyNewFollower(userId: string, followerName: string) {
   const body = 'You have a new follower!';
   await sendPushToUser(userId, { title, body, url: '/profile' });
   await recordDelivery(userId, 'follow', title, body);
-}
-
-// ─── Playbook reminders ────────────────────────────────────────
-
-export async function notifyPlaybookReminder(userId: string, taskType: 'live' | 'reel', taskTitle: string, cta: string) {
-  const type = taskType === 'live' ? 'creator_live' : 'creator_reel';
-  if (!(await shouldSend(userId, type))) return;
-  const title = taskType === 'live' ? 'Go live now — your best time!' : 'Post your reel today';
-  const body = cta || taskTitle;
-  const url = taskType === 'live' ? '/dashboard/go-live' : '/create-reel';
-  await sendPushToUser(userId, { title, body, url });
-  await recordDelivery(userId, `playbook_${taskType}`, title, body);
-}
-
-/** Run daily: sends playbook reminders to all creators with tasks for today */
-export async function sendPlaybookReminders() {
-  const dayNames = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
-  const today = dayNames[new Date().getUTCDay()];
-
-  // Only send on playbook days
-  if (!['MONDAY', 'WEDNESDAY', 'FRIDAY'].includes(today)) return;
-
-  // Get Monday of current week
-  const now = new Date();
-  const dayNum = now.getUTCDay();
-  const diff = dayNum === 0 ? -6 : 1 - dayNum;
-  const weekStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + diff));
-
-  const playbooks = await prisma.weeklyPlaybook.findMany({
-    where: { weekStart },
-    include: { creator: { include: { user: true } } },
-  });
-
-  let sent = 0;
-  for (const pb of playbooks) {
-    const tasks = pb.tasks as any[];
-    const completedIds = pb.completedIds as string[];
-
-    // Find today's incomplete live/reel tasks
-    const todayTasks = tasks.filter(
-      (t: any) => t.day === today && (t.type === 'live' || t.type === 'reel') && !completedIds.includes(t.id)
-    );
-
-    for (const task of todayTasks) {
-      await notifyPlaybookReminder(pb.creator.userId, task.type, task.title, task.cta);
-      sent++;
-    }
-  }
-
-  logger.info(`Playbook reminders: sent ${sent} notifications for ${today}`);
-
-  // Goal-based notifications (Thursday/Saturday — nudge towards weekly targets)
-  if (['THURSDAY', 'SATURDAY'].includes(today)) {
-    await sendGoalReminders(weekStart);
-  }
-}
-
-/** Send goal-proximity push notifications to creators close to their weekly targets */
-async function sendGoalReminders(weekStart: Date) {
-  const creators = await prisma.creatorProfile.findMany({
-    where: { isOnboarded: true },
-    include: { user: true },
-  });
-
-  let sent = 0;
-  for (const creator of creators) {
-    const liveCount = await prisma.stream.count({
-      where: { creatorId: creator.id, startedAt: { gte: weekStart }, status: { in: ['ENDED', 'ARCHIVED', 'LIVE'] } },
-    });
-    const reelCount = await prisma.reel.count({
-      where: { creatorId: creator.id, createdAt: { gte: weekStart } },
-    });
-
-    // "You're close to your weekly goal" — 2/3 lives or 2/3 reels
-    if (liveCount === 2) {
-      if (await shouldSend(creator.userId, 'streak_reminder')) {
-        const title = 'One more live to hit your weekly goal!';
-        const body = `You've done ${liveCount}/3 lives this week. Go live once more to crush it!`;
-        await sendPushToUser(creator.userId, { title, body, url: '/dashboard/go-live' });
-        await recordDelivery(creator.userId, 'playbook_goal', title, body);
-        sent++;
-      }
-    }
-    if (reelCount === 2) {
-      if (await shouldSend(creator.userId, 'streak_reminder')) {
-        const title = 'One more reel to complete your week!';
-        const body = `${reelCount}/3 reels done. Post one more and you've nailed it!`;
-        await sendPushToUser(creator.userId, { title, body, url: '/create-reel' });
-        await recordDelivery(creator.userId, 'playbook_goal', title, body);
-        sent++;
-      }
-    }
-
-    // Achievement unlock — all goals hit
-    if (liveCount >= 3 && reelCount >= 3) {
-      if (await shouldSend(creator.userId, 'streak_reminder')) {
-        const title = 'Weekly goals CRUSHED!';
-        const body = '3 lives + 3 reels this week. You\'re in the top tier of creators.';
-        await sendPushToUser(creator.userId, { title, body, url: '/dashboard/playbook' });
-        await recordDelivery(creator.userId, 'playbook_goal', title, body);
-        sent++;
-      }
-    }
-  }
-  logger.info(`Goal reminders: sent ${sent} notifications`);
 }

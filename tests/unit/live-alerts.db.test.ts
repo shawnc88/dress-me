@@ -6,11 +6,27 @@ const url = process.env.PAYMENTS_TEST_DATABASE_URL;
 const isLocal = !!url && /@(localhost|127\.0\.0\.1)[:/]/.test(url);
 if (isLocal) process.env.DATABASE_URL = url;
 
-const h = vi.hoisted(() => ({ emits: [] as { room: string; row: any }[], push: vi.fn(async () => {}) }));
+const h = vi.hoisted(() => ({ emits: [] as { room: string; row: any }[], push: vi.fn(async (_userId: string, _payload: any): Promise<boolean> => true) }));
 vi.mock('../../server/src/index', () => ({
   io: { to: (room: string) => ({ emit: (_: string, row: any) => h.emits.push({ room, row }) }) },
 }));
-vi.mock('../../server/src/services/pushNotifications', () => ({ sendPushToUser: h.push }));
+// Not through index.ts for these: asked for twice at once, vitest hands out the
+// real one, which starts a server.
+vi.mock('../../server/src/services/notifications', async (original) => ({
+  ...(await original<any>()),
+  emitNotifications: (rows: any[]) => { for (const row of rows) h.emits.push({ room: `user:${row.userId}`, row }); },
+  deliverNotification: (row: any) => { void h.push(row.userId, row); h.emits.push({ room: `user:${row.userId}`, row }); },
+}));
+// Other test files share this database: only the people made here have phones.
+vi.mock('../../server/src/services/pushNotifications', async (original) => {
+  const real = await original<any>();
+  return {
+    sendPushToUser: h.push,
+    ringUser: h.push,
+    peopleWithPush: async (ids?: string[]) => new Set([...(await real.peopleWithPush(ids))].filter((id: any) => id.startsWith('la_'))),
+  };
+});
+vi.mock('../../server/src/utils/moderation', async (original) => ({ ...(await original<any>()), LISTED_PERSON: { username: 'nobody' } }));
 vi.mock('../../server/src/services/email', () => ({ sendOwnerEmail: vi.fn(async () => {}) }));
 
 describe.skipIf(!isLocal)('one loud alert per creator (database)', async () => {
@@ -35,6 +51,7 @@ describe.skipIf(!isLocal)('one loud alert per creator (database)', async () => {
 
   beforeEach(async () => {
     fan = await newUser();
+    await prisma.pushDevice.create({ data: { userId: fan, platform: 'ios', pushToken: `t_${fan}` } });
     owner = await newUser('ADMIN');
     creatorId = (await prisma.creatorProfile.create({ data: { userId: await newUser('CREATOR') } })).id;
     await prisma.userFollow.create({ data: { followerId: fan, creatorId } });

@@ -349,6 +349,12 @@
     display: none;
   }
 
+  /* A sideways row with a mouse: the thin bar stays, as there is no finger to drag it. */
+  @media (pointer: coarse) {
+    .scrollbar-hide-touch { scrollbar-width: none; }
+    .scrollbar-hide-touch::-webkit-scrollbar { display: none; }
+  }
+
   .safe-area-pt {
     padding-top: env(safe-area-inset-top, 0px);
   }

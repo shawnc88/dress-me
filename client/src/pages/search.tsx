@@ -197,7 +197,7 @@ export default function SearchRoute() {
     fetch(`${API_URL}/api/feed/follow`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ creatorId }),
+      body: JSON.stringify({ creatorId, follow: !followed.has(creatorId) }),
     })
       .then((r) => { if (!r.ok) throw new Error('follow'); })
       .catch(flip);

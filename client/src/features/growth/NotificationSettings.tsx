@@ -19,7 +19,7 @@ interface Prefs {
 }
 
 const TOGGLES: { key: keyof Prefs; label: string; detail?: string }[] = [
-  { key: 'creatorLive', label: 'Someone you follow goes live' },
+  { key: 'creatorLive', label: 'Someone goes live', detail: 'People you follow, and a few others' },
   { key: 'creatorReel', label: 'New reels', detail: 'From people you follow' },
   { key: 'creatorStory', label: 'New stories', detail: 'From people you follow' },
   { key: 'likes', label: 'Likes' },

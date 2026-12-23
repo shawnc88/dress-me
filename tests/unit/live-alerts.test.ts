@@ -3,29 +3,51 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   db: {} as any,
   emits: [] as { room: string; event: string; row: any }[],
-  push: vi.fn(async () => {}),
+  push: vi.fn(async (_userId: string, _payload: any): Promise<boolean> => true),
+  night: false,
 }));
 
 vi.mock('../../server/src/index', () => ({
   io: { to: (room: string) => ({ emit: (event: string, row: any) => h.emits.push({ room, event, row }) }) },
 }));
-vi.mock('../../server/src/services/pushNotifications', () => ({ sendPushToUser: h.push }));
+// Not through index.ts for these: asked for twice at once, vitest hands out the
+// real one, which starts a server.
+vi.mock('../../server/src/services/notifications', async (original) => ({
+  ...(await original<any>()),
+  emitNotifications: (rows: any[]) => { for (const row of rows) h.emits.push({ room: `user:${row.userId}`, event: 'notification:new', row }); },
+}));
+vi.mock('../../server/src/services/pushNotifications', () => ({
+  sendPushToUser: h.push,
+  ringUser: h.push,
+  peopleWithPush: async (ids?: string[]) => new Set(h.db.devices.filter((id: string) => !ids || ids.includes(id))),
+}));
+// The clock on the wall must not decide these tests; lateAtNight has its own below.
+vi.mock('../../server/src/services/liveAlerts', async (original) => ({ ...(await original<any>()), lateAtNight: () => h.night }));
 vi.mock('../../server/src/services/email', () => ({ sendOwnerEmail: vi.fn(async () => {}) }));
 vi.mock('../../server/src/services/fanGrants', () => ({ getActiveFanSubGrant: async () => h.db.grant }));
 vi.mock('../../server/src/utils/prisma', () => {
   const inList = (where: any) => (r: any) => !where.userId?.in || where.userId.in.includes(r.userId);
-  const aboutRoom = (where: any) => (r: any) => !where.data || r.data?.[where.data.path[0]] === where.data.equals;
+  const aboutRoom = (where: any) => (r: any) =>
+    [where, ...(where.AND ?? [])].every((w: any) => !w.data || r.data?.[w.data.path[0]] === w.data.equals);
   const after = (where: any) => (r: any) => {
     const since = (where.sentAt ?? where.createdAt)?.gt;
     return !since || r.at > since.getTime();
+  };
+  const told = (data: any) => {
+    const row = { id: `d${h.db.deliveries.length}`, at: Date.now(), ...data, type: data.notificationType, get sentAt() { return new Date(this.at); } };
+    h.db.deliveries.push(row);
+    return row;
   };
   const deliveries = {
     findMany: async ({ where }: any) =>
       h.db.deliveries.filter((d: any) => where.notificationType.in.includes(d.type) && inList(where)(d) && aboutRoom(where)(d) && after(where)(d)),
     findFirst: async ({ where }: any) =>
-      h.db.deliveries.find((d: any) => d.type === where.notificationType && d.userId === where.userId && aboutRoom(where)(d)) ?? null,
-    create: async ({ data }: any) => h.db.deliveries.push({ at: Date.now(), ...data, type: data.notificationType }),
-    createMany: async ({ data }: any) => data.forEach((d: any) => h.db.deliveries.push({ at: Date.now(), ...d, type: d.notificationType })),
+      h.db.deliveries.find((d: any) =>
+        (where.notificationType.in ?? [where.notificationType]).includes(d.type) && (!where.userId || d.userId === where.userId) && aboutRoom(where)(d)) ?? null,
+    create: async ({ data }: any) => told(data),
+    createManyAndReturn: async ({ data }: any) => data.map(told),
+    updateMany: async ({ where, data }: any) =>
+      h.db.deliveries.filter((d: any) => where.id === d.id).forEach((d: any) => { d.type = d.notificationType = data.notificationType; }),
   };
   const add = (data: any) => {
     const row = { id: `n${h.db.rows.length}`, at: Date.now(), ...data };
@@ -41,11 +63,10 @@ vi.mock('../../server/src/utils/prisma', () => {
     creatorProfile: { findUnique: async () => h.db.creator },
     userFollow: { findMany: async () => h.db.follows.map((followerId: string) => ({ followerId })) },
     streamRsvp: { findMany: async () => h.db.rsvps.map((userId: string) => ({ userId })) },
-    pushDevice: { findMany: async () => h.db.devices.map((userId: string) => ({ userId })) },
     userBlock: { findMany: async () => h.db.blocks },
     user: {
       findMany: async ({ where }: any) =>
-        where.role === 'ADMIN' ? [{ id: 'owner', email: 'owner@test.local' }] : where.id.in.map((id: string) => ({ id })),
+        where.role === 'ADMIN' ? [{ id: 'owner', email: 'owner@test.local' }] : (where.id?.in ?? h.db.people).map((id: string) => ({ id })),
     },
     notificationPreference: {
       findMany: async () => h.db.prefs,
@@ -58,7 +79,10 @@ vi.mock('../../server/src/utils/prisma', () => {
       findMany: async ({ where }: any) =>
         h.db.rows.filter((r: any) => r.type === where.type && inList(where)(r) && aboutRoom(where)(r) && after(where)(r)),
     },
-    stream: { findMany: async () => h.db.upcoming, findUnique: async () => ({ endedAt: h.db.endedAt }) },
+    stream: {
+      findMany: async ({ where }: any) => (where.status === 'SCHEDULED' ? h.db.upcoming : h.db.earlier),
+      findUnique: async () => ({ endedAt: h.db.endedAt, streamType: 'PUBLIC' }),
+    },
     fanSubscription: { findUnique: async () => h.db.sub },
   };
   return { prisma };
@@ -67,6 +91,7 @@ vi.mock('../../server/src/utils/prisma', () => {
 const { notifyCreatorLive, notifyShowsStartingSoon } = await import('../../server/src/services/smartPush');
 const { alertOwners } = await import('../../server/src/services/ownerAlerts');
 const { avatarLink, preferencesAllow, thisLiveSince } = await import('../../server/src/services/liveAlerts');
+const { lateAtNight } = await vi.importActual<typeof import('../../server/src/services/liveAlerts')>('../../server/src/services/liveAlerts');
 const { canWatchStream } = await import('../../server/src/services/streamAccess');
 
 const prefs = (userId: string, over = {}) => ({ userId, creatorLive: true, quietHoursStart: null, quietHoursEnd: null, ...over });
@@ -74,11 +99,12 @@ const settle = () => new Promise((r) => setTimeout(r, 20));
 
 beforeEach(() => {
   h.db = {
-    creator: { userId: 'maya', user: { hiddenFromPublic: false, username: 'maya', displayName: 'Maya', avatarUrl: 'https://x.test/a.jpg' } },
-    follows: ['fan'], rsvps: [], devices: ['fan', 'guest', 'owner', 'maya'], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
+    creator: { userId: 'maya', user: { hiddenFromPublic: false, deletedAt: null, username: 'maya', displayName: 'Maya', avatarUrl: 'https://x.test/a.jpg' } },
+    follows: ['fan'], rsvps: [], devices: ['fan', 'guest', 'owner', 'maya'], people: [], earlier: [{ status: 'ENDED', startedAt: new Date(0), endedAt: new Date(1) }], blocks: [], prefs: [], deliveries: [], rows: [], upcoming: [], sub: null, grant: null, endedAt: null,
   };
   h.emits.length = 0;
-  h.push.mockClear();
+  h.night = false;
+  h.push.mockReset().mockResolvedValue(true);
 });
 
 describe('going live', () => {
@@ -220,6 +246,56 @@ describe('going live', () => {
     await alertOwners(alert);
     expect(h.db.rows).toHaveLength(1);
     expect(h.db.rows[0]).toMatchObject({ userId: 'owner', data: { url: '/stream/s1', kind: 'live', streamId: 's1' } });
+  });
+});
+
+describe('while the community is small', () => {
+  const crowd = (n: number, p = 'p') => Array.from({ length: n }, (_, i) => `${p}${i}`);
+
+  it('rings every phone up to 500, and past that only fans', async () => {
+    h.db.devices = ['fan', ...crowd(499)];
+    await notifyCreatorLive('c1', 'Maya', 'One', 's1');
+    expect(h.push).toHaveBeenCalledTimes(500);
+    h.db.devices = ['fan', ...crowd(500)];
+    h.push.mockClear();
+    await notifyCreatorLive('c2', 'Theo', 'Two', 's2');
+    expect(h.push.mock.calls.map((c) => c[0])).toEqual(['fan']);
+  });
+
+  it('writes list rows for people without phone alerts up to 500 people, and past that none', async () => {
+    h.db.devices = ['fan'];
+    h.db.people = crowd(500);
+    await notifyCreatorLive('c1', 'Maya', 'One', 's1');
+    expect(h.db.rows).toHaveLength(501);
+    expect(h.push).toHaveBeenCalledTimes(1);
+    h.db.people = crowd(501);
+    await notifyCreatorLive('c2', 'Theo', 'Two', 's2');
+    expect(h.db.rows.slice(501).map((r: any) => r.userId)).toEqual(['fan']);
+  });
+});
+
+describe('late at night, US Eastern', () => {
+  it('is 10 pm to 8 am, in winter and in summer', () => {
+    const at = (iso: string) => lateAtNight(new Date(iso));
+    // Winter: Eastern is UTC-5.
+    expect(at('2026-01-15T02:59:59Z')).toBe(false); // 9:59 pm
+    expect(at('2026-01-15T03:00:00Z')).toBe(true); // 10 pm
+    expect(at('2026-01-15T05:00:00Z')).toBe(true); // midnight
+    expect(at('2026-01-15T12:59:59Z')).toBe(true); // 7:59 am
+    expect(at('2026-01-15T13:00:00Z')).toBe(false); // 8 am
+    // Summer: UTC-4.
+    expect(at('2026-07-15T01:59:59Z')).toBe(false);
+    expect(at('2026-07-15T02:00:00Z')).toBe(true);
+    expect(at('2026-07-15T11:59:59Z')).toBe(true);
+    expect(at('2026-07-15T12:00:00Z')).toBe(false);
+  });
+
+  it('moves with the clocks on the days they change', () => {
+    // Clocks go forward on March 8, 2026 and back on November 1, 2026.
+    expect(lateAtNight(new Date('2026-03-07T12:30:00Z'))).toBe(true); // 7:30 am, before
+    expect(lateAtNight(new Date('2026-03-08T12:30:00Z'))).toBe(false); // 8:30 am, after
+    expect(lateAtNight(new Date('2026-10-31T12:30:00Z'))).toBe(false); // 8:30 am, before
+    expect(lateAtNight(new Date('2026-11-01T12:30:00Z'))).toBe(true); // 7:30 am, after
   });
 });
 
