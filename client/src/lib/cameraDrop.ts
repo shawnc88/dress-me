@@ -4,10 +4,19 @@
 
 export type CameraWord = 'on' | 'off' | 'dropped';
 
+/** What the server says while no picture is going out. An older one leaves `why` out. */
+export interface CameraNews {
+  goneForMs: number;
+  endsInMs: number;
+  /** Their camera stopped, or they left with it already off, or the fault is ours and they are still there. */
+  why?: 'camera' | 'connection' | 'picture';
+}
+
 export interface Drop {
   /** When the picture stopped, on this phone's clock. */
   since: number;
-  kind: 'camera' | 'connection' | 'elsewhere';
+  /** 'ours': the camera is fine, and the server can't send its picture out. */
+  kind: 'camera' | 'connection' | 'elsewhere' | 'ours';
   fixing: boolean;
   /** Why the last try did not work, in plain words. */
   note: string;
@@ -49,6 +58,41 @@ export function dropWatch() {
   };
 }
 
+/** Long enough for a slow phone; after it the host may tap again. */
+export const TRY_FOR_MS = 8000;
+
+/**
+ * One try at a time. A phone sometimes never answers when asked for its
+ * camera: after `limit` the turn is given up, so that a new try can start. An
+ * answer that comes later still counts, unless a newer try has begun.
+ */
+export function tries(limit = TRY_FOR_MS) {
+  let turn = 0;
+  let busy = false;
+  let t: ReturnType<typeof setTimeout>;
+  return {
+    busy: () => busy,
+    begin(noAnswer: () => void) {
+      const mine = ++turn;
+      busy = true;
+      clearTimeout(t);
+      t = setTimeout(() => { busy = false; noAnswer(); }, limit);
+      return {
+        current: () => mine === turn,
+        done() { if (mine === turn) { busy = false; clearTimeout(t); } },
+      };
+    },
+    /** Leaving: whatever is still on its way is not wanted. */
+    stop() { turn++; busy = false; clearTimeout(t); },
+  };
+}
+
+/** The line viewers see, in the host's first name. */
+export function droppedLine(name: string, why: CameraNews['why']): string {
+  if (why === 'picture') return 'The picture stopped. Hang on.';
+  return why === 'connection' ? `${name} lost connection. Hang on.` : `${name}'s camera dropped. Hang on.`;
+}
+
 export function cameraTrouble(err: any, connected: boolean): string {
   if (!connected) return 'No connection yet. We keep trying.';
   if (err?.name === 'NotAllowedError') return 'Allow the camera for this app in Settings, then tap again.';
@@ -56,14 +100,14 @@ export function cameraTrouble(err: any, connected: boolean): string {
   return 'Another app may be using your camera. Close it, then tap again.';
 }
 
-/** Say it until the server has heard. Returns a way to stop. "Dropped" only while the host can read the notice. */
-export function tellServer(word: CameraWord, send: (word: CameraWord) => Promise<unknown>): () => void {
+/** Say it until the server has heard. Returns a way to stop. `told`: the notice is up, said only while the host can read it. */
+export function tellServer(word: CameraWord, told: boolean, send: (word: CameraWord, told: boolean) => Promise<unknown>): () => void {
   let stop = false;
   let t: ReturnType<typeof setTimeout>;
   const say = () => {
     if (stop) return;
-    if (word === 'dropped' && document.hidden) { t = setTimeout(say, 1000); return; }
-    send(word).catch(() => { if (!stop) t = setTimeout(say, 4000); });
+    if (told && document.hidden) { t = setTimeout(say, 1000); return; }
+    send(word, told).catch(() => { if (!stop) t = setTimeout(say, 4000); });
   };
   say();
   return () => { stop = true; clearTimeout(t); };

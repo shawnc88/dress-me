@@ -19,6 +19,7 @@ import { GiftPanel } from '@/components/video/GiftPanel';
 import { hasArmedGift } from '@/lib/pendingGift';
 import { PollOverlay } from '@/components/video/PollOverlay';
 import { roomVideo } from '@/components/video/roomVideo';
+import { droppedLine, type CameraNews } from '@/lib/cameraDrop';
 import { useCameraDropped } from '@/hooks/useCameraDropped';
 import { LastPicture } from '@/components/video/LastPicture';
 import type { VideoState } from '@/components/video/VideoSurface';
@@ -62,7 +63,7 @@ interface StreamData {
   startedAt: string | null;
   endedAt: string | null;
   /** The host's camera has stopped by itself. Not sent by an older server. */
-  camera?: { goneForMs: number } | null;
+  camera?: CameraNews | null;
   thumbnailUrl: string | null;
   /** Left out by the server when this viewer may not watch. */
   muxPlaybackId?: string | null;
@@ -185,7 +186,7 @@ export default function StreamPage() {
   const joinedTrackedRef = useRef(false); // one stream_join per visit, though we read again and again
   const { trackEvent, trackViewDuration } = useFeedEvents();
   const ended = !!stream && !isLive;
-  const dropped = useCameraDropped(isLive ? stream?.camera : null);
+  const dropped = useCameraDropped(stream?.id, isLive ? stream?.camera : null);
   useEffect(() => {
     if (!id) return;
     let alive = true;
@@ -631,7 +632,7 @@ export default function StreamPage() {
             isLive={isLive}
             onState={onVideoState}
           />
-          {watching && isLive && <LastPicture goneSince={dropped} />}
+          {watching && isLive && <LastPicture key={stream!.id} goneSince={dropped?.since ?? null} />}
         </>}
         // Stage's own words would land on the people's names; the strip says it instead.
         state={video === 'loading' || video === 'failed' ? 'loading' : 'playing'}
@@ -639,7 +640,7 @@ export default function StreamPage() {
         top={top}
         onPicture={dropped || (!edge && soundButton) ? (
           <div className={`flex items-center justify-end gap-3 ${edge ? 'pb-14' : ''}`}>
-            {dropped && <p role="status" className={`mr-auto rounded-3xl bg-[rgb(7_6_14/.72)] px-4 py-2 text-body font-semibold text-[#fff] ${edge ? 'max-w-[75%]' : ''}`}>{hostFirst}&apos;s camera dropped. Hang on.</p>}
+            {dropped && <p role="status" className={`mr-auto rounded-3xl bg-[rgb(7_6_14/.72)] px-4 py-2 text-body font-semibold text-[#fff] ${edge ? 'max-w-[75%]' : ''}`}>{droppedLine(hostFirst, dropped.why)}</p>}
             {!edge && soundButton}
           </div>
         ) : undefined}

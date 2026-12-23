@@ -23,6 +23,7 @@ import { Row } from '@/components/ui/Row';
 import type { Publisher } from '@/components/video/BrowserPublisher';
 import { useRoomPeople, type RoomPeople } from '@/hooks/useRoomPeople';
 import { useVisibleHeight } from '@/hooks/useVisibleHeight';
+import type { Drop } from '@/lib/cameraDrop';
 import { firstName, shareShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
 
@@ -90,12 +91,14 @@ interface HostRoomProps {
   /** The booked show this one answers, if there was one: its people said yes. */
   bookedId: string | null;
   suite: SuiteActions;
-  /** When the server will end the show for want of a picture. */
-  endsAt: number | null;
+  /** No picture is going out: when the server will end the show for it, and whether the fault is ours. */
+  noPicture: { endsAt: number; ours: boolean } | null;
 }
 
+const OURS: Drop = { since: 0, kind: 'ours', fixing: false, note: '' };
+
 /** The creator's own room while they are on air. */
-export function HostRoom({ pub, show, live, error, onRetry, onDismissError, bookedId, suite, endsAt }: HostRoomProps) {
+export function HostRoom({ pub, show, live, error, onRetry, onDismissError, bookedId, suite, noPicture }: HostRoomProps) {
   const id = show.id;
   const v = useVisibleHeight();
   const room = useRoomPeople(live ? id : null, show.creator.userId);
@@ -154,6 +157,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
   const alert = error || (lost && pub.lostSeconds >= 8 ? 'The connection is weak. You can wait, or end the show and start again.' : pub.warning);
   const status = pub.micOff && pub.micReady ? 'Your mic is off'
     : lost ? (pub.connection === 'reconnecting' ? 'Reconnecting' : pub.connection === 'connecting' ? 'Connecting' : 'Not connected') : null;
+  const drop: Drop | null = pub.drop ?? (live && noPicture?.ours ? OURS : null);
   const btn = 'top-action flex-none text-[#fff]';
 
   const faces = room.people.length > 0 || room.total > 0;
@@ -193,7 +197,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
             {live && <GiftMoment streamId={id} hostName={show.creator.displayName} isHost strip={faces && !typing && room.total < 10} compact={typing} onActive={setBigGift} originFor={(u) => 42 + 64 * Math.max(0, room.people.findIndex((p) => p.username === u))} />}
           </>
         }
-        onPicture={(alert || status) && !pub.drop && (
+        onPicture={(alert || status) && !drop && (
           <div className={faces && !typing ? 'pb-11' : ''}>
             {alert ? (
               <div role="alert" className="flex items-start gap-2 rounded-2xl bg-ink-900 py-3 pl-4 pr-1.5">
@@ -261,7 +265,18 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
         </div>
       )}
 
-      {pub.drop && <CameraDropped drop={pub.drop} cameraOff={pub.cameraOff} endsAt={endsAt} onFix={pub.fixCamera} />}
+      {drop && (
+        <CameraDropped
+          drop={drop}
+          cameraOff={pub.cameraOff}
+          live={live}
+          startError={live ? '' : error}
+          endsAt={noPicture?.endsAt ?? null}
+          compact={typing}
+          top={v.offsetTop}
+          onFix={pub.fixCamera}
+        />
+      )}
 
       <GlassBottomSheet open={sheet === 'more'} onClose={() => setSheet(null)} title="Your room" maxHeight="80vh">
         {live && <MoneyMomentPrompts streamId={id} />}

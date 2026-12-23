@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cameraTrouble, countdown, dropWatch, tellServer } from '../../client/src/lib/cameraDrop';
+import { cameraTrouble, countdown, droppedLine, dropWatch, tellServer, tries, TRY_FOR_MS } from '../../client/src/lib/cameraDrop';
 
 const look = (w: ReturnType<typeof dropWatch>, now: number, ok = false, visible = true) => w.look({ now, ok, visible });
 
@@ -45,19 +45,57 @@ describe('a host whose picture stops by itself', () => {
   });
 });
 
+describe('one try at a time', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  it('a phone that never answers does not lock the button', () => {
+    const t = tries();
+    const noAnswer = vi.fn();
+    const first = t.begin(noAnswer);
+    vi.advanceTimersByTime(TRY_FOR_MS - 1);
+    expect(t.busy()).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect([t.busy(), noAnswer.mock.calls.length]).toEqual([false, 1]);
+    expect(first.current()).toBe(true); // a late answer still counts
+    const second = t.begin(noAnswer);
+    expect([first.current(), second.current()]).toEqual([false, true]); // until a new try begins
+    first.done();
+    expect(t.busy()).toBe(true);
+    second.done();
+    vi.advanceTimersByTime(60_000);
+    expect([t.busy(), noAnswer.mock.calls.length]).toEqual([false, 1]);
+  });
+  it('wants nothing any more once the host leaves', () => {
+    const t = tries();
+    const noAnswer = vi.fn();
+    const a = t.begin(noAnswer);
+    t.stop();
+    vi.advanceTimersByTime(60_000);
+    expect([a.current(), noAnswer.mock.calls.length]).toEqual([false, 0]);
+  });
+});
+
+describe('what viewers read', () => {
+  it('says what happened, and an older server means the camera', () => {
+    expect(droppedLine('Ava', undefined)).toBe("Ava's camera dropped. Hang on.");
+    expect(droppedLine('Ava', 'connection')).toBe('Ava lost connection. Hang on.');
+    expect(droppedLine('Ava', 'picture')).toBe('The picture stopped. Hang on.');
+  });
+});
+
 describe('telling the server', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
   it('says it until it is heard, then stops', async () => {
     const send = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({});
-    tellServer('off', send);
+    tellServer('off', false, send);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(send).toHaveBeenCalledTimes(2);
   });
   it('does not claim the host was told while they are out of the app', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
     const send = vi.fn().mockResolvedValue({});
-    const stop = tellServer('dropped', send);
+    const stop = tellServer('dropped', true, send);
     await vi.advanceTimersByTimeAsync(5000);
     expect(send).not.toHaveBeenCalled();
     hidden.mockReturnValue(false);

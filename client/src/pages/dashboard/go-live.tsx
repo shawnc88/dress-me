@@ -15,7 +15,7 @@ import { goBack } from '@/lib/back';
 import { ageStepFor, ageStepForStatus, type AgeStatus, type AgeStep } from '@/lib/birthDate';
 import { toShow, type Show } from '@/lib/shows';
 import { apiFetch } from '@/utils/api';
-import type { CameraWord } from '@/lib/cameraDrop';
+import type { CameraNews, CameraWord } from '@/lib/cameraDrop';
 import { haptic } from '@/utils/native';
 
 const loadPublisher = () => import('@/components/video/BrowserPublisher').then((m) => m.BrowserPublisher);
@@ -127,24 +127,29 @@ export default function GoLive() {
     apiFetch<{ stream: any }>('/api/streams/mine/on-air').then((d) => setOnAir(d.stream ? toShow(d.stream) : null)).catch(() => {});
   }, [isCreator]);
 
-  const [endsAt, setEndsAt] = useState<number | null>(null); // the camera has stopped, and the server is counting
+  const [noPicture, setNoPicture] = useState<{ endsAt: number; ours: boolean } | null>(null); // the server is counting
+
+  /** It is over without this screen ending it. Leaving the camera reports back; there is nothing left to end. */
+  function itEnded() {
+    endedRef.current = true;
+    setSuiteOpen(false);
+    setStep('ended');
+  }
 
   // Poll stream status when live
   useEffect(() => {
     if (!streamId || step !== 'live') return;
     const read = async () => {
       try {
-        const data = await apiFetch<{ streamStatus: string; camera?: { endsInMs: number } | null }>(`/api/streams/${streamId}/status`);
+        const data = await apiFetch<{ streamStatus: string; camera?: CameraNews | null }>(`/api/streams/${streamId}/status`);
         // The show ended without this screen: the broadcast was gone too long,
         // or it was ended elsewhere. Nobody can come in, so don't stay on air.
         if (data.streamStatus === 'ENDED' || data.streamStatus === 'ARCHIVED') {
-          endedRef.current = true; // leaving the camera reports back; there is nothing left to end
-          setSuiteOpen(false);
-          setStep('ended');
+          itEnded();
           return;
         }
         setStreamStatus(data.streamStatus);
-        setEndsAt(data.camera ? Date.now() + data.camera.endsInMs : null);
+        setNoPicture(data.camera ? { endsAt: Date.now() + data.camera.endsInMs, ours: data.camera.why === 'picture' } : null);
       } catch {}
     };
     const interval = setInterval(read, 5000);
@@ -212,6 +217,7 @@ export default function GoLive() {
       setLivekitToken(tokenData.token);
       setLivekitWsUrl(tokenData.wsUrl);
       setStreamStatus('idle');
+      setNoPicture(null);
       setStep('live');
     } catch (err: any) {
       setError(err?.name === 'TypeError' ? "Can't reach Be With Me. Check your connection and try again." : err.message);
@@ -232,20 +238,21 @@ export default function GoLive() {
         body: JSON.stringify({ title: show?.title || undefined }),
       });
       const data = await res.json();
-      if (!res.ok) { setError(data.error?.message || "Your show didn't start."); setStartFailed(true); }
+      if (res.status === 409) itEnded();
+      else if (!res.ok) { setError(data.error?.message || "Your show didn't start."); setStartFailed(true); }
       else startedRef.current = true;
     } catch {
       setError("Your show didn't start. Check your connection.");
       setStartFailed(true);
     }
-  }, [token, streamId, show?.title]);
+  }, [token, streamId, show?.title]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const freshToken = useCallback(
     () => apiFetch<{ token: string }>('/api/livekit/token', { method: 'POST', body: JSON.stringify({ streamId }) }).then((d) => d.token),
     [streamId],
   );
   const sayCamera = useCallback(
-    (state: CameraWord) => apiFetch(`/api/streams/${streamId}/camera`, { method: 'POST', body: JSON.stringify({ state }) })
+    (state: CameraWord, told: boolean) => apiFetch(`/api/streams/${streamId}/camera`, { method: 'POST', body: JSON.stringify({ state, told }) })
       .catch((err) => { if (err?.statusCode !== 404) throw err; }), // a server too old to ask
     [streamId],
   );
@@ -264,6 +271,7 @@ export default function GoLive() {
       setLivekitToken(pass.token);
       setLivekitWsUrl(pass.wsUrl);
       setStreamStatus('LIVE');
+      setNoPicture(null);
       setOnAir(null);
       setStep('live');
     } catch (err: any) {
@@ -532,7 +540,7 @@ export default function GoLive() {
               onDismissError={() => setError('')}
               bookedId={booked?.id ?? null}
               suite={suite}
-              endsAt={endsAt}
+              noPicture={noPicture}
             />
           )}
         </BrowserPublisher>

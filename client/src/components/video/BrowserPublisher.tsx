@@ -15,11 +15,11 @@ import {
   createLocalAudioTrack,
   createLocalTracks,
   createLocalVideoTrack,
+  type LocalTrack,
 } from 'livekit-client';
 import '@livekit/components-styles';
-import { cameraTrouble, dropWatch, tellServer, type CameraWord, type Drop } from '@/lib/cameraDrop';
+import { cameraTrouble, dropWatch, tellServer, tries, type CameraWord, type Drop } from '@/lib/cameraDrop';
 import { micSilence } from '@/lib/micSilence';
-import { haptic } from '@/utils/native';
 import { OnCameraTiles, personFrom, useOthersOnCamera } from '@/components/suite/OnCamera';
 
 // ─── Types ───────────────────────────────────────────────────────
@@ -31,8 +31,8 @@ interface BrowserPublisherProps {
   onDisconnect: () => void;
   /** A new pass to the same show, for a host whose connection was lost. */
   freshToken: () => Promise<string>;
-  /** What the camera is doing, for the server. Rejects when it did not hear. */
-  onCamera: (word: CameraWord) => Promise<unknown>;
+  /** What the camera is doing, and whether the host has been told of a drop. Rejects when the server did not hear. */
+  onCamera: (word: CameraWord, told: boolean) => Promise<unknown>;
   onTracksReady: () => void;
   onError?: (message: string) => void;
   /** Which camera to start with: the one picked while setting up. */
@@ -206,7 +206,7 @@ function PublisherControls({
   onTracksPublished: () => void;
   onStarted: () => void;
   freshToken: () => Promise<string>;
-  onCamera: (word: CameraWord) => Promise<unknown>;
+  onCamera: (word: CameraWord, told: boolean) => Promise<unknown>;
   wsUrl: string;
   facing: 'user' | 'environment';
   connectionError: string;
@@ -260,8 +260,10 @@ function PublisherControls({
     return () => clearInterval(t);
   }, [isConnected]);
 
+  const attempts = useRef(tries()).current; // at bringing a stopped camera back
   const endLive = useCallback(async () => {
     setEnding(true);
+    attempts.stop();
     // Properly release all tracks (stop device hardware)
     try {
       const videoPub = localParticipant.getTrackPublication(Track.Source.Camera);
@@ -270,7 +272,7 @@ function PublisherControls({
       if (audioPub?.track) { await localParticipant.unpublishTrack(audioPub.track); audioPub.track.stop(); }
     } catch {}
     onEnd();
-  }, [localParticipant, onEnd]);
+  }, [localParticipant, onEnd, attempts]);
 
   // EXPLICIT track publishing — this is the ONLY place tracks get created
   // LiveKitRoom has audio={false} video={false} so nothing auto-publishes
@@ -360,7 +362,6 @@ function PublisherControls({
   const [turn, setTurn] = useState(0); // a new camera track: draw that one
   const now = useRef({ off: videoMuted, micOff: audioMuted, busy: switching || ending, facing: cameraMode });
   now.current = { off: videoMuted, micOff: audioMuted, busy: switching || ending, facing: cameraMode };
-  const fixing = useRef(false);
   const watch = useRef(dropWatch()).current;
 
   const sending = useCallback(() => {
@@ -370,38 +371,56 @@ function PublisherControls({
   }, [localParticipant]);
 
   const fix = useCallback(async (byHand: boolean) => {
-    if (fixing.current || now.current.busy) return;
-    fixing.current = true;
+    if (attempts.busy() || now.current.busy) return;
+    const settle = (note: string) => {
+      const connected = room.state === LKConnectionState.Connected;
+      watch.tried(Date.now(), connected);
+      setDrop((d) => d && { ...d, fixing: false, note });
+    };
+    const attempt = attempts.begin(() => settle(cameraTrouble(null, room.state === LKConnectionState.Connected)));
+    /** Puts a new track in the old one's place, unless a newer try has taken over. */
+    const replace = async (source: Track.Source, next: LocalTrack) => {
+      if (!attempt.current()) { next.stop(); return false; }
+      const old = localParticipant.getTrackPublication(source)?.track;
+      if (old) await localParticipant.unpublishTrack(old);
+      if (attempt.current()) await localParticipant.publishTrack(next).catch((err) => { next.stop(); throw err; });
+      if (attempt.current()) return true;
+      await localParticipant.unpublishTrack(next).catch(() => {});
+      next.stop();
+      return false;
+    };
     watch.trying();
     setDrop((d) => d && { ...d, fixing: true, note: '' });
     let note = '';
     try {
       // Still trying by itself: a tap starts over, on the network the phone has now.
       if (byHand && room.state !== LKConnectionState.Connected) await room.disconnect();
-      if (room.state === LKConnectionState.Disconnected) await room.connect(wsUrl, await freshToken());
+      if (room.state === LKConnectionState.Disconnected) {
+        const pass = await freshToken();
+        if (!attempt.current()) return;
+        await room.connect(wsUrl, pass);
+      }
+      if (!attempt.current()) return;
       const mic = localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
       if (!mic || mic.mediaStreamTrack.readyState !== 'live') {
         const next = await createLocalAudioTrack(MIC);
         if (now.current.micOff) await next.mute();
-        if (mic) await localParticipant.unpublishTrack(mic);
-        await localParticipant.publishTrack(next);
+        if (!(await replace(Track.Source.Microphone, next))) return;
       }
       if (!now.current.off && !sending()) {
         const next = await createLocalVideoTrack({ facingMode: now.current.facing, resolution: PICTURE });
-        const old = localParticipant.getTrackPublication(Track.Source.Camera)?.track;
-        if (old) await localParticipant.unpublishTrack(old);
-        await localParticipant.publishTrack(next);
+        if (!(await replace(Track.Source.Camera, next))) return;
         setTurn((n) => n + 1);
       }
     } catch (err: any) {
+      if (!attempt.current()) return;
       console.error('[BeWithMe] Could not bring the camera back:', err);
       note = cameraTrouble(err, room.state === LKConnectionState.Connected);
-    } finally {
-      fixing.current = false;
-      watch.tried(Date.now(), room.state === LKConnectionState.Connected);
-      setDrop((d) => d && { ...d, fixing: false, note });
     }
-  }, [room, wsUrl, freshToken, localParticipant, sending, watch]);
+    attempt.done();
+    settle(note);
+  }, [room, wsUrl, freshToken, localParticipant, sending, watch, attempts]);
+  useEffect(() => () => attempts.stop(), [attempts]);
 
   useEffect(() => {
     if (!videoPublished) return;
@@ -431,11 +450,10 @@ function PublisherControls({
   }, [videoPublished, room, sending, fix, watch]);
 
   const dropped = !!drop && drop.kind !== 'elsewhere';
-  useEffect(() => { if (dropped) haptic('error'); }, [dropped]);
 
   // The server ends a show with no picture, so it must know when that is on purpose.
   const word: CameraWord | null = !videoPublished || drop?.kind === 'elsewhere' ? null : videoMuted ? 'off' : dropped ? 'dropped' : 'on';
-  useEffect(() => (word ? tellServer(word, onCamera) : undefined), [word, onCamera]);
+  useEffect(() => (word ? tellServer(word, dropped, onCamera) : undefined), [word, dropped, onCamera]);
 
   // Attach camera track to video element
   useEffect(() => {
