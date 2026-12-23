@@ -11,7 +11,7 @@ import { GiftMoment } from '@/components/room/GiftMoment';
 import { PeopleEdge } from '@/components/room/PeopleEdge';
 import { RoomSentence } from '@/components/room/RoomSentence';
 import { Stage } from '@/components/stage/Stage';
-import { SuiteCandidateList } from '@/components/suite/SuiteCandidateList';
+import { GuestPicker } from '@/components/suite/GuestPicker';
 import { Face } from '@/components/ui/Face';
 import { GlassBottomSheet } from '@/components/ui/GlassBottomSheet';
 import { HeartTapOverlay, tapHeart } from '@/components/ui/HeartTapOverlay';
@@ -73,15 +73,8 @@ export interface SuiteActions {
   maxGuests: number;
   busy: boolean;
   start: () => void;
-  join: () => void;
   close: () => void;
 }
-
-/**
- * Off until guests join the broadcast itself. Today the camera room is a separate
- * LiveKit room that is never sent out: going there takes the host off air.
- */
-const GUESTS_ON_CAMERA = false;
 
 interface HostRoomProps {
   pub: Publisher;
@@ -120,6 +113,17 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
     return () => clearInterval(t);
   }, [id, live, recording]);
 
+  // Only a server that puts guests in the show itself says so. An older one
+  // would open a separate room that no viewer ever sees.
+  const [guestsWork, setGuestsWork] = useState(false);
+  useEffect(() => {
+    if (!live || guestsWork) return;
+    const read = () => { apiFetch(`/api/streams/${id}/suite/status`).then((d) => setGuestsWork(!!d.guestsOnCamera)).catch(() => {}); };
+    read();
+    const t = setInterval(read, 30_000);
+    return () => clearInterval(t);
+  }, [id, live, guestsWork]);
+
   // "Dee is here. Say hi." for the latest arrival, then back to the plain sentence.
   const known = useRef<Set<string> | null>(null);
   const [arrived, setArrived] = useState('');
@@ -137,7 +141,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
 
   const here = room.total + room.guests;
   const everHad = useRef(false);
-  if (here > 0) everHad.current = true;
+  if (here > 0 || pub.guests.length > 0) everHad.current = true;
   const alone = !everHad.current;
   const typing = v.keyboard;
   const lost = pub.connection !== 'connected';
@@ -228,7 +232,8 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
               <div className={`flex-none ${faces ? 'pt-9' : 'pt-4'}`}>
                 {arrived ? <p className="t-h2" role="status">{arrived} is here. Say hi.</p>
                   : here > 0 ? <RoomSentence room={room} hostName={show.creator.displayName} as="host" />
-                    : <p className="t-h2">Nobody is here right now. Your room is still open.</p>}
+                    : pub.guests.length > 0 ? <p className="t-h2">{pub.guests.length === 1 ? `${firstName(pub.guests[0].name)} is` : `${pub.guests.length} guests are`} on camera with you.</p>
+                      : <p className="t-h2">Nobody is here right now. Your room is still open.</p>}
               </div>
             )}
             {/* One chat for the whole show: it owns the connection, so it is hidden, never removed. */}
@@ -257,7 +262,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
         <div className="border-t border-hairline">
           <SwitchRow title="Camera" on={!pub.cameraOff} disabled={!pub.cameraReady} onToggle={pub.toggleCamera} />
           <Row title={note || 'Send the link'} onClick={share} />
-          {GUESTS_ON_CAMERA && live && <Row title="Bring people on camera" detail={suite.open ? 'Open now' : 'Up to 3 people join you on video.'} onClick={() => setSheet('camera')} />}
+          {guestsWork && live && <Row title="Bring people on camera" detail={pub.guests.length ? `${pub.guests.length} on camera with you` : 'Up to 3 people join you on video.'} onClick={() => setSheet('camera')} />}
           {/* In the app this opens the browser, and the phone then stops the camera. */}
           {live && !Capacitor.isNativePlatform() && <Row title="See it as a viewer" onClick={() => window.open(`/stream/${id}`, '_blank')} />}
         </div>
@@ -271,7 +276,7 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
             <button type="button" onClick={suite.start} aria-busy={suite.busy || undefined} className="q-btn q-btn-gold q-btn-lg w-full">{suite.busy ? 'Opening' : 'Choose people'}</button>
           </>
         ) : (
-          <SuiteOpen streamId={id} suite={suite} />
+          <SuiteOpen streamId={id} suite={suite} people={room.people} />
         )}
       </GlassBottomSheet>
 
@@ -288,13 +293,12 @@ export function HostRoom({ pub, show, live, error, onRetry, onDismissError, book
   );
 }
 
-function SuiteOpen({ streamId, suite }: { streamId: string; suite: SuiteActions }) {
+function SuiteOpen({ streamId, suite, people }: { streamId: string; suite: SuiteActions; people: RoomPeople['people'] }) {
   const [asking, setAsking] = useState(false);
   return (
     <>
-      <SuiteCandidateList streamId={streamId} maxGuests={suite.maxGuests} onInvitesSent={suite.join} />
+      <GuestPicker streamId={streamId} maxGuests={suite.maxGuests} people={people} />
       <div className="mt-5 border-t border-hairline pt-1">
-        <Row title="Go to the camera room" detail="Your show stays on while you move." onClick={suite.join} />
         {!asking ? (
           <Row title="Send everyone off camera" danger onClick={() => setAsking(true)} />
         ) : (

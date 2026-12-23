@@ -311,13 +311,7 @@ export default function StreamPage() {
 
   const [suiteInvite, setSuiteInvite] = useState<{ expiresAt: string } | null>(null);
   const [showSuiteInvite, setShowSuiteInvite] = useState(false);
-  const [suiteError, setSuiteError] = useState('');
   const seenInviteIds = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!suiteError) return;
-    const t = setTimeout(() => setSuiteError(''), 4000);
-    return () => clearTimeout(t);
-  }, [suiteError]);
   // Check for Suite invite — track seen IDs to prevent re-showing
   useEffect(() => {
     if (!id || !watching) return;
@@ -331,7 +325,7 @@ export default function StreamPage() {
         .then(r => r.ok ? r.json() : null)
         .then(data => {
           if (data?.invited && data.invite?.status === 'PENDING') {
-            const inviteId = data.invite.id;
+            const inviteId = `${data.invite.id} ${data.invite.sentAt}`; // asked again is a new invite
             if (!seenInviteIds.current.has(inviteId)) {
               seenInviteIds.current.add(inviteId);
               setSuiteInvite({ expiresAt: data.invite.expiresAt });
@@ -650,42 +644,15 @@ export default function StreamPage() {
       )}
       {moreSheet}
 
-      {suiteError && (
-        <p role="alert" className="fixed inset-x-4 z-50 mx-auto max-w-[398px] rounded-2xl bg-ink-900 px-4 py-3 text-body text-primary" style={{ top: 'calc(env(safe-area-inset-top, 0px) + 60px)' }}>{suiteError}</p>
-      )}
       {suiteInvite && stream && (
         <SuiteInviteModal
           streamId={stream.id}
           isOpen={showSuiteInvite}
           expiresAt={suiteInvite.expiresAt}
-          onAccept={async () => {
-            // SuiteInviteModal already called /respond — just get token and navigate
+          onAccept={() => {
+            // Already answered yes. The camera page asks for its own pass.
             setShowSuiteInvite(false);
-            try {
-              const token = localStorage.getItem('token');
-              const res = await fetch(`${API_URL}/api/streams/${stream.id}/suite/join-token`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-              });
-              const data = await res.json();
-              if (!res.ok) {
-                setSuiteError(data.error?.message || "You couldn't be added. Try again.");
-                return;
-              }
-              if (data.token && data.wsUrl) {
-                const params = new URLSearchParams({
-                  token: data.token,
-                  wsUrl: data.wsUrl,
-                  room: data.room,
-                  role: data.role,
-                });
-                router.push(`/suite/${stream.id}?${params.toString()}`);
-              } else {
-                setSuiteError("You couldn't be added. Try again.");
-              }
-            } catch (err: any) {
-              setSuiteError(err.message || "You couldn't be added. Try again.");
-            }
+            router.push(`/suite/${stream.id}`);
           }}
           onDecline={() => {
             // SuiteInviteModal already called /respond with accept:false

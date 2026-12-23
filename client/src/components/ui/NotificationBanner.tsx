@@ -83,7 +83,7 @@ export function NotificationBanner() {
     banner.hide(shown?.live ? OPENED_GAP_MS : undefined);
     const d = n.data || {};
     if (n.type.startsWith('owner_') && typeof d.url === 'string' && d.url.startsWith('/')) router.push(d.url);
-    else if (n.type === 'stream_live' && d.streamId) router.push(`/stream/${d.streamId}`);
+    else if ((n.type === 'stream_live' || n.type === 'suite_invite') && d.streamId) router.push(`/stream/${d.streamId}`);
     else if ((n.type === 'new_message' || n.type === 'missed_call') && d.conversationId) router.push(`/messages/${d.conversationId}`);
     else if (n.type === 'new_follower') router.push('/profile');
   }
@@ -310,9 +310,11 @@ function createBanner(draw: React.Dispatch<React.SetStateAction<Shown | null>>, 
     // A ring has its own full-screen call screen (CallHost), not a banner.
     if (n.type === 'incoming_call') { queue.markSeen(n); return; }
     // On camera: nothing slides over the controls, and no chime reaches the mic.
-    if (path().startsWith('/dashboard/go-live')) { queue.markSeen(n); return; }
+    if (/^\/(dashboard\/go-live|suite\/)/.test(path())) { queue.markSeen(n); return; }
     // In a room a gift is already on the screen.
     if (n.type === 'gift_received' && /^\/(stream|suite)\//.test(path())) { queue.markSeen(n); return; }
+    // In that show the invite itself comes up.
+    if (n.type === 'suite_invite' && path().startsWith(`/stream/${n.data?.streamId}`)) { queue.markSeen(n); return; }
     if (n.type === 'new_message') {
       playMessageChime();
       // Already reading that conversation: the message appears in the thread.

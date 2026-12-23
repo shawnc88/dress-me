@@ -74,7 +74,15 @@ const TAB_BAR_HIDDEN = new Set([
   '/500',
 ]);
 
-export default function App({ Component, pageProps }: AppProps) {
+export default function App(props: AppProps) {
+  // The page LiveKit's recorder films: nothing of the app may be drawn over it.
+  if (props.router.pathname === '/egress') {
+    return <div className={`${inter.variable} font-sans`}><props.Component {...props.pageProps} /></div>;
+  }
+  return <WholeApp {...props} />;
+}
+
+function WholeApp({ Component, pageProps }: AppProps) {
   const router = useRouter();
   // Real APNs registration on native iOS (no-op on web / logged out)
   useNativePush();

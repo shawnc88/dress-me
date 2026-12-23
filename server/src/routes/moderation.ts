@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import { creatorIdToUserId } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { sendModerationAlert } from '../services/email';
+import { removeAcrossBlock } from '../services/suite/guests';
 
 export const moderationRouter = Router();
 
@@ -105,6 +106,11 @@ moderationRouter.post('/block', authenticate, async (req: Request, res: Response
         blockedId: userId,
       },
     });
+
+    // They may be on camera together right now.
+    await removeAcrossBlock(req.user!.userId, userId).catch((err) =>
+      logger.error(`Block: could not check live shows: ${err?.message || err}`),
+    );
 
     // Notify the developer of the block so flagged behavior can be reviewed.
     void sendModerationAlert('User blocked', [

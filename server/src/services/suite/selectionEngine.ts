@@ -1,5 +1,6 @@
 import { prisma } from '../../utils/prisma';
 import { logger } from '../../utils/logger';
+import { creatorIdToUserId, getBlockedUserIds } from '../../utils/moderation';
 import crypto from 'crypto';
 
 interface CandidateInput {
@@ -44,12 +45,8 @@ export async function buildCandidateList(
   const minWeight = TIER_WEIGHTS[minTier] || 1;
   let eligible = 0;
 
-  // Check for blocked users
-  const blocks = await prisma.userBlock.findMany({
-    where: { blockerId: creatorId },
-    select: { blockedId: true },
-  });
-  const blockedIds = new Set(blocks.map(b => b.blockedId));
+  // Blocks are stored by user, not by creator page, and count both ways.
+  const blockedIds = await getBlockedUserIds(await creatorIdToUserId(creatorId));
 
   // Check for past participation (lower priority for repeat guests)
   const pastSelections = await prisma.suiteSelection.findMany({
@@ -78,7 +75,7 @@ export async function buildCandidateList(
     if (!meetsMinTier) {
       reason = `Tier ${sub.tier.name} below minimum ${minTier}`;
     } else if (isBlocked) {
-      reason = 'Blocked by creator';
+      reason = 'Blocked';
     } else {
       weightScore = tierWeight * 10;
       weightScore += tenureBonus(sub.startedAt);

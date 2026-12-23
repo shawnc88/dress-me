@@ -1,6 +1,8 @@
 import { ReactNode, useCallback, useState, useEffect, useRef } from 'react';
 import {
   LiveKitRoom,
+  RoomAudioRenderer,
+  useAudioPlayback,
   useLocalParticipant,
   useConnectionState,
 } from '@livekit/components-react';
@@ -11,6 +13,7 @@ import {
   createLocalVideoTrack,
 } from 'livekit-client';
 import '@livekit/components-styles';
+import { OnCameraTiles, personFrom, useOthersOnCamera } from '@/components/suite/OnCamera';
 
 // ─── Types ───────────────────────────────────────────────────────
 
@@ -48,6 +51,8 @@ export interface Publisher {
   flipping: boolean;
   end: () => void;
   ending: boolean;
+  /** People on camera with the host, in the order they came. */
+  guests: { id: string; name: string }[];
 }
 
 /** Louder than this counts as someone talking. */
@@ -168,6 +173,15 @@ function PublisherControls({
   const connectionState = useConnectionState();
   const isConnected = connectionState === LKConnectionState.Connected;
   const videoRef = useRef<HTMLVideoElement>(null);
+  const guests = useOthersOnCamera();
+  const { canPlayAudio, startAudio } = useAudioPlayback();
+  // Some browsers keep other people's sound off until a tap: any tap will do.
+  useEffect(() => {
+    if (canPlayAudio) return;
+    const start = () => { startAudio().catch(() => {}); };
+    document.addEventListener('click', start, true);
+    return () => document.removeEventListener('click', start, true);
+  }, [canPlayAudio, startAudio]);
 
   const [videoMuted, setVideoMuted] = useState(false);
   const [audioMuted, setAudioMuted] = useState(false);
@@ -357,25 +371,32 @@ function PublisherControls({
     ? null
     : videoMuted ? 'Your camera is off' : !videoPublished ? 'Starting your camera' : null;
 
+  const ownPicture = !videoMuted && videoPublished ? (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      aria-label="Your camera"
+      className="h-full w-full object-cover"
+      style={{ transform: cameraMode === 'user' ? 'scaleX(-1)' : 'none', objectPosition: guests.length ? '50% 30%' : undefined }}
+    />
+  ) : undefined;
+  const me = { ...personFrom(localParticipant), id: 'me', host: true, micOff: audioMuted, camera: undefined };
+
   return (
     <>
+      <RoomAudioRenderer />
       {children({
-        picture: !videoMuted && videoPublished ? (
-          <video
-            ref={videoRef}
-            autoPlay
-            playsInline
-            muted
-            aria-label="Your camera"
-            style={{ transform: cameraMode === 'user' ? 'scaleX(-1)' : 'none' }}
-          />
-        ) : null,
+        // One tree with or without guests, so the preview never restarts.
+        picture: ownPicture || guests.length ? <OnCameraTiles people={[me, ...guests]} me={{ id: 'me', picture: ownPicture }} /> : null,
         pictureNote,
         connection: isConnected ? 'connected'
           : connectionState === LKConnectionState.Connecting ? 'connecting'
             : connectionState === LKConnectionState.Reconnecting ? 'reconnecting' : 'disconnected',
         lostSeconds: connLostSecs,
-        warning: micWarning || (isConnected ? '' : connectionError),
+        guests: guests.map(({ id, name }) => ({ id, name })),
+        warning: micWarning || (guests.length && !canPlayAudio ? 'Tap anywhere to hear your guests.' : '') || (isConnected ? '' : connectionError),
         dismissWarning: () => setMicWarning(''),
         micReady: audioPublished,
         micOff: audioMuted,
