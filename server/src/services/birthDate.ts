@@ -1,8 +1,8 @@
 import { prisma } from '../utils/prisma';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
-import { isPossibleBirthDate, isTimeZone, todayIn, type CalendarDate } from '../utils/age';
-import { ageStatus, ageStatuses, type AgeStatus } from './ageCheck';
+import { ADULT_AGE, ageOn, isLikelySlip, isPossibleBirthDate, isTimeZone, todayIn, type CalendarDate } from '../utils/age';
+import { SUPPORT_EMAIL, ageStatus, ageStatuses, type AgeStatus } from './ageCheck';
 import { alertOwners } from './ownerAlerts';
 import { endShow, stopOutput } from './endShow';
 import { createNotification } from './notifications';
@@ -21,11 +21,29 @@ function checked(date: CalendarDate, timeZone: string | null): Date {
   return new Date(Date.UTC(date.year, date.month - 1, date.day));
 }
 
+/** `sure` = they were shown the age it makes them and said it is right. An app that can't ask them never sends it. */
+function checkedAnswer(date: CalendarDate, zone: string | undefined, sure: boolean) {
+  const timeZone = isTimeZone(zone) ? zone : null;
+  const birthDate = checked(date, timeZone);
+  const age = ageOn(date, todayIn(timeZone));
+  if (!sure && isLikelySlip(age)) throw new AppError(400, 'Check the year.').withCode('BIRTH_DATE_INVALID');
+  return { age, row: { birthDate, timeZone } };
+}
+
+/** A birthday given while signing up, ready to save with the account. Under 18 there is no account to save it with. */
+export function birthDateForSignUp(date: CalendarDate, zone?: string, sure = false) {
+  const { age, row } = checkedAnswer(date, zone, sure || ageOn(date, todayIn(zone)) < ADULT_AGE);
+  if (age < ADULT_AGE) {
+    throw new AppError(403, `Be With Me is for people 18 and over. If the date was a mistake, write to ${SUPPORT_EMAIL}.`).withCode('UNDER_18');
+  }
+  return row;
+}
+
 /** Prisma quotes the values it was given in some errors, so none of them get out. */
 const notSaved = () => new AppError(503, "That didn't save. Try again in a moment.");
 
 /** Someone's own answer. The first one counts; answering again changes nothing. */
-export async function giveBirthDate(userId: string, date: CalendarDate, zone?: string): Promise<AgeStatus> {
+export async function giveBirthDate(userId: string, date: CalendarDate, zone?: string, sure = false): Promise<AgeStatus> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { username: true, displayName: true, deletedAt: true },
@@ -35,10 +53,9 @@ export async function giveBirthDate(userId: string, date: CalendarDate, zone?: s
   const before = await ageStatus(userId);
   if (before !== 'not_given') return before;
 
-  const timeZone = isTimeZone(zone) ? zone : null;
-  const birthDate = checked(date, timeZone);
+  const { row } = checkedAnswer(date, zone, sure);
   const { count } = await prisma.ageCheck
-    .createMany({ data: [{ userId, birthDate, timeZone }], skipDuplicates: true })
+    .createMany({ data: [{ userId, ...row }], skipDuplicates: true })
     .catch(() => { throw notSaved(); });
   const status = await ageStatus(userId);
   if (!count) return status; // two taps at once: the other one was first
@@ -194,7 +211,7 @@ export async function admitShow(muxStreamId: string, assetId?: string): Promise<
       userId,
       type: 'age_needed',
       title: "Your show didn't start",
-      body: 'Tap to add your birth date, then start again. If nothing opens, reopen the app soon.',
+      body: 'Tap to add your birthday, then start again. If nothing opens, reopen the app soon.',
       data: { url: '/dashboard/go-live?birthday=1' },
       url: '/dashboard/go-live?birthday=1',
     }).catch(() => {});

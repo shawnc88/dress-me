@@ -47,6 +47,7 @@ export function GetStarted() {
     const key = `bwm_setup_seen:${userId}`;
     try { if (localStorage.getItem(key)) return; } catch { return; }
     const t = setTimeout(() => {
+      if (document.querySelector('[role="dialog"]')) return; // one at a time: the next visit to Home opens it
       try { localStorage.setItem(key, '1'); } catch {}
       openSheet();
     }, 1800);

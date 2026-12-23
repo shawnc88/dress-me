@@ -170,9 +170,9 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
 
     it('says whether I have answered, to me only and never the date', async () => {
       const { userId } = await newCreator();
-      expect((await req('GET', userId, '/age')).text).toBe('{"status":"not_given"}');
+      expect((await req('GET', userId, '/age')).text).toBe('{"status":"not_given","onAir":false}');
       await give(userId, TEEN);
-      expect((await req('GET', userId, '/age')).text).toBe('{"status":"under_18"}');
+      expect((await req('GET', userId, '/age')).text).toBe('{"status":"under_18","onAir":false}');
       expect((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/age`)).status).toBe(401);
     });
 
@@ -229,6 +229,74 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
     });
   });
 
+  describe('signing up', () => {
+    const signUp = (extra: object = {}) => {
+      const name = `su_${`${Date.now()}${++n}`.replace(/\d/g, (x) => 'abcdefghij'[+x])}`;
+      return req('POST', 'nobody', '/auth/register', { email: `${name}@test.local`, username: name, displayName: name, password: 'long-enough', ...extra }).then((r) => ({ ...r, name }));
+    };
+    const made = (username: string) => prisma.user.count({ where: { username } });
+    const zone = { timeZone: 'America/New_York' };
+
+    it('accepts an app that does not send one, and leaves it not given', async () => {
+      const r = await signUp();
+      expect(r.status).toBe(201);
+      expect(await ageStatus(r.body.user.id)).toBe('not_given');
+    });
+    it('saves the birthday with the account, and never sends it back', async () => {
+      const r = await signUp({ birthDate: { year: 1987, month: 11, day: 19, ...zone } });
+      expect(r.status).toBe(201);
+      expect(await ageStatus(r.body.user.id)).toBe('adult');
+      expect(r.text).not.toMatch(/1987|birthDate/);
+      expect((await prisma.ageCheck.findUniqueOrThrow({ where: { userId: r.body.user.id } })).timeZone).toBe(zone.timeZone);
+    });
+    it.each([[TEEN, 403, 'UNDER_18'], [{ year: thisYear - 3, month: 1, day: 1 }, 403, 'UNDER_18'], [{ year: thisYear - 115, month: 1, day: 1 }, 400, 'BIRTH_DATE_INVALID'],
+      [{ year: 2001, month: 2, day: 30 }, 400, 'BIRTH_DATE_INVALID'], [{ year: '1990', month: 1, day: 1 }, 400, 'BIRTH_DATE_INVALID'], [null, 400, 'BIRTH_DATE_INVALID']])('makes no account for %j', async (date, status, code) => {
+      const before = [logs.length, await prisma.ageCheck.count()];
+      const r = await signUp({ birthDate: date && { ...date, ...zone } });
+      expect([r.status, r.body.code]).toEqual([status, code]);
+      expect(await made(r.name)).toBe(0);
+      expect([logs.length, await prisma.ageCheck.count()]).toEqual(before);
+      if (date) expect(r.text).not.toContain(String(date.year));
+    });
+    it('refuses someone who turns 18 tomorrow and takes them on the day', async () => {
+      const today = todayIn(zone.timeZone);
+      const next = new Date(Date.UTC(today.year - 18, today.month - 1, today.day + 1));
+      expect((await signUp({ birthDate: { year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate(), ...zone } })).status).toBe(403);
+      expect((await signUp({ birthDate: { ...today, year: today.year - 18, ...zone } })).status).toBe(201);
+    });
+    it('makes no account when the birthday does not save, and does not log it', async () => {
+      await prisma.$executeRawUnsafe('ALTER TABLE "AgeCheck" RENAME TO "AgeCheck_away"');
+      const from = logs.length;
+      const r = await signUp({ birthDate: { year: 1987, month: 11, day: 19 } }).finally(() => prisma.$executeRawUnsafe('ALTER TABLE "AgeCheck_away" RENAME TO "AgeCheck"'));
+      expect(r.status).toBe(503);
+      expect(await made(r.name)).toBe(0);
+      expect(r.text + logs.slice(from).join()).not.toMatch(/1987/);
+    });
+  });
+
+  describe('a likely slip', () => {
+    const TODDLER = { year: thisYear - 3, month: 1, day: 1 };
+    it.each([[TODDLER], [{ year: thisYear - 115, month: 1, day: 1 }]])('%j is not saved until they say it is right', async (date) => {
+      const id = await newUser();
+      const r = await give(id, date);
+      expect([r.status, r.body.code]).toEqual([400, 'BIRTH_DATE_INVALID']);
+      expect(await ageStatus(id)).toBe('not_given');
+      expect((await give(id, ADULT)).body.status).toBe('adult');
+    });
+    it('someone who insists on being under 13 is under 18, and stays off air', async () => {
+      const c = await newCreator();
+      expect((await give(c.userId, { ...TODDLER, sure: true })).body.status).toBe('under_18');
+      expect((await post(c.userId, '/streams', { title: 'x' })).status).toBe(403);
+    });
+  });
+
+  it('says when someone is on air, so the app does not ask over a show', async () => {
+    const c = await newCreator();
+    expect((await req('GET', c.userId, '/age')).body).toEqual({ status: 'not_given', onAir: false });
+    await newShow(c.id, { status: 'LIVE' });
+    expect((await req('GET', c.userId, '/age')).body).toEqual({ status: 'not_given', onAir: true });
+  });
+
   describe('ways on air', () => {
     // What each way answers, for a creator in each state.
     const ways: Record<string, (c: { userId: string; id: string }) => Promise<{ status: number; body: any }>> = {
@@ -242,7 +310,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       const before = out.made;
       const asked = await ways[way](c);
       expect(asked).toMatchObject({ status: 403, body: { code: 'BIRTH_DATE_NEEDED' } });
-      expect(asked.body.error.message).toMatch(/birth date/); // what an older app shows
+      expect(asked.body.error.message).toMatch(/birthday/); // what an older app shows
       expect(asked.body.error.message).not.toContain('18');
       expect(asked.body.error.message).toMatch(/open it again in a few minutes/); // true while the older app is still out
       expect(out.made).toBe(before);

@@ -18,7 +18,7 @@ export default function Privacy() {
           <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">
             Privacy <span className="text-celebration">Policy</span>
           </h1>
-          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: April 19, 2026</p>
+          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 23, 2026</p>
         </header>
 
         {/* ─── Long-form body — subtle glass, high-contrast, easy to read ─── */}
@@ -34,8 +34,18 @@ export default function Privacy() {
           <Section number="1" title="Information We Collect">
             <p className="mb-2"><strong>Account information.</strong> When you register we collect your
             email address, chosen username, display name, password (stored as a
-            bcrypt hash — never in plain text), and your birth date for age
-            verification.</p>
+            bcrypt hash — never in plain text), and your birth date.</p>
+            <p className="mb-2"><strong>Your birth date.</strong> We ask for it when you sign up. If your
+            account is from before we asked at sign-up, we ask once in the app. We use it only
+            to work out whether you are 18 or over, because signing up, going live, being on
+            camera and getting gifts are for adults. No ID is needed. Other people never see
+            it, and the app does not show it back to you or to our team. The owner of Be With Me
+            can see only whether an account is 18 or over, under 18, or has not answered. If
+            the date is wrong, write to{' '}
+            <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>{' '}
+            and we will correct it. If you tell us at sign-up that you are under 18, we do not
+            make an account or keep your details. Your device remembers that answer for a
+            day, without the date.</p>
             <p className="mb-2"><strong>Profile content.</strong> Optional profile photo, bio, links you
             add yourself, and preferences.</p>
             <p className="mb-2"><strong>User-generated content.</strong> Live streams (video + audio),
@@ -112,7 +122,7 @@ export default function Privacy() {
           <Section number="6" title="Data Retention">
             <p className="mb-2">We retain personal data only as long as we need it.</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li><strong>Account data</strong> — while your account is active. When you delete your account, personal fields (email, username, bio, avatar) are anonymized within 24 hours.</li>
+              <li><strong>Account data</strong> — while your account is active. When you delete your account, personal fields (email, username, bio, avatar) are anonymized within 24 hours and your birth date is deleted.</li>
               <li><strong>Live streams</strong> — replays retained for 90 days unless you save or archive.</li>
               <li><strong>Chat messages</strong> — retained with the stream for up to 12 months, then pruned in batches.</li>
               <li><strong>Direct messages</strong> — retained until both participants delete them.</li>

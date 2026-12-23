@@ -23,6 +23,9 @@ vi.mock('../../client/src/components/creator/HostRoom', () => ({ HostRoom: () =>
 vi.mock('../../client/src/components/creator/AfterShow', () => ({ AfterShow: () => null }));
 
 const { BirthDateSheet } = await import('../../client/src/components/age/BirthDateSheet');
+const { BirthdayPrompt } = await import('../../client/src/components/age/BirthdayPrompt');
+const { default: Signup } = await import('../../client/src/pages/auth/signup');
+const { useAuthStore } = await import('../../client/src/store/authStore');
 const { SuiteInviteModal } = await import('../../client/src/components/suite/SuiteInviteModal');
 const { default: GoLive } = await import('../../client/src/pages/dashboard/go-live');
 const { default: SuitePage } = await import('../../client/src/pages/suite/[streamId]');
@@ -56,7 +59,7 @@ const fill = async (year: string) => {
   await type(field('Year'), year);
   await tap('Next');
 };
-const asked = () => text().includes('When were you born?');
+const asked = () => text().includes("When's your birthday?");
 const sent = (what: string) => h.calls.filter((c) => c.startsWith(what));
 
 beforeEach(() => {
@@ -104,6 +107,12 @@ describe('saving', () => {
     await tap(YES);
     expect(text()).toContain("That didn't save. Try again.");
     expect(text()).not.toMatch(/Request failed|\b[45]\d\d\b|Not found|Internal/);
+  });
+
+  it.each([['2012', 'Change it'], ['2023', 'Change it'], ['1992', "Yes, that's right"]])('%s: the main button is "%s"', async (year, main) => {
+    await open(BirthDateSheet, { step: 'ask', onClose: () => {}, onDone: done });
+    await fill(year);
+    expect([...document.querySelectorAll('.q-btn-gold')].map((b) => b.textContent)).toEqual([main]);
   });
 
   it("the server's own words about a wrong date are kept, back on the form", async () => {
@@ -260,4 +269,148 @@ it('the guest page says how to bring the question back', async () => {
   await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
   await tap('Try again');
   expect(asked()).toBe(true);
+});
+
+describe('signing up', () => {
+  const REGISTER = 'POST /api/auth/register';
+  const signUp = async (year: string) => {
+    localStorage.clear();
+    await open(Signup);
+    for (const [label, v] of [['Name', 'Sam'], ['Username', 'sam_test'], ['Email', 'sam@test.local'], ['Password', 'long-enough']]) await type(field(label), v);
+    await birthday(year);
+    await act(async () => { document.getElementById('agree')!.click(); });
+    await tap('Sign up');
+  };
+  const birthday = async (year: string) => {
+    await type(field('Month'), '7'); await type(field('Day'), '4'); await type(field('Year'), year);
+  };
+  beforeEach(() => { h.replies[REGISTER] = [201, { user: { id: 'u1' }, token: 't' }]; });
+
+  it('sends the birthday with the account and asks nothing more', async () => {
+    await signUp('1992');
+    expect(text()).toContain('That makes you');
+    expect(JSON.parse(sent(REGISTER)[0].slice(REGISTER.length))).toMatchObject({ birthDate: { year: 1992, month: 7, day: 4, sure: true } });
+  });
+  it('shows a wrong year for what it is, and lets it be put right', async () => {
+    await signUp('2023');
+    expect(text()).toContain('Check the year');
+    expect(sent(REGISTER)).toEqual([]);
+    await tap('Change it');
+    await birthday('1992');
+    await tap('Sign up');
+    expect(sent(REGISTER)).toHaveLength(1);
+  });
+  it('under 18: sends nothing, says so kindly, and remembers for a day', async () => {
+    await signUp('2012');
+    await tap(/Yes, that's right/);
+    expect(text()).toContain('for people 18 and over');
+    expect(sent(REGISTER)).toEqual([]);
+    expect(JSON.stringify({ ...localStorage })).not.toContain('2012');
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await open(Signup);
+    expect(text()).toContain('for people 18 and over');
+    localStorage.setItem('bwm:under-18', String(Date.now() - 25 * 60 * 60 * 1000));
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await open(Signup);
+    expect(text()).toContain('Create your account');
+  });
+  it('says the same when it is the server that refuses', async () => {
+    h.replies[REGISTER] = [403, { error: { message: 'no', code: 'UNDER_18' } }];
+    await signUp('1992');
+    expect(text()).toContain('for people 18 and over');
+  });
+});
+
+describe('opening the app', () => {
+  const AGE = 'GET /api/age';
+  let n = 0;
+  const openApp = async (pathname = '/', reply: Reply = [200, { status: 'not_given', onAir: false }]) => {
+    h.router.pathname = pathname;
+    h.replies[AGE] = reply;
+    useAuthStore.setState({ user: { id: `person${++n}` } as any });
+    await open(BirthdayPrompt);
+  };
+  const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  // Slides still running are let finish: a frame lost with the clock would stop every later one.
+  afterEach(async () => { await act(async () => root.unmount()); await pass(1000); vi.useRealTimers(); useAuthStore.setState({ user: null }); h.router.pathname = '/dashboard/go-live'; });
+
+  it('asks once, and Not now is the end of it', async () => {
+    await openApp();
+    await pass(5000);
+    expect(asked()).toBe(true);
+    await tap('Not now');
+    await pass(1000);
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await open(BirthdayPrompt);
+    await pass(9000);
+    expect(asked()).toBe(false);
+    expect(sent(AGE)).toHaveLength(1);
+  });
+  it.each(['/stream/[id]', '/suite/[streamId]', '/dashboard/go-live', '/auth/login', '/auth/signup', '/onboarding', '/messages/[id]', '/create'])('never on %s', async (path) => {
+    await openApp(path);
+    await pass(9000);
+    expect(h.calls).toEqual([]);
+  });
+  it.each([[[200, { status: 'adult' }]], [[200, { status: 'not_given', onAir: true }]], ['lost']] as [Reply][])('stays quiet on %j', async (reply) => {
+    await openApp('/', reply);
+    await pass(9000);
+    expect(asked()).toBe(false);
+    expect(sent(AGE)).toHaveLength(1);
+  });
+  it.each(['data-app-prompt', 'data-live-card'])('waits for %s, but one that comes later does not take the sheet away', async (mark) => {
+    const bar = document.body.appendChild(document.createElement('div'));
+    bar.setAttribute(mark, 'true');
+    await openApp();
+    await pass(6000);
+    expect(asked()).toBe(false);
+    bar.remove();
+    await pass(5000);
+    await type(field('Year'), '19');
+    document.body.appendChild(bar);
+    await pass(2000);
+    await wait(1000); // long enough to have slid away
+    expect(asked()).toBe(true);
+    expect(field('Year').value).toBe('19');
+  });
+  it('a tap that lands just as it rises does not count as an answer', async () => {
+    await openApp();
+    for (let i = 0; i < 60 && !asked(); i++) await pass(100);
+    const veil = () => act(async () => { (document.querySelector('[role="dialog"]')!.previousElementSibling as HTMLElement).click(); });
+    await veil();
+    await pass(900);
+    expect(asked()).toBe(true);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(`birthday-asked:person${n}"`);
+    await pass(500);
+    await veil();
+    expect(JSON.stringify({ ...localStorage })).toContain(`birthday-asked:person${n}"`);
+  });
+  it('someone under 18 is not told off for going live, which they never tried', async () => {
+    h.replies['POST /api/age'] = status('under_18');
+    await openApp();
+    await pass(5000);
+    await fill('2010');
+    await tap(/Yes, that's right/);
+    expect(text()).toContain('You can go live at 18');
+    expect(text()).not.toContain("You can't go live yet");
+  });
+  it('waits for another sheet to close, and makes way for a call', async () => {
+    const other = document.body.appendChild(document.createElement('div'));
+    other.setAttribute('role', 'dialog');
+    await openApp();
+    await pass(6000);
+    expect(asked()).toBe(false);
+    other.remove();
+    await pass(5000);
+    expect(asked()).toBe(true);
+    document.body.appendChild(other);
+    await pass(1500);
+    await vi.waitFor(async () => { await pass(100); expect(asked()).toBe(false); }, 4000); // it slides away
+    other.remove();
+    await pass(5000);
+    expect(asked()).toBe(true);
+  });
 });

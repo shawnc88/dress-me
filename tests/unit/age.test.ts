@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ageOn, isPossibleBirthDate, isTimeZone, todayIn } from '../../server/src/utils/age';
+import { ageOn, isPossibleBirthDate, isTimeZone, todayIn, isLikelySlip } from '../../server/src/utils/age';
 import { withoutBirthDate } from '../../server/src/config/sentry';
-import { ageStepFor, readBirthDate } from '../../client/src/lib/birthDate';
+import { ageOf, ageStepFor, isLikelySlip as phoneSlip, readBirthDate } from '../../client/src/lib/birthDate';
 
 const d = (text: string) => { const [year, month, day] = text.split('-').map(Number); return { year, month, day }; };
 const age = (born: string, today: string) => ageOn(d(born), d(today));
@@ -82,4 +82,16 @@ it('error reports leave out the body of a birth date request, and no other', () 
   expect(report('https://api.test/api/admin/users/u1/birth-date')).toBeUndefined();
   expect(report('https://api.test/api/streams')).toBe('x');
   expect(withoutBirthDate({})).toEqual({});
+});
+
+describe('the age a date makes', () => {
+  const at = new Date(2026, 11, 23);
+  it.each([['1992-12-23', 34], ['1992-12-24', 33], ['2008-12-23', 18], ['2008-12-24', 17], ['2023-01-01', 3]])('%s makes %i, on the phone and on the server', (born, age) => {
+    expect(ageOf(d(born), at)).toBe(age);
+    expect(ageOn(d(born), d('2026-12-23'))).toBe(age);
+  });
+  it('calls the same ages a likely slip on both sides', () => {
+    for (let age = 0; age <= 121; age++) expect(phoneSlip(age)).toBe(isLikelySlip(age));
+    expect([12, 13, 110, 111].map(isLikelySlip)).toEqual([true, false, false, true]);
+  });
 });

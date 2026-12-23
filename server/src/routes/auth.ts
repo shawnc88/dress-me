@@ -11,6 +11,8 @@ import { alertOwners } from '../services/ownerAlerts';
 import { authenticate } from '../middleware/auth';
 import { sendPasswordResetEmail } from '../services/email';
 import { logger } from '../utils/logger';
+import { birthDateForSignUp } from '../services/birthDate';
+import { readBirthDate } from './age';
 
 export const authRouter = Router();
 
@@ -44,6 +46,14 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
   try {
     const data = registerSchema.parse(req.body);
 
+    // Before anything is looked up or saved. An app from before the question sends no
+    // date: that account is asked later. A date that is refused is never repeated or kept.
+    let birth: ReturnType<typeof birthDateForSignUp> | null = null;
+    if (req.body.birthDate !== undefined) {
+      const { timeZone, sure, ...date } = readBirthDate(req.body.birthDate);
+      birth = birthDateForSignUp(date, timeZone, sure);
+    }
+
     const existing = await prisma.user.findFirst({
       where: { OR: [{ email: data.email.toLowerCase() }, { username: data.username }] },
     });
@@ -55,15 +65,25 @@ authRouter.post('/register', async (req: Request, res: Response, next: NextFunct
     }
 
     const passwordHash = await bcrypt.hash(data.password, 12);
-    const user = await prisma.user.create({
-      data: {
-        email: data.email.toLowerCase(),
-        username: data.username,
-        passwordHash,
-        displayName: data.displayName,
-        signupAttribution: data.attribution ?? undefined,
-      },
-      select: { id: true, email: true, username: true, displayName: true, avatarUrl: true, bio: true, role: true, threadBalance: true },
+    // Both or neither: an account never exists without the birthday given for it.
+    const user = await prisma.$transaction(async (tx) => {
+      const made = await tx.user.create({
+        data: {
+          email: data.email.toLowerCase(),
+          username: data.username,
+          passwordHash,
+          displayName: data.displayName,
+          signupAttribution: data.attribution ?? undefined,
+        },
+        select: { id: true, email: true, username: true, displayName: true, avatarUrl: true, bio: true, role: true, threadBalance: true },
+      });
+      if (birth) await tx.ageCheck.create({ data: { userId: made.id, ...birth } });
+      return made;
+    }).catch((err) => {
+      // Prisma can quote the values it was given, so only the code gets out.
+      if (err?.code === 'P2002') throw new AppError(409, 'Email or username already taken');
+      logger.error(`Sign-up not saved: ${err?.code || err?.name}`);
+      throw new AppError(503, "Your account wasn't made. Try again in a moment.");
     });
 
     const token = jwt.sign({ userId: user.id, role: user.role }, env.JWT_SECRET, {
