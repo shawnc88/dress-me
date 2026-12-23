@@ -6,10 +6,13 @@
  * tests/unit/recording-still.test.ts keeps the two alike.
  */
 
-/** Takes a playback id or a recording's address. No `time` on purpose: Mux then picks the middle, which exists however short the show was. */
+/** Seconds into the recording. The camera is on by then. */
+const STILL_AT = 5;
+
+/** Takes a playback id or a recording's address. Taken a few seconds in: the middle is often blank, because a phone that drops out leaves the show running without it. Past the end of a very short show, Mux gives the last frame. */
 export function recordingStill(recording: string | null | undefined, size = 'width=720'): string | null {
   const id = /^(?:https:\/\/stream\.mux\.com\/)?([^./?]+)(?:\.m3u8.*)?$/.exec(recording ?? '')?.[1];
-  return id ? `https://image.mux.com/${id}/thumbnail.jpg?${size}` : null;
+  return id ? `https://image.mux.com/${id}/thumbnail.jpg?${size}&time=${STILL_AT}` : null;
 }
 
 /** Where a silent preview of a recording starts, in seconds. Watching the whole show still starts at 0. */

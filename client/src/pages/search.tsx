@@ -6,6 +6,7 @@ import { Play, Radio, Search, X } from 'lucide-react';
 // Straight from the file: the results must not wait for a lazy wrapper.
 import PullToRefresh from '@/components/touch/PullToRefresh';
 import { count } from '@/components/home/ClipApron';
+import { TopicLoop } from '@/components/search/TopicLoop';
 import { EmptyLine } from '@/components/ui/EmptyLine';
 import { Face } from '@/components/ui/Face';
 import { LiveTag } from '@/components/ui/LiveTag';
@@ -15,7 +16,6 @@ import { Row } from '@/components/ui/Row';
 import { StreakBanner } from '@/components/ui/StreakBanner';
 import { goSignIn } from '@/lib/signIn';
 import { apiFetch, fetchWithTimeout } from '@/utils/api';
-import { categoryHue } from '@/lib/hue';
 import { CATEGORIES } from '@/lib/categories';
 import { isHouseAccount } from '@/lib/shows';
 
@@ -302,22 +302,7 @@ export default function SearchRoute() {
             </div>
           </form>
           {!query && categories.length > 0 && (
-            <div role="group" aria-label="Category" className="scrollbar-hide mx-auto flex max-w-[630px] gap-1 overflow-x-auto px-4 pb-1.5 pt-2.5">
-              {[{ id: '', label: 'All' }, ...categories].map((c) => (
-                <button
-                  key={c.id || 'all'}
-                  type="button"
-                  onClick={() => setCategory(category === c.id ? '' : c.id)}
-                  aria-pressed={category === c.id}
-                  data-hue={categoryHue(c.id)}
-                  className={`h-11 min-w-[44px] flex-none whitespace-nowrap rounded-full px-3.5 text-chat transition-opacity duration-[90ms] active:opacity-60 ${
-                    category === c.id ? 'on-field font-[650]' : 'text-tertiary first:-ml-3.5'
-                  }`}
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
+            <TopicLoop topics={categories} value={category} onPick={setCategory} />
           )}
         </div>
 
