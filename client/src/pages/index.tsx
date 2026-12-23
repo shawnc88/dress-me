@@ -19,7 +19,7 @@ import { cardVideo, playAloud } from '@/components/video/roomVideo';
 import { tapHeart } from '@/components/ui/HeartTapOverlay';
 import { GiftButton, HeartButton } from '@/components/home/Hearts';
 import { goSignIn } from '@/lib/signIn';
-import { fetchShows, fetchWasLive, firstName, formatShow, isHouseAccount, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
+import { fetchShows, fetchWasLive, firstName, formatShow, isHouseAccount, recordingGone, showState, wasLiveLabel, type Show, type WasLive } from '@/lib/shows';
 import { getStoredUser } from '@/utils/authUser';
 import { haptic } from '@/utils/native';
 import { myHearts, saveHeart } from '@/lib/myHearts';
@@ -178,6 +178,7 @@ export default function Home() {
 
   const loading = tab === null || (tab === 'live' ? shows === null && !failed : feed === null && !failed);
   const showsRef = useRef(shows); showsRef.current = shows;
+  const feedRef = useRef(feed); feedRef.current = feed;
   const tabRef = useRef(tab); tabRef.current = tab;
   const [activeIndex, setActiveIndex] = useState(0);
   // The card the feed has come to rest on. It trails activeIndex by the length
@@ -650,6 +651,23 @@ export default function Home() {
     document.addEventListener('visibilitychange', onVisible);
     return () => { clearTimeout(t); document.removeEventListener('visibilitychange', onVisible); };
   }, [loadShows]);
+
+  // A recording can be taken away while Home stays open. The list is short, so
+  // one that has only been pushed off it by newer shows keeps its card.
+  useEffect(() => {
+    const check = async () => {
+      const had = (feedRef.current ?? []).filter((i) => i.kind === 'waslive');
+      if (document.hidden || !had.length) return;
+      const listed = await fetchWasLive().catch(() => null);
+      if (!listed) return;
+      const unlisted = had.filter((i) => !listed.some((w) => w.id === i.id));
+      const gone = new Set((await Promise.all(unlisted.map(async (i) => ((await recordingGone(i.id)) ? i.id : null)))).filter(Boolean));
+      if (gone.size) setFeed((prev) => prev && prev.filter((i) => !gone.has(i.id)));
+    };
+    const t = setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', check); };
+  }, []);
 
   useEffect(() => {
     if (tab && feed) cache = { token: localStorage.getItem('token'), tab, feed, shows };

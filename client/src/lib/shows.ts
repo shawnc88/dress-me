@@ -1,4 +1,4 @@
-import { apiFetch } from '@/utils/api';
+import { ApiError, apiFetch } from '@/utils/api';
 
 /**
  * Shows: live now, booked, and the ones that just ended. The one place that
@@ -83,6 +83,15 @@ export async function fetchShows(): Promise<{ live: Show[]; upcoming: Show[] }> 
 export async function fetchWasLive(limit = 20): Promise<WasLive[]> {
   const data = await apiFetch<{ replays: WasLive[] }>(`/api/replays/recent?limit=${limit}`);
   return data.replays ?? [];
+}
+
+/** True only when the server says this recording can't be watched any more, never when it can't be reached. */
+export async function recordingGone(id: string): Promise<boolean> {
+  try {
+    return !(await apiFetch<{ stream: any }>(`/api/streams/${id}`)).stream?.replayUrl;
+  } catch (e) {
+    return e instanceof ApiError && e.statusCode === 404;
+  }
 }
 
 /** House and review accounts: shown below real people, never hidden. */
