@@ -28,6 +28,15 @@ export async function ageStatuses(userIds: string[], db: Db = prisma, now = new 
   return new Map(userIds.map((id) => [id, given.get(id) ?? 'not_given']));
 }
 
+/** On air or on camera right now, from this app or from streaming software. */
+export async function isOnAir(userId: string): Promise<boolean> {
+  const [show, place] = await Promise.all([
+    prisma.stream.findFirst({ where: { creator: { userId }, status: 'LIVE' }, select: { id: true } }),
+    prisma.suiteInvite.findFirst({ where: { userId, status: 'ACCEPTED', suite: { status: { not: 'ENDED' } } }, select: { id: true } }),
+  ]);
+  return !!(show || place);
+}
+
 export async function ageStatus(userId: string, db: Db = prisma): Promise<AgeStatus> {
   return (await ageStatuses([userId], db)).get(userId)!;
 }
@@ -64,7 +73,7 @@ export async function assertMayBeOnAir(
   if (status === 'not_given') {
     // Shown as it is by an app from before the form existed. The form may be a few minutes away.
     // Short: it has to fit above the buttons on a small phone.
-    throw new AppError(403, "We need your birth date first. Can't add it here? Close the app and open it again in a few minutes.")
+    throw new AppError(403, "Add your birthday first. Can't add it here? Close the app and open it again in a few minutes.")
       .withCode('BIRTH_DATE_NEEDED');
   }
   throw new AppError(403, `You need to be 18 or over to go ${where}. If your birth date is wrong, write to ${SUPPORT_EMAIL}.`)

@@ -5,6 +5,8 @@ export interface CalendarDate { year: number; month: number; day: number }
 
 export const ADULT_AGE = 18;
 const MAX_AGE = 120;
+/** Outside these ages a date is far more likely a slip of the finger than the truth. */
+const LIKELY_AGES = { from: 13, to: 110 };
 const DEFAULT_ZONE = 'America/New_York';
 
 export function isTimeZone(zone: unknown): zone is string {
@@ -32,6 +34,8 @@ export function ageOn(birth: CalendarDate, today: CalendarDate): number {
   const hadBirthday = today.month > birth.month || (today.month === birth.month && today.day >= birth.day);
   return today.year - birth.year - (hadBirthday ? 0 : 1);
 }
+
+export const isLikelySlip = (age: number) => age < LIKELY_AGES.from || age > LIKELY_AGES.to;
 
 /** False for a day that never was, one still to come, or one over 120 years ago. */
 export function isPossibleBirthDate({ year, month, day }: CalendarDate, today: CalendarDate): boolean {
