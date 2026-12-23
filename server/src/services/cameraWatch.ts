@@ -230,6 +230,15 @@ export interface CameraNews {
   why: 'camera' | 'connection' | 'picture';
 }
 
+/** Why a show ended by itself, or null when someone ended it. The mark set by the server that ends it is still ahead of the end. */
+export function endedByItself(
+  show: { status: string; endedAt?: Date | null; cameraGoneAt?: Date | null; cameraCheckedAt?: Date | null; cameraOff?: boolean | null; recorderDownAt?: Date | null },
+): CameraNews['why'] | null {
+  if (show.status !== 'ENDED' && show.status !== 'ARCHIVED') return null;
+  if (!show.cameraGoneAt || !show.cameraCheckedAt || !show.endedAt || show.cameraCheckedAt <= show.endedAt) return null;
+  return show.recorderDownAt ? 'picture' : show.cameraOff ? 'connection' : 'camera';
+}
+
 /** For the screens: how long the picture has been gone, and how long is left. Lengths, so no clock has to agree. */
 export function cameraNews(
   show: { status: string; cameraGoneAt?: Date | null; cameraOff?: boolean | null; recorderDownAt?: Date | null },

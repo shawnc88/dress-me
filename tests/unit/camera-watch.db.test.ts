@@ -437,6 +437,22 @@ describe.skipIf(!isLocal)('a host whose camera stops (database)', async () => {
     expect((await row()).cameraOff).toBe(true);
   });
 
+  it('a show that ended by itself says why; one the host ended does not', async () => {
+    const why = async () => (await call('GET', `/streams/${show}`)).body.stream.endedByItself;
+    lk.people = [];
+    await run(30);
+    expect(await why()).toBeNull();
+    await run(110);
+    expect([await status(), await why()]).toEqual(['ENDED', 'camera']);
+    await prisma.stream.update({ where: { id: show }, data: { cameraOff: true } });
+    expect(await why()).toBe('connection');
+    await prisma.stream.update({ where: { id: show }, data: { recorderDownAt: new Date() } });
+    expect(await why()).toBe('picture');
+    // Ended by hand in the middle of a drop: last looked at before the end.
+    await prisma.stream.update({ where: { id: show }, data: { cameraCheckedAt: new Date(Date.now() - 60_000) } });
+    expect(await why()).toBeNull();
+  });
+
   it('screens are told in lengths of time, never the private columns', async () => {
     await prisma.stream.update({ where: { id: show }, data: { cameraGoneAt: new Date(Date.now() - 30_000), cameraCheckedAt: new Date() } });
     const seen = (await call('GET', `/streams/${show}`)).body.stream;

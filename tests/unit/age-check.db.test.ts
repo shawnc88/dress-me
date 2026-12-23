@@ -295,6 +295,9 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
     expect((await req('GET', c.userId, '/age')).body).toEqual({ status: 'not_given', onAir: false });
     await newShow(c.id, { status: 'LIVE' });
     expect((await req('GET', c.userId, '/age')).body).toEqual({ status: 'not_given', onAir: true });
+    // Their camera stopped and they opened the app again: the show is still on, so still not now.
+    await prisma.stream.updateMany({ where: { creatorId: c.id }, data: { cameraGoneAt: new Date(), cameraCheckedAt: new Date() } });
+    expect((await req('GET', c.userId, '/age')).body.onAir).toBe(true);
   });
 
   describe('ways on air', () => {

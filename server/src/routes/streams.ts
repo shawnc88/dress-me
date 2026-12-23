@@ -9,7 +9,7 @@ import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { assertMayBeOnAir } from '../services/ageCheck';
 import { openShows } from '../services/birthDate';
-import { beingEnded, cameraNews, hostSays } from '../services/cameraWatch';
+import { beingEnded, cameraNews, endedByItself, hostSays } from '../services/cameraWatch';
 import { endShow } from '../services/endShow';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
@@ -43,6 +43,7 @@ export function publicStream<T extends Record<string, any>>(stream: T) {
   return {
     ...rest,
     camera: cameraNews({ status: rest.status, cameraGoneAt, cameraOff, recorderDownAt }),
+    endedByItself: endedByItself({ status: rest.status, endedAt: rest.endedAt, cameraGoneAt, cameraCheckedAt, cameraOff, recorderDownAt }),
     creator: creator
       ? {
           id: creator.id,

@@ -17,6 +17,13 @@ const names = (list: string[]) => {
   return `${first.slice(0, 2).join(', ')} and ${first.length - 2} others`;
 };
 
+/** Why a show ended by itself. An older server doesn't say. */
+const WHY: Record<string, string> = {
+  camera: 'Your camera was off for 2 minutes, so the show ended.',
+  connection: 'You were gone for 2 minutes, so the show ended.',
+  picture: "We couldn't send your picture out, so the show ended. The fault was ours.",
+};
+
 interface AfterShowProps {
   streamId: string;
   creatorId: string;
@@ -93,6 +100,8 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext, compact =
   const watched = seen ? `${seen} watched live` : peak > 1 ? `up to ${peak} at once` : peak === 1 ? '1 watched live' : '';
   const facts = never ? '' : [seconds >= 1 ? duration(seconds) : '', watched].filter(Boolean).join(', ');
 
+  const why = WHY[raw?.endedByItself];
+
   const setNext = next?.scheduledFor ? (
     <>
       <button type="button" onClick={nextShare.share} className="q-btn q-btn-gold q-btn-lg w-full">{nextShare.note || 'Share your next show'}</button>
@@ -111,6 +120,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext, compact =
         ) : (
           <p className="mt-1 min-h-[20px] break-words text-body text-secondary">{show ? `${facts ? `${facts}. ` : ''}${show.show.title}${raw.endedAt ? `. ${wasLiveLabel(raw.endedAt)}.` : ''}` : ''}</p>
         )}
+        {why && <p className="mt-1 text-body text-secondary">{why}</p>}
         <div className="pt-3.5">{setNext}</div>
         {recorded && (
           <div className="flex flex-wrap gap-2 pt-2">
@@ -155,6 +165,7 @@ export function AfterShow({ streamId, creatorId, top, next, onSetNext, compact =
             <h1 className="t-h1 text-balance break-words">{headline}</h1>
             {facts && <p className="mt-2 text-body tabular-nums opacity-80">{facts}</p>}
             <p className="mt-0.5 break-words text-body opacity-80">{show.show.title}{raw.endedAt ? `. ${wasLiveLabel(raw.endedAt)}.` : ''}</p>
+            {why && <p className="mt-2 text-body">{why}</p>}
           </div>
         )}
       </div>
