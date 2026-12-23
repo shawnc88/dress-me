@@ -121,6 +121,51 @@ export async function peopleInRoom(roomName: string): Promise<string[] | null> {
   }
 }
 
+export interface HostCamera {
+  connected: boolean;
+  /** `muted` is both their own switch and a phone that took the camera away: LiveKit cannot tell which. */
+  camera: 'on' | 'muted' | 'none';
+  /** When they last connected, ms. */
+  joinedAt: number;
+}
+
+/** The host's own camera in a broadcast, never a guest's. Null when LiveKit could not say. */
+export async function hostCamera(roomName: string, hostId: string): Promise<HostCamera | null> {
+  try {
+    const host = (await getRoomService().listParticipants(roomName))
+      .find((p) => p.identity === hostId && p.state !== ParticipantInfo_State.DISCONNECTED);
+    const tracks = host?.tracks.filter((t) => t.type === TrackType.VIDEO) ?? [];
+    return {
+      connected: !!host,
+      camera: tracks.some((t) => !t.muted) ? 'on' : tracks.length ? 'muted' : 'none',
+      joinedAt: host ? Number(host.joinedAtMs) || Number(host.joinedAt) * 1000 : 0,
+    };
+  } catch (err: any) {
+    if (notThere(err)) return { connected: false, camera: 'none', joinedAt: 0 };
+    logger.warn(`LiveKit room "${roomName}": could not look for the host's camera: ${err?.message || err}`);
+    return null;
+  }
+}
+
+/**
+ * LiveKit closes a room 20 seconds after the last person leaves, which stops
+ * the recorder and with it the show. A host who lost their signal gets longer.
+ */
+export async function keepRoomOpen(roomName: string): Promise<void> {
+  await getRoomService().createRoom({ name: roomName, emptyTimeout: 5 * 60, departureTimeout: 3 * 60 })
+    .catch((err: any) => logger.warn(`LiveKit room "${roomName}": could not keep it open longer: ${err?.message || err}`));
+}
+
+/** Is the room being sent out to viewers? Null when LiveKit could not say. */
+export async function isBroadcasting(roomName: string): Promise<boolean | null> {
+  try {
+    return (await getEgressClient().listEgress({ roomName, active: true })).length > 0;
+  } catch (err: any) {
+    logger.warn(`LiveKit room "${roomName}": could not ask about the recorder: ${err?.message || err}`);
+    return null;
+  }
+}
+
 /**
  * Disconnect one person and end every pass they hold. LiveKit gives each guest
  * a renewed pass as they join, so the cut-off is this second: without it a pass

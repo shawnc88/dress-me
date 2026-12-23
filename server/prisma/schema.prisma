@@ -234,6 +234,11 @@ model Stream {
   ingestMode       String       @default("rtmp") // "rtmp" | "browser"
   livekitRoomName  String?
   livekitEgressId  String?
+  // A show sent from the app's own camera: services/cameraWatch.ts
+  cameraOff        Boolean?     // the host's own switch; null = their app is too old to say
+  cameraGoneAt     DateTime?    // no picture from the host since then
+  cameraCheckedAt  DateTime?    // LiveKit last said so; in the future while one server ends the show
+  cameraToldAt     DateTime?    // the host has been told about this drop
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
 

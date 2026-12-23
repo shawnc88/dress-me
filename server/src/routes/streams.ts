@@ -3,12 +3,13 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
-import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, type LatencyMode } from '../services/streaming/mux';
+import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, MUX_RTMP_URL, type LatencyMode } from '../services/streaming/mux';
 import { egressIsStuck, findLayoutPage, isLivekitConfigured, peopleInRoom, startRtmpEgress, stopEgress, verifyPublisherTracks } from '../services/streaming/livekit';
 import { closeSuite } from '../services/suite/guests';
 import { getMoneyMoments } from '../services/moneyMoments';
 import { assertMayBeOnAir } from '../services/ageCheck';
 import { openShows } from '../services/birthDate';
+import { cameraNews, hostSays } from '../services/cameraWatch';
 import { endShow } from '../services/endShow';
 import { countWatching } from '../services/presence';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
@@ -38,9 +39,10 @@ const createStreamSchema = z.object({
  * public response.
  */
 export function publicStream<T extends Record<string, any>>(stream: T) {
-  const { muxStreamKey, muxStreamId, livekitEgressId, creator, ...rest } = stream;
+  const { muxStreamKey, muxStreamId, livekitEgressId, cameraOff, cameraGoneAt, cameraCheckedAt, cameraToldAt, creator, ...rest } = stream;
   return {
     ...rest,
+    camera: cameraNews({ status: rest.status, cameraGoneAt }),
     creator: creator
       ? {
           id: creator.id,
@@ -179,6 +181,34 @@ streamRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next:
 
     const { playbackUrl, tokens } = playbackFor(stream.muxPlaybackId);
     res.json({ stream: publicStream(stream), playbackUrl, tokens });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// A host whose app closed in the middle of a show: the one they can carry on with.
+streamRouter.get('/mine/on-air', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const stream = await prisma.stream.findFirst({
+      where: { status: 'LIVE', livekitEgressId: { not: null }, creator: { userId: req.user!.userId } },
+      orderBy: { startedAt: 'desc' },
+      include: { creator: { include: { user: { select: { username: true, displayName: true, avatarUrl: true } } } } },
+    });
+    res.json({ stream: stream && publicStream(stream) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// The host's screen says what their camera is doing: services/cameraWatch.ts
+streamRouter.post('/:id/camera', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { state } = z.object({ state: z.enum(['on', 'off', 'dropped']) }).parse(req.body);
+    const stream = await prisma.stream.findUnique({ where: { id: req.params.id }, select: { creator: { select: { userId: true } } } });
+    if (!stream) throw new AppError(404, 'Stream not found');
+    if (stream.creator.userId !== req.user!.userId) throw new AppError(403, 'Not your stream');
+    await hostSays(req.params.id, state);
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
@@ -341,7 +371,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
   try {
     const stream = await prisma.stream.findUnique({
       where: { id: req.params.id },
-      select: { muxStreamId: true, status: true, ingestMode: true, creator: { select: { userId: true } } },
+      select: { muxStreamId: true, status: true, ingestMode: true, cameraGoneAt: true, creator: { select: { userId: true } } },
     });
     if (!stream) throw new AppError(404, 'Stream not found');
     await assertNotBlocked(req.user, stream.creator.userId);
@@ -358,6 +388,7 @@ streamRouter.get('/:id/status', optionalAuth, async (req: Request, res: Response
       streamStatus: stream.status,
       muxStatus,
       isPlayable: muxStatus === 'active',
+      camera: cameraNews(stream),
     });
   } catch (err) {
     next(err);
@@ -467,7 +498,6 @@ streamRouter.post(
   }
 );
 
-const MUX_RTMP_URL = 'rtmp://global-live.mux.com:5222/app';
 /** A recorder normally has its picture within a few seconds. */
 const PICTURE_WAIT_MS = 25_000;
 

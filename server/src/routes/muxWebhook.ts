@@ -10,6 +10,7 @@ import { notifyCreatorLive } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
 import { liveAlertData, SAME_LIVE_MS } from '../services/liveAlerts';
+import { pictureStoppedAtMux } from '../services/cameraWatch';
 import { admitShow, wasTurnedAway } from '../services/birthDate';
 
 export const muxWebhookRouter = Router();
@@ -104,11 +105,13 @@ async function processEvent(event: any) {
           where: { muxStreamId, endedAt: { gt: new Date(Date.now() - SAME_LIVE_MS) } },
           data: { endedAt: null },
         });
+        // A camera show whose recorder was started again never stopped being live.
+        const goingOn = await prisma.stream.count({ where: { muxStreamId, status: 'LIVE', livekitEgressId: { not: null }, startedAt: { not: null } } });
         await prisma.stream.updateMany({
           where: { muxStreamId },
           data: {
             status: 'LIVE',
-            ...(admitted === 'start' ? { startedAt: new Date() } : {}),
+            ...(admitted === 'start' && !goingOn ? { startedAt: new Date() } : {}),
           },
         });
 
@@ -177,6 +180,7 @@ async function processEvent(event: any) {
       // Broadcast has stopped — update stream status to ENDED
       const muxStreamId = data?.id;
       if (muxStreamId) {
+        if (await pictureStoppedAtMux(muxStreamId)) break;
         const updated = await prisma.stream.updateMany({
           where: { muxStreamId, status: 'LIVE' },
           data: {
