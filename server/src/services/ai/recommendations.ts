@@ -1,5 +1,6 @@
 import { prisma } from '../../utils/prisma';
 import { getBlockedCreatorIds } from '../../utils/moderation';
+import { under18UserIds } from '../ageCheck';
 import { publicCreatorSelect, publicStream } from '../../routes/streams';
 
 export async function getRecommendedStreams(userId: string, limit = 10) {
@@ -8,7 +9,7 @@ export async function getRecommendedStreams(userId: string, limit = 10) {
   const open = {
     streamType: 'PUBLIC' as const,
     creatorId: { notIn: [...(await getBlockedCreatorIds(userId))] },
-    creator: { user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
+    creator: { userId: { notIn: await under18UserIds() }, user: { hiddenFromPublic: false, username: { not: { startsWith: 'deleted_' } } } },
   };
 
   // Fetch live streams first (highest priority), then scheduled, then recent archived
@@ -75,6 +76,7 @@ export async function getTrendingCreators(limit = 10, viewerId?: string) {
     // tile needs a real portrait (a letter avatar reads as a bot).
     where: {
       id: { notIn: [...(await getBlockedCreatorIds(viewerId))] },
+      userId: { notIn: await under18UserIds() },
       user: { hiddenFromPublic: false, avatarUrl: { not: null }, username: { not: { startsWith: 'deleted_' } } },
     },
     select: {

@@ -1,3 +1,4 @@
+import { under18UserIds } from '../services/ageCheck';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { optionalAuth } from '../middleware/auth';
@@ -57,13 +58,15 @@ searchRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
         where: { createdAt: { gt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) }, creatorId: { notIn: out.creatorIds } },
       });
 
+      // This shelf suggests people. Somebody typing a name is not suggesting: that finds everyone.
+      const under18 = await under18UserIds();
       const topCreators = await prisma.creatorProfile.findMany({
         take: 40,
         // Anonymized deleted accounts keep their creator profile row — never
         // surface them as creators. Hidden accounts are excluded, and a
         // creator shelf tile needs a real portrait (letter avatars read as bots).
         where: {
-          userId: { notIn: out.userIds },
+          userId: { notIn: [...out.userIds, ...under18] },
           user: {
             // House channels (bwm.*) are not people to follow; staff accounts neither.
             NOT: [{ username: { startsWith: 'deleted_' } }, { username: { startsWith: 'bwm.' } }],
@@ -237,6 +240,7 @@ searchRouter.get('/explore', optionalAuth, async (req: Request, res: Response, n
       ? await prisma.creatorProfile.findMany({
           where: {
             id: { in: slots.map((s) => s.creatorId), notIn: out.creatorIds },
+            userId: { notIn: await under18UserIds() },
             user: { hiddenFromPublic: false, avatarUrl: { not: null } },
           },
           select: {

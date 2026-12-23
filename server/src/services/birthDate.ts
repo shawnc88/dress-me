@@ -8,6 +8,7 @@ import { endShow, stopOutput } from './endShow';
 import { createNotification } from './notifications';
 import { rollRecurringShow } from './recurrence';
 import { removeGuest } from './suite/guests';
+import { stopVideoCalls } from '../routes/calls';
 import { enableMuxStream, isMuxConfigured } from './streaming/mux';
 
 // Saving and correcting a birth date, and what follows from it. The date is
@@ -87,10 +88,15 @@ async function rollSkippedShows(userId: string, since: Date): Promise<void> {
 
 async function apply(userId: string, status: AgeStatus): Promise<void> {
   // The answer is saved; what follows must not turn it into an error.
-  const work = status === 'adult' ? openShows(userId) : takeOffAir(userId);
+  const work = status === 'adult'
+    ? [openShows(userId)]
+    : [takeOffAir(userId), stopVideoCalls(userId)];
   // An old "add your birth date" notice must not ask someone who has answered.
   const notices = prisma.notification.deleteMany({ where: { userId, type: 'age_needed' } });
-  await Promise.all([work, notices]).catch((err) => logger.error(`After age check of ${userId}: ${err?.message || err}`));
+  // Each on its own: one that fails must not hide or cut short another.
+  for (const done of await Promise.allSettled([...work, notices])) {
+    if (done.status === 'rejected') logger.error(`After age check of ${userId}: ${done.reason?.message || done.reason}`);
+  }
 }
 
 /**

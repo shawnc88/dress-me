@@ -101,6 +101,8 @@ export function CallHost() {
   const roomRef = useRef<Room | null>(null);
   const stopRingRef = useRef<(() => void) | null>(null);
   const acceptedHereRef = useRef(false);
+  /** Why no camera can be used in this call, in the server's words, or null. */
+  const noCameraRef = useRef<string | null>(null);
   const facingRef = useRef<'user' | 'environment'>('user');
   const leftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -134,6 +136,7 @@ export function CallHost() {
     if (room) room.disconnect().catch(() => {});
     if (audioSinkRef.current) audioSinkRef.current.innerHTML = '';
     acceptedHereRef.current = false;
+    noCameraRef.current = null;
     facingRef.current = 'user';
     setMirrored(true);
     setMicOn(true);
@@ -280,7 +283,7 @@ export function CallHost() {
       // Hold the slot at once so a double tap can't place two calls.
       update({ id: '', kind, other, phase: 'outgoing' });
       try {
-        const d = await apiFetch<{ call: CallInfo; token: string; wsUrl: string }>('/api/calls/start', {
+        const d = await apiFetch<{ call: CallInfo; token: string; wsUrl: string; noCamera?: string | null }>('/api/calls/start', {
           method: 'POST',
           body: JSON.stringify({ recipientId: other.id, kind }),
         });
@@ -290,6 +293,7 @@ export function CallHost() {
           return;
         }
         update({ id: d.call.id, kind, other, phase: 'outgoing' });
+        noCameraRef.current = d.noCamera ?? null;
         stopRingRef.current = startRing('outgoing');
         await joinRoom(d.wsUrl, d.token, kind);
       } catch (err) {
@@ -314,7 +318,9 @@ export function CallHost() {
     acceptedHereRef.current = true;
     update({ ...s, phase: 'connecting' });
     try {
-      const d = await apiFetch<{ token: string; wsUrl: string }>(`/api/calls/${s.id}/accept`, { method: 'POST' });
+      const d = await apiFetch<{ token: string; wsUrl: string; noCamera?: string | null }>(`/api/calls/${s.id}/accept`, { method: 'POST' });
+      if (!sessionRef.current) return; // ended while this was in the air
+      noCameraRef.current = d.noCamera ?? null;
       await joinRoom(d.wsUrl, d.token, s.kind);
     } catch (err) {
       failed(err);
@@ -333,12 +339,16 @@ export function CallHost() {
       // Answered on another of my devices: stop ringing here.
       if (s.phase === 'incoming' && !acceptedHereRef.current) teardown();
     };
-    const onEnded = (p: { callId: string; reason: string }) => {
+    const onEnded = (p: { callId: string; reason: string; message?: string }) => {
       const s = sessionRef.current;
       if (!s || s.id !== p.callId) return;
-      say(s.phase === 'incoming' ? 'Missed call' : END_TEXT[p.reason] || 'Call ended');
+      say(p.message || (s.phase === 'incoming' ? 'Missed call' : END_TEXT[p.reason] || 'Call ended'));
       playHangup();
       teardown();
+    };
+
+    const onCamera = (p: { callId: string; noCamera: string }) => {
+      if (sessionRef.current?.id === p.callId) noCameraRef.current = p.noCamera;
     };
 
     async function checkRinging() {
@@ -358,12 +368,14 @@ export function CallHost() {
       bound.on('call:incoming', onIncoming);
       bound.on('call:accepted', onAccepted);
       bound.on('call:ended', onEnded);
+      bound.on('call:camera', onCamera);
       checkRinging();
     }
     function unbind() {
       bound?.off('call:incoming', onIncoming);
       bound?.off('call:accepted', onAccepted);
       bound?.off('call:ended', onEnded);
+      bound?.off('call:camera', onCamera);
     }
 
     bind();
@@ -410,6 +422,7 @@ export function CallHost() {
     const room = roomRef.current;
     if (!room) return;
     const next = !camOn;
+    if (next && noCameraRef.current) { say(noCameraRef.current); return; }
     try {
       await room.localParticipant.setCameraEnabled(next, { facingMode: facingRef.current });
       setCamOn(next);

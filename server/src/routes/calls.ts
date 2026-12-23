@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
+import type { Call } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
@@ -8,12 +9,16 @@ import { logger } from '../utils/logger';
 import { createNotification } from '../services/notifications';
 import { sendDirectMessage } from '../services/directMessages';
 import { OFFICIAL_USERNAME } from '../services/welcome';
+import { ageStatuses } from '../services/ageCheck';
 import {
   isLivekitConfigured,
   createCallRoom,
   generateCallToken,
   countRoomParticipants,
   deleteRoom,
+  removeFromRoom,
+  callHasCamera,
+  allowMicOnly,
 } from '../services/streaming/livekit';
 
 /**
@@ -98,8 +103,60 @@ async function whyNotAllowed(callerId: string, calleeId: string): Promise<string
   return 'You can call once they message you back.';
 }
 
-/** Close out a call, tell both phones, and leave the line in their thread. */
-async function finishCall(callId: string, reason: EndReason): Promise<void> {
+// No video with someone who said they are under 18. Only they are told why.
+const NO_VIDEO_ME = 'Video calls are for people 18 and over. Voice calls still work.';
+const NO_VIDEO_THEM = "This person can't take video calls.";
+
+/**
+ * What to tell `userId` when these two may not see each other, or null when
+ * they may. A birth date nobody gave stops nothing.
+ */
+async function whyNoVideo(userId: string, otherId: string): Promise<string | null> {
+  const ages = await ageStatuses([userId, otherId]);
+  if (ages.get(userId) === 'under_18') return NO_VIDEO_ME;
+  return ages.get(otherId) === 'under_18' ? NO_VIDEO_THEM : null;
+}
+
+const otherIn = (call: { callerId: string; calleeId: string }, userId: string) =>
+  call.callerId === userId ? call.calleeId : call.callerId;
+
+/** End a call because `userId` may not be on video, with the right words for each side. */
+async function endForNoVideo(call: Call, userId: string): Promise<void> {
+  const reason = call.status === 'ACTIVE' ? 'ended' : call.callerId === userId ? 'canceled' : 'declined';
+  await finishCall(call.id, reason, userId);
+}
+
+/**
+ * Someone just said they are under 18. Their video calls end, ringing or
+ * answered. A voice call goes on with no camera on either side; when that can't
+ * be made sure of, or a camera is already on, it ends as well.
+ */
+export async function stopVideoCalls(userId: string): Promise<void> {
+  // Twice: a call can go from ringing to answered while the first look is under way.
+  for (let look = 0; look < 2; look++) {
+    const open = await prisma.call.findMany({
+      where: { status: { in: ['RINGING', 'ACTIVE'] }, OR: [{ callerId: userId }, { calleeId: userId }] },
+    });
+    for (const call of open) {
+      if (call.kind === 'audio' && (await callHasCamera(call.roomName)) === false) {
+        // Before it is answered only the caller holds a pass to the room.
+        const inRoom = call.status === 'ACTIVE' ? [call.callerId, call.calleeId] : [call.callerId];
+        const off = await Promise.all(inRoom.map((id) => allowMicOnly(call.roomName, id)));
+        if (off.every(Boolean)) {
+          for (const id of inRoom) await emitTo([id], 'call:camera', { callId: call.id, noCamera: id === userId ? NO_VIDEO_ME : NO_VIDEO_THEM });
+          continue;
+        }
+      }
+      await endForNoVideo(call, userId);
+    }
+  }
+}
+
+/**
+ * Close out a call, tell both phones, and leave the line in their thread.
+ * `noVideoFor` = it ends because this person may not be on video.
+ */
+async function finishCall(callId: string, reason: EndReason, noVideoFor?: string): Promise<void> {
   const timer = ringTimers.get(callId);
   if (timer) { clearTimeout(timer); ringTimers.delete(callId); }
 
@@ -116,7 +173,14 @@ async function finishCall(callId: string, reason: EndReason): Promise<void> {
   });
   if (claimed.count === 0) return;
 
-  await emitTo([call.callerId, call.calleeId], 'call:ended', { callId, reason });
+  if (noVideoFor) {
+    await emitTo([noVideoFor], 'call:ended', { callId, reason, message: NO_VIDEO_ME });
+    await emitTo([otherIn(call, noVideoFor)], 'call:ended', { callId, reason, message: NO_VIDEO_THEM });
+    // Their pass was made when a camera was still allowed, so it has to go too.
+    await removeFromRoom(call.roomName, noVideoFor);
+  } else {
+    await emitTo([call.callerId, call.calleeId], 'call:ended', { callId, reason });
+  }
   deleteRoom(call.roomName).catch(() => {});
 
   const answered = call.status === 'ACTIVE' && call.answeredAt;
@@ -180,9 +244,13 @@ function shape(call: { id: string; kind: string; status: string; createdAt: Date
 // GET /api/calls/can-call/:userId — may I ring this person, and if not, why
 callRouter.get('/can-call/:userId', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    if (!isLivekitConfigured()) return res.json({ allowed: false, reason: 'Calls are not available right now.' });
-    const reason = await whyNotAllowed(req.user!.userId, req.params.userId);
-    res.json({ allowed: !reason, reason });
+    const { userId } = req.user!;
+    const no = (why: string) => res.json({ allowed: false, reason: why, video: { allowed: false, reason: why } });
+    if (!isLivekitConfigured()) return no('Calls are not available right now.');
+    const reason = await whyNotAllowed(userId, req.params.userId);
+    if (reason) return no(reason);
+    const noVideo = await whyNoVideo(userId, req.params.userId);
+    res.json({ allowed: true, reason: null, video: { allowed: !noVideo, reason: noVideo } });
   } catch (err) {
     next(err);
   }
@@ -239,6 +307,10 @@ callRouter.post('/start', authenticate, async (req: Request, res: Response, next
 
     const reason = await whyNotAllowed(callerId, recipientId);
     if (reason) throw new AppError(403, reason);
+    if (kind === 'video') {
+      const noVideo = await whyNoVideo(callerId, recipientId);
+      if (noVideo) throw new AppError(403, noVideo);
+    }
     if (await isBusy(callerId)) throw new AppError(409, 'You are already on a call.');
     if (await isBusy(recipientId)) throw new AppError(409, 'They are on another call. Try again in a bit.');
 
@@ -251,8 +323,19 @@ callRouter.post('/start', authenticate, async (req: Request, res: Response, next
     const call = await prisma.call.create({
       data: { callerId, calleeId: recipientId, kind, roomName: `call_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}` },
     });
+    // Asked once the call is on record: an answer given from here on finds it there and ends it.
+    const noCamera = await whyNoVideo(callerId, recipientId);
+    if (kind === 'video' && noCamera) {
+      await prisma.call.updateMany({ where: { id: call.id, status: 'RINGING' }, data: { status: 'CANCELED', endedAt: new Date() } });
+      throw new AppError(403, noCamera);
+    }
     await createCallRoom(call.roomName);
-    const token = await generateCallToken(call.roomName, callerId, caller.displayName || caller.username);
+    const token = await generateCallToken(call.roomName, callerId, caller.displayName || caller.username, !noCamera);
+    const now = await prisma.call.findUnique({ where: { id: call.id }, select: { status: true } });
+    if (now?.status !== 'RINGING') {
+      deleteRoom(call.roomName).catch(() => {});
+      throw new AppError(409, "The call couldn't connect. Try again.");
+    }
 
     await emitTo([recipientId], 'call:incoming', { call: { ...shape(call), other: caller } });
     const [id1, id2] = [callerId, recipientId].sort();
@@ -276,6 +359,7 @@ callRouter.post('/start', authenticate, async (req: Request, res: Response, next
     res.status(201).json({
       call: { ...shape(call), other: callee },
       token,
+      noCamera,
       wsUrl: env.LIVEKIT_WS_URL,
       ringSeconds: RING_SECONDS,
     });
@@ -291,6 +375,14 @@ callRouter.post('/:id/accept', authenticate, async (req: Request, res: Response,
     const call = await prisma.call.findUnique({ where: { id: req.params.id } });
     if (!call || call.calleeId !== userId) throw new AppError(404, 'Call not found');
 
+    const refuseVideo = async (status: 'RINGING' | 'ACTIVE') => {
+      const why = call.kind === 'video' && (await whyNoVideo(userId, call.callerId));
+      if (!why) return;
+      await endForNoVideo({ ...call, status }, why === NO_VIDEO_ME ? userId : call.callerId);
+      throw new AppError(403, why);
+    };
+    if (call.status === 'RINGING') await refuseVideo('RINGING');
+
     const claimed = await prisma.call.updateMany({
       where: { id: call.id, status: 'RINGING' },
       data: { status: 'ACTIVE', answeredAt: new Date() },
@@ -300,11 +392,13 @@ callRouter.post('/:id/accept', authenticate, async (req: Request, res: Response,
     if (timer) { clearTimeout(timer); ringTimers.delete(call.id); }
 
     const me = await prisma.user.findUnique({ where: { id: userId }, select: PERSON });
-    const token = await generateCallToken(call.roomName, userId, me?.displayName || me?.username || 'Guest');
+    await refuseVideo('ACTIVE'); // again, now that it counts as answered: they may have said so just now
+    const noCamera = await whyNoVideo(userId, call.callerId);
+    const token = await generateCallToken(call.roomName, userId, me?.displayName || me?.username || 'Guest', !noCamera);
     // The caller's phone stops ringing; the answerer's other devices stop too.
     await emitTo([call.callerId, call.calleeId], 'call:accepted', { callId: call.id });
 
-    res.json({ token, wsUrl: env.LIVEKIT_WS_URL });
+    res.json({ token, noCamera, wsUrl: env.LIVEKIT_WS_URL });
   } catch (err) {
     next(err);
   }

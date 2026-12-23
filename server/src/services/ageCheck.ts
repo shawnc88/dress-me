@@ -4,7 +4,8 @@ import { ADULT_AGE, ageOn, todayIn } from '../utils/age';
 
 // The one rule about age:
 //   adult      no limits
-//   under_18   never on air or on camera, and no gifts
+//   under_18   never on air or on camera, no video calls and no gifts, and not
+//              suggested to people who don't know them
 //   not_given  asked before the next live or time on camera; all else as before
 //
 // Worked out from the date each time, so nobody stays shut out past their
@@ -29,6 +30,19 @@ export async function ageStatuses(userIds: string[], db: Db = prisma, now = new 
 
 export async function ageStatus(userId: string, db: Db = prisma): Promise<AgeStatus> {
   return (await ageStatuses([userId], db)).get(userId)!;
+}
+
+/**
+ * Everyone who said they are under 18. For leaving them out of lists that
+ * suggest creators; never tell a reader why somebody is not in one.
+ */
+export async function under18UserIds(now = new Date()): Promise<string[]> {
+  // Two days wide of the mark, so no time zone is missed; ageStatuses decides.
+  const about = new Date(Date.UTC(now.getUTCFullYear() - ADULT_AGE, now.getUTCMonth(), now.getUTCDate() - 2));
+  const rows = await prisma.ageCheck.findMany({ where: { birthDate: { gte: about } }, select: { userId: true } });
+  if (rows.length === 0) return [];
+  const ages = await ageStatuses(rows.map((r) => r.userId), prisma, now);
+  return [...ages].filter(([, status]) => status === 'under_18').map(([id]) => id);
 }
 
 /** False only when they said they are under 18. */

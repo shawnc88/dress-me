@@ -74,7 +74,7 @@ export default function ChatPage() {
   /** The message whose time is showing. */
   const [timeOf, setTimeOf] = useState<string | null>(null);
   // Whether I may ring this person, and the reason shown when I may not.
-  const [callRule, setCallRule] = useState<{ allowed: boolean; reason: string | null } | null>(null);
+  const [callRule, setCallRule] = useState<Record<CallKind, { allowed: boolean; reason: string | null }> | null>(null);
   // The other party's public creator record: the gift row only exists when
   // there is somewhere for the money to land.
   const [otherCreator, setOtherCreator] = useState<{ creatorId: string; live: boolean; liveStreamId?: string } | null>(null);
@@ -169,7 +169,11 @@ export default function ChatPage() {
     let cancelled = false;
     fetch(`${API_URL}/api/calls/can-call/${otherUser.id}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => (r.ok ? r.json() : null))
-      .then(d => { if (!cancelled && d) setCallRule({ allowed: !!d.allowed, reason: d.reason || null }); })
+      .then(d => {
+        if (cancelled || !d) return;
+        const audio = { allowed: !!d.allowed, reason: d.reason || null };
+        setCallRule({ audio, video: d.video ?? audio });
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [otherUser?.id, theirTexts > 0]);
@@ -181,8 +185,9 @@ export default function ChatPage() {
 
   function call(kind: CallKind) {
     if (!otherUser) return;
-    if (callRule && !callRule.allowed) {
-      say(callRule.reason || "You can't call this person yet.");
+    const rule = callRule?.[kind];
+    if (rule && !rule.allowed) {
+      say(rule.reason || "You can't call this person yet.");
       return;
     }
     startCall(otherUser, kind);
@@ -273,10 +278,10 @@ export default function ChatPage() {
             ) : <span className="flex-1" />}
             {otherUser && (
               <div className="flex flex-none items-center">
-                <button type="button" onClick={() => call('audio')} aria-label={`Voice call ${name}`} aria-disabled={callRule?.allowed === false} className={`top-action ${callRule?.allowed === false ? '!text-tertiary' : ''}`}>
+                <button type="button" onClick={() => call('audio')} aria-label={`Voice call ${name}`} aria-disabled={callRule?.audio.allowed === false} className={`top-action ${callRule?.audio.allowed === false ? '!text-tertiary' : ''}`}>
                   <Phone className="h-[22px] w-[22px]" strokeWidth={1.9} />
                 </button>
-                <button type="button" onClick={() => call('video')} aria-label={`Video call ${name}`} aria-disabled={callRule?.allowed === false} className={`top-action ${callRule?.allowed === false ? '!text-tertiary' : ''}`}>
+                <button type="button" onClick={() => call('video')} aria-label={`Video call ${name}`} aria-disabled={callRule?.video.allowed === false} className={`top-action ${callRule?.video.allowed === false ? '!text-tertiary' : ''}`}>
                   <Video className="h-6 w-6" strokeWidth={1.9} />
                 </button>
                 <button type="button" onClick={() => setShowMore(true)} aria-label="More" className="top-action">

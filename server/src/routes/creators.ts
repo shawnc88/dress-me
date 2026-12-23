@@ -12,6 +12,7 @@ import { notifyAnnouncement } from '../services/smartPush';
 import { sendModerationAlert } from '../services/email';
 import { alertOwners } from '../services/ownerAlerts';
 import { avatarLink } from '../services/liveAlerts';
+import { ageStatuses, under18UserIds } from '../services/ageCheck';
 import { OFFLIVE_HOLD_DAYS, getDoubleImpactWindow } from '../services/plus';
 import { CREATOR_PAYOUT_RATE, threadsToCents } from '../utils/revenue';
 import { giftCountsByStream, giftCountsByType } from '../services/giftCounts';
@@ -170,7 +171,7 @@ creatorRouter.get('/suggested', optionalAuth, async (req: Request, res: Response
     };
     // Hidden accounts never appear, and a suggestion tile needs a portrait.
     const blocked = [...(await getBlockedCreatorIds(req.user?.userId))];
-    const visible = { user: { hiddenFromPublic: false, avatarUrl: { not: null }, username: { not: { startsWith: 'deleted_' } } } };
+    const visible = { userId: { notIn: await under18UserIds() }, user: { hiddenFromPublic: false, avatarUrl: { not: null }, username: { not: { startsWith: 'deleted_' } } } };
     const matched = cats.length
       ? await prisma.creatorProfile.findMany({
           where: { category: { in: cats }, id: { notIn: blocked }, ...visible },
@@ -197,6 +198,7 @@ const NEW_HERE_MAX = 12;
 // GET /api/creators/new — people who joined in the last month and can be
 // followed, for the "New here" row. Everyone with a picture before anyone
 // without, newest first. Never the reader, anyone they follow, or across a block.
+// Only people whose birth date says 18 or over; the answer does not say so.
 creatorRouter.get('/new', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const me = req.user?.userId;
@@ -204,9 +206,9 @@ creatorRouter.get('/new', optionalAuth, async (req: Request, res: Response, next
       getBlockedUserIds(me),
       me ? prisma.userFollow.findMany({ where: { followerId: me }, select: { creatorId: true } }) : [],
     ]);
-    const newest = (picture: Prisma.UserWhereInput, not: string[], take: number) => prisma.creatorProfile.findMany({
+    const newest = (picture: Prisma.UserWhereInput) => prisma.creatorProfile.findMany({
       where: {
-        id: { notIn: [...follows.map((f) => f.creatorId), ...not] },
+        id: { notIn: follows.map((f) => f.creatorId) },
         userId: { notIn: [...blocked, ...(me ? [me] : [])] },
         user: {
           AND: [LISTED_PERSON, picture],
@@ -216,14 +218,17 @@ creatorRouter.get('/new', optionalAuth, async (req: Request, res: Response, next
         },
       },
       orderBy: { user: { createdAt: 'desc' } },
-      take,
-      select: { id: true, user: { select: { id: true, username: true, displayName: true, avatarUrl: true } } },
+      select: { id: true, userId: true }, // ids only: a photo can be stored as raw data
     });
-    const pictured = await newest({ avatarUrl: { not: null, notIn: [''] } }, [], NEW_HERE_MAX);
-    const plain = pictured.length < NEW_HERE_MAX
-      ? await newest({}, pictured.map((c) => c.id), NEW_HERE_MAX - pictured.length)
-      : [];
-    const people = [...pictured, ...plain].map((c) => ({
+    const [pictured, everyone] = await Promise.all([newest({ avatarUrl: { not: null, notIn: [''] } }), newest({})]);
+    const inOrder = [...new Map([...pictured, ...everyone].map((c) => [c.id, c])).values()];
+    const ages = await ageStatuses(inOrder.map((c) => c.userId));
+    const ids = inOrder.filter((c) => ages.get(c.userId) === 'adult').slice(0, NEW_HERE_MAX).map((c) => c.id);
+    const found = new Map((await prisma.creatorProfile.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
+    })).map((c) => [c.id, c]));
+    const people = ids.flatMap((id) => found.get(id) ?? []).map((c) => ({
       creatorId: c.id,
       username: c.user.username,
       displayName: c.user.displayName,

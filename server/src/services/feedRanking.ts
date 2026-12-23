@@ -1,4 +1,5 @@
 import { withReelHearts } from './hearts';
+import { under18UserIds } from './ageCheck';
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { getBlockedCreatorIds, getHiddenCreatorIds } from '../utils/moderation';
@@ -231,6 +232,7 @@ export async function getPersonalizedFeed(userId: string | null, limit = 30): Pr
     where: {
       createdAt: { gt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) },
       ...(excludedCreatorIds.length > 0 ? { id: { notIn: excludedCreatorIds } } : {}),
+      userId: { notIn: await under18UserIds() },
       // A creator SHELF additionally needs a real portrait (same rule as
       // featured / top-creators): a letter avatar reads as a bot.
       user: { hiddenFromPublic: false, avatarUrl: { not: null } },

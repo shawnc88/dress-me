@@ -125,6 +125,7 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
     prisma.stream.findUnique({ where: { id: streamId }, select: { streamType: true } }),
   ]);
   if (creator?.user.deletedAt) return;
+  if (creator && (await ageStatus(creator.userId)) === 'under_18') return; // never on air, so never an alert
 
   // Followers + RSVP'd viewers (RSVP is a stronger commitment than a follow
   // and works without following), deduped.
@@ -185,6 +186,8 @@ export async function notifyCreatorLive(creatorId: string, creatorName: string, 
   // The bell row and the record that they were told are saved together: one
   // without the other means a lost alert, or a second one on a reconnect.
   const claimed = await claimLiveAlert('fans', streamId, async (tx, since) => {
+    // Asked again: they may have answered while we waited for the lock.
+    if (creator && (await ageStatus(creator.userId, tx)) === 'under_18') return { rows: [], toRing: [], unlisted: [], first: false };
     const lately = await tx.notificationDelivery.findMany({
       where: {
         userId: { in: wanted },
