@@ -11,6 +11,7 @@ import { FREE_REPLAY_DAYS } from './replays';
 import { recordingHidden } from '../services/streamAccess';
 import { AppError } from '../middleware/error';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
+import { eraseIdCheck } from '../services/payoutIdCheck';
 import { logger } from '../utils/logger';
 import { recordingStill } from '../utils/recordingStill';
 import multer from 'multer';
@@ -441,6 +442,7 @@ userRouter.delete('/me', authenticateEvenClosed, async (req: Request, res: Respo
       await prisma.reel.deleteMany({ where: { creatorId: creator.id } });
     }
 
+    if (creator) void eraseIdCheck(creator.id); // Stripe may be down: tried again every hour
     logger.info(`Account anonymized: userId=${userId}`);
     res.json({ success: true });
   } catch (err) {

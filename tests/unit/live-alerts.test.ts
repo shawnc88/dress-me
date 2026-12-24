@@ -247,6 +247,13 @@ describe('going live', () => {
     expect(h.db.rows).toHaveLength(1);
     expect(h.db.rows[0]).toMatchObject({ userId: 'owner', data: { url: '/stream/s1', kind: 'live', streamId: 's1' } });
   });
+
+  it('says whether an owner alert was saved, without ever throwing', async () => {
+    const alert = { type: 'owner_age' as const, title: 't', body: 'b', path: '/admin', action: 'x' };
+    expect(await alertOwners(alert)).toBe(true);
+    h.db = null as any; // the database is gone
+    expect(await alertOwners(alert)).toBe(false);
+  });
 });
 
 describe('while the community is small', () => {

@@ -11,7 +11,7 @@ import { claimLiveAlert, type LiveAlertData } from './liveAlerts';
 // creators going live a minute apart are two alerts.
 
 export interface OwnerAlert {
-  type: 'owner_signup' | 'owner_creator' | 'owner_live' | 'owner_show_soon' | 'owner_show_missed' | 'owner_closed' | 'owner_gift_held';
+  type: 'owner_signup' | 'owner_creator' | 'owner_live' | 'owner_show_soon' | 'owner_show_missed' | 'owner_closed' | 'owner_gift_held' | 'owner_age';
   title: string;
   body: string;
   /** App path a tap opens, e.g. /stream/abc. */
@@ -38,12 +38,12 @@ function signupAllowed(now = Date.now()): boolean {
   return signupWindow.count <= SIGNUP_ALERTS_PER_HOUR;
 }
 
-/** Never throws: an alert must not break the sign-up or the live it reports. */
-export async function alertOwners(alert: OwnerAlert): Promise<void> {
+/** Never throws: an alert must not break the sign-up or the live it reports. False = not saved, so nobody was told. */
+export async function alertOwners(alert: OwnerAlert): Promise<boolean> {
   try {
     if (alert.type === 'owner_signup' && !signupAllowed()) {
       logger.warn(`[owner-alert] hourly sign-up limit reached, not sent: ${alert.title}`);
-      return;
+      return false;
     }
     const owners = await prisma.user.findMany({
       where: { role: 'ADMIN', ...(alert.aboutUserId ? { id: { not: alert.aboutUserId } } : {}) },
@@ -91,7 +91,9 @@ export async function alertOwners(alert: OwnerAlert): Promise<void> {
     );
     const failed = results.filter((r) => r.status === 'rejected').length;
     if (failed) logger.error(`[owner-alert] ${failed}/${results.length} emails failed: ${alert.type}`);
+    return true;
   } catch (err: any) {
     logger.error(`[owner-alert] ${alert.type} failed: ${err?.message || err}`);
+    return false;
   }
 }

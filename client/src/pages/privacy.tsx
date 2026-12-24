@@ -1,7 +1,13 @@
 import Head from 'next/head';
+import { useEffect, useState } from 'react';
 import { Layout } from '@/components/layout/Layout';
+import { apiFetch } from '@/utils/api';
 
 export default function Privacy() {
+  // Said only while creators really are asked for ID.
+  const [idCheck, setIdCheck] = useState(false);
+  useEffect(() => { apiFetch<{ on: boolean }>('/api/threads/payout-check').then((r) => setIdCheck(r.on === true)).catch(() => {}); }, []);
+
   return (
     <Layout>
       <Head>
@@ -63,6 +69,19 @@ export default function Privacy() {
             subscribe to a creator, we collect transaction identifiers, the amount
             purchased, and the product. Card numbers and full billing details are
             handled by our payment processors — we never see or store them.</p>
+            {idCheck && (
+              <p className="mb-2"><strong>ID check before a payout.</strong> Before we pay a creator,
+              we check once who they are. Stripe does this for us: with your agreement it collects
+              photos of your government ID, a selfie and the details on the ID, and uses the shape
+              of your face to check that the two match. We keep only the result, a short
+              code for what went wrong if it didn&apos;t work, when it happened, how many tries it took,
+              Stripe&apos;s reference numbers and, if a person here checked you instead, who did that and when.
+              We do not keep your ID, its
+              details or the pictures. If your ID gives your age, we compare it with 18 and keep
+              only whether you are old enough. If you would rather not use a face check, write to{' '}
+              <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>{' '}
+              and a person will help you another way.</p>
+            )}
             <p className="mb-2"><strong>Camera + microphone.</strong> Accessed only when you explicitly
             start a stream or join a Suite video call, or tap the microphone in your
             studio in a web browser. Streams are ephemeral unless you opt to save a
@@ -105,7 +124,7 @@ export default function Privacy() {
               <li><strong>LiveKit</strong> — WebRTC for multi-guest Suite video calls.</li>
               <li><strong>Render</strong> — backend API hosting.</li>
               <li><strong>Vercel</strong> — web frontend hosting.</li>
-              <li><strong>Stripe</strong> — web payments and subscription billing.</li>
+              <li><strong>Stripe</strong> — web payments and subscription billing{idCheck && ', and the ID check before a creator is paid. Stripe keeps what it collects under its own privacy policy'}.</li>
               <li><strong>Apple</strong> — in-app purchases (iOS) via StoreKit.</li>
               <li><strong>Resend</strong> — transactional email delivery.</li>
               <li><strong>Sentry</strong> — application error monitoring and crash reporting.</li>
@@ -165,6 +184,7 @@ export default function Privacy() {
               <li>Any active Stripe subscriptions are canceled immediately.</li>
               <li>Your streams are ended, your creator profile is hidden, and follower relationships are removed.</li>
               <li>Content you posted (chat messages, gifts sent) remains visible where required to preserve conversation context for other users, but is attributed to &quot;Deleted user&quot;.</li>
+              {idCheck && <li>If you did an ID check, we ask Stripe to erase what it collected. If a payout was asked for, we keep only the result with its record.</li>}
               <li>Payment records may be retained for tax and accounting compliance.</li>
             </ul>
           </Section>

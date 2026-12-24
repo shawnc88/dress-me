@@ -8,6 +8,22 @@ import { ChevronLeft, DollarSign, Clock, CheckCircle2, XCircle, Copy } from 'luc
 import { apiFetch } from '@/utils/api';
 import { getStoredUser } from '@/utils/authUser';
 
+/** Sent only while creators are asked for ID before they are paid. */
+interface IdCheck { status: 'checked' | 'by_hand' | 'under_18' | 'age_refused' | 'not_checked'; at: string | null; by: string | null; ageRead: boolean }
+
+const idCheckWords = ({ status, at, by, ageRead }: IdCheck) => {
+  const when = at ? ` on ${new Date(at).toLocaleDateString()}` : '';
+  if (status === 'checked') return `ID checked${when}${ageRead ? '' : '. Age checked by Stripe only'}`;
+  if (status === 'by_hand') return `Checked by hand${by ? ` by @${by}` : ''}${when}`;
+  if (status === 'under_18') return `The ID says under 18${when}`;
+  if (status === 'age_refused') return `Stripe turned them away${when} because of their age`;
+  return 'ID not checked';
+};
+const mayBePaid = ({ status }: IdCheck) => status === 'checked' || status === 'by_hand';
+/** The refusal in a sentence about them, or nothing when there was none. */
+const ageRefusal = ({ status }: IdCheck, who: string) => (status === 'under_18' ? `Stripe's ID check says ${who} is under 18.` : status === 'age_refused' ? `Stripe turned ${who} away because of their age.` : '');
+const idCheckColor = (check: IdCheck) => (mayBePaid(check) ? 'text-accent-green' : check.status === 'not_checked' ? 'text-accent-amber' : 'text-red-400');
+
 interface PayoutRow {
   id: string;
   amountCents: number;
@@ -20,6 +36,7 @@ interface PayoutRow {
   createdAt: string;
   paidAt: string | null;
   creator: { username: string; displayName: string; email: string; closed?: boolean } | null;
+  idCheck?: IdCheck;
   needsReview?: boolean;
   reviewAmountCents?: number;
   // Pending requests only.
@@ -42,12 +59,15 @@ export default function AdminPayouts() {
   const [error, setError] = useState<string | null>(null);
   const [refInputs, setRefInputs] = useState<Record<string, string>>({});
 
+  const [idCheckOn, setIdCheckOn] = useState(false);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const data = await apiFetch<{ requests: PayoutRow[]; pendingTotalCents: number }>('/api/admin/payouts');
+      const data = await apiFetch<{ requests: PayoutRow[]; pendingTotalCents: number; idCheckOn?: boolean }>('/api/admin/payouts');
       setRows(data.requests);
       setPendingTotal(data.pendingTotalCents);
+      setIdCheckOn(!!data.idCheckOn);
     } catch {
       router.replace('/');
     }
@@ -61,6 +81,12 @@ export default function AdminPayouts() {
 
   async function markPaid(row: PayoutRow) {
     const { id } = row;
+    const unchecked = row.idCheck && !mayBePaid(row.idCheck) ? row.idCheck : undefined;
+    const refusal = unchecked && ageRefusal(unchecked, 'this creator');
+    if (unchecked && !confirm(refusal
+      ? `${refusal} Mark $${(row.amountCents / 100).toFixed(2)} as paid anyway?`
+      : `Nobody has checked this creator's ID. Mark $${(row.amountCents / 100).toFixed(2)} as paid without a check?`,
+    )) return;
     const flagged = row.needsReview ? row.reviewAmountCents ?? 0 : null;
     if (flagged !== null && !confirm(
       `$${(flagged / 100).toFixed(2)} of this creator's earnings came from refunded, disputed or test payments. Mark the full $${(row.amountCents / 100).toFixed(2)} as paid anyway?`,
@@ -70,7 +96,7 @@ export default function AdminPayouts() {
     try {
       await apiFetch(`/api/admin/payouts/${id}/paid`, {
         method: 'POST',
-        body: JSON.stringify({ reference: refInputs[id] || undefined, acknowledgedReviewCents: flagged ?? undefined }),
+        body: JSON.stringify({ reference: refInputs[id] || undefined, acknowledgedReviewCents: flagged ?? undefined, acknowledgedNoIdCheck: unchecked?.status }),
       });
     } catch (err: any) {
       setError(err?.message || 'That did not save. Check the request and try again.');
@@ -98,7 +124,8 @@ export default function AdminPayouts() {
   return (
     <div className="min-h-screen bg-ink-950 text-white">
       <Head><title>Payouts - Admin</title></Head>
-      <div className="max-w-[720px] mx-auto px-4 py-6 pb-24 safe-area-pb space-y-6">
+      {/* safe-area-pb cancels pb-24, which would leave the hand-check button under the tab bar. */}
+      <div className={`max-w-[720px] mx-auto px-4 py-6 space-y-6 ${idCheckOn ? 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))]' : 'pb-24 safe-area-pb'}`}>
         <div className="flex items-center gap-3">
           <Link href="/admin" onClick={(e) => { e.preventDefault(); goBack('/admin'); }} className="w-10 h-10 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-primary hover:text-white transition-colors">
             <ChevronLeft className="w-5 h-5" />
@@ -155,6 +182,7 @@ export default function AdminPayouts() {
                 <Copy className="w-4 h-4" />
               </button>
             </div>
+            {r.idCheck && <p className={`text-sm font-bold ${idCheckColor(r.idCheck)}`}>{idCheckWords(r.idCheck)}</p>}
             {!!r.reviewFlags?.length && (
               <div className="rounded-2xl bg-red-400/[0.08] border border-red-400/30 px-3.5 py-3 space-y-1">
                 <p className="text-red-400 text-sm font-bold">
@@ -205,6 +233,8 @@ export default function AdminPayouts() {
           </div>
         ))}
 
+        {idCheckOn && <CheckByHand onDone={load} />}
+
         {settled.length > 0 && (
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.28em] text-tertiary mb-2">History</p>
@@ -234,5 +264,81 @@ export default function AdminPayouts() {
         )}
       </div>
     </div>
+  );
+}
+
+interface Found { creatorId: string; username: string; displayName: string; idCheck: IdCheck }
+
+/** For a creator who can't or won't use the face check and wrote to support. */
+function CheckByHand({ onDone }: { onDone: () => void }) {
+  const [name, setName] = useState('');
+  const [found, setFound] = useState<Found | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const find = (username: string) => apiFetch<Found>(`/api/admin/id-checks/${encodeURIComponent(username)}`);
+
+  async function look() {
+    setBusy(true);
+    setError('');
+    setFound(null);
+    try {
+      setFound(await find(name.trim()));
+    } catch (err: any) {
+      setError(err?.message || 'That did not work. Try again.');
+    }
+    setBusy(false);
+  }
+  async function mark(who: Found) {
+    const refusal = ageRefusal(who.idCheck, `@${who.username}`);
+    if (!confirm(refusal
+      ? `${refusal} Only go on if you have seen proof that they are 18 or over. Mark them as checked?`
+      : `Mark @${who.username} as checked by hand? They can then ask for payouts. Your name and the date are kept, and you can't undo it here.`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      setFound(await apiFetch<Found>(`/api/admin/id-checks/${who.creatorId}`, { method: 'POST', body: JSON.stringify({ acknowledgedAgeRefused: !!refusal }) }));
+      onDone();
+    } catch (err: any) {
+      setError(err?.message || 'That did not work. Try again.');
+      // Stripe may have answered since they were looked up: show what is true now.
+      await find(who.username).then(setFound).catch(() => {});
+    }
+    setBusy(false);
+  }
+
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !busy) look(); }} className="bg-white/[0.03] rounded-3xl border border-white/[0.08] p-4 space-y-3">
+      <div>
+        <label htmlFor="id-check-name" className="text-white font-bold text-base">Check someone&apos;s ID by hand</label>
+        <p className="text-tertiary text-[13px] mt-0.5">For a creator who can&apos;t use the face check and wrote to support. Look at their ID first, and don&apos;t save a copy here.</p>
+      </div>
+      <div className="flex gap-2">
+        <input
+          id="id-check-name"
+          value={name}
+          onChange={(e) => { setName(e.target.value); setFound(null); setError(''); }}
+          placeholder="Username"
+          autoCapitalize="none"
+          autoComplete="off"
+          className="flex-1 min-w-0 min-h-[44px] rounded-2xl bg-white/[0.05] border border-white/10 px-4 text-white text-sm placeholder:text-tertiary focus:outline-none focus:border-accent-green/40"
+        />
+        <button type="submit" disabled={busy} className="min-h-[44px] px-5 rounded-full bg-white/[0.05] border border-white/10 text-white text-sm font-bold disabled:opacity-50">Find</button>
+      </div>
+      {error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
+      {found && (
+        <div className="space-y-3">
+          <div>
+            <p className="text-white text-sm font-semibold break-words">{found.displayName} <span className="text-tertiary font-medium">@{found.username}</span></p>
+            <p className={`text-sm font-bold ${idCheckColor(found.idCheck)}`}>{idCheckWords(found.idCheck)}</p>
+          </div>
+          {!mayBePaid(found.idCheck) && (
+            <button type="button" onClick={() => mark(found)} disabled={busy} className="w-full min-h-[44px] rounded-full bg-accent-green text-ink-950 text-sm font-bold disabled:opacity-50">
+              {busy ? 'Saving…' : 'Mark as checked by hand'}
+            </button>
+          )}
+        </div>
+      )}
+    </form>
   );
 }

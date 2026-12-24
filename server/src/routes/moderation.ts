@@ -6,6 +6,7 @@ import { authenticate, authenticateEvenClosed } from '../middleware/auth';
 import { logger } from '../utils/logger';
 import { creatorIdToUserId } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
+import { eraseIdCheck } from '../services/payoutIdCheck';
 import { sendModerationAlert } from '../services/email';
 import { removeAcrossBlock } from '../services/suite/guests';
 
@@ -185,6 +186,7 @@ moderationRouter.delete('/account', authenticateEvenClosed, async (req: Request,
       await prisma.reel.deleteMany({ where: { creatorId: creator.id } });
     }
 
+    if (creator) void eraseIdCheck(creator.id); // Stripe may be down: tried again every hour
     logger.info(`Account anonymized (legacy route): userId=${userId}`);
     res.json({ deleted: true });
   } catch (err) {

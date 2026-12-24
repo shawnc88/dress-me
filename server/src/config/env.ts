@@ -22,6 +22,10 @@ const pastedSecret = (name: string) =>
       return value || undefined;
     });
 
+/** A whole number. Left empty in the dashboard means the usual one, not zero. */
+const limit = (usual: number) =>
+  z.preprocess((raw) => (typeof raw === 'string' && !raw.trim() ? undefined : raw), z.coerce.number().int().min(0).default(usual));
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3001),
@@ -38,6 +42,15 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: pastedSecret('STRIPE_SECRET_KEY'),
   // One signing secret per endpoint, comma-separated — see stripeWebhookSecrets().
   STRIPE_WEBHOOK_SECRET: pastedSecret('STRIPE_WEBHOOK_SECRET'),
+
+  // ID check before a creator's first payout (services/payoutIdCheck.ts, docs/PAYOUT-ID-CHECK.md).
+  // Off unless this is the literal 'true' and there is a STRIPE_SECRET_KEY. Each
+  // check costs money, so both limits are kept in the database.
+  PAYOUT_ID_CHECK_ENABLED: z.string().optional().transform((raw) => raw?.trim()),
+  PAYOUT_ID_CHECK_MONTHLY_MAX: limit(25),
+  PAYOUT_ID_CHECK_MAX_TRIES: limit(3),
+  // Optional restricted key (rk_). Only it can read the age on an ID.
+  STRIPE_IDENTITY_KEY: pastedSecret('STRIPE_IDENTITY_KEY'),
 
   // Fraction of gross Apple remits to us. Flip to 0.85 the day Small
   // Business Program is approved — no deploy needed.
