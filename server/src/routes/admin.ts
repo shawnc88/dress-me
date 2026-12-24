@@ -709,7 +709,8 @@ adminRouter.post('/payouts/:id/reject', async (req: Request, res: Response, next
 
 const idCheckOf = async (creatorId: string) => {
   const { user } = await prisma.creatorProfile.findUniqueOrThrow({ where: { id: creatorId }, select: { user: { select: { username: true, displayName: true } } } });
-  return { creatorId, ...user, idCheck: (await idChecksForOwner([creatorId])).get(creatorId) };
+  const closed = (await closedCreatorIds()).has(creatorId);
+  return { creatorId, ...user, ...(closed ? { closed } : {}), idCheck: (await idChecksForOwner([creatorId])).get(creatorId) };
 };
 
 // GET /api/admin/id-checks/:username — whether this creator may be paid. Only the result, nothing from the ID.
@@ -737,6 +738,8 @@ adminRouter.post('/id-checks/:creatorId', async (req: Request, res: Response, ne
     if (!payoutIdCheckOn()) throw new AppError(409, 'The ID check is switched off.');
     const { creatorId } = req.params;
     if (!(await prisma.creatorProfile.count({ where: { id: creatorId, user: { deletedAt: null } } }))) throw new AppError(404, 'That creator is not here any more.');
+    // It can't be undone, and would only count once the account opens: whoever opens it looks at the birthday first.
+    if ((await closedCreatorIds()).has(creatorId)) throw new AppError(409, 'This account is closed. Correct the birthday first.');
     await approveByHand(creatorId, req.user!.userId, req.body?.acknowledgedAgeRefused === true);
     res.json(await idCheckOf(creatorId));
   } catch (err) {

@@ -795,6 +795,7 @@ async function readyForPayout(tx: Tx, userId: string) {
   });
   // A token can outlive its account.
   if (!creator || creator.user?.username.startsWith('deleted_')) throw new AppError(403, 'Creator profile required');
+  if (await isClosedNow(userId, tx)) throw accountClosed();
 
   const pending = await tx.payoutRequest.findFirst({
     where: { creatorId: creator.id, status: 'PENDING' },

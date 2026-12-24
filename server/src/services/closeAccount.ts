@@ -4,6 +4,7 @@ import { CREATOR_PAYOUT_RATE } from '../utils/revenue';
 import { stopRenewals } from './accountRemoval';
 import { alertOwners } from './ownerAlerts';
 import { createNotification } from './notifications';
+import { stopIdCheck } from './payoutIdCheck';
 
 // What follows when an account closes (see closedAccounts for who is closed).
 // Every part can be done twice without harm, because the hourly check in
@@ -54,6 +55,7 @@ export async function settleClosed(userId: string): Promise<void> {
   ]);
   if (!user || !answer) return;
   const creator = user.creatorProfile;
+  if (creator) await stopIdCheck(creator.id);
   const { stopped, failed } = await stopRenewals(userId, creator?.id);
   const [ownApple, ownApplePlus, appleFans, pending] = await Promise.all([
     prisma.fanSubscription.count({ where: { userId, provider: 'APPLE_IAP', status: 'ACTIVE', cancelAtPeriodEnd: false } }),

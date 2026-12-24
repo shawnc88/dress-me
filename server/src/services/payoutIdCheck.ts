@@ -6,6 +6,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { ADULT_AGE, ageOn, isPossibleBirthDate, todayIn } from '../utils/age';
 import { SUPPORT_EMAIL } from './ageCheck';
+import { closedCreatorIds } from './closedAccounts';
 import { alertOwners } from './ownerAlerts';
 import { stripeId } from './stripeShapes';
 
@@ -161,8 +162,9 @@ async function recheck(creatorId: string): Promise<{ row: PayoutIdCheck | null; 
     const next = same ? row : await change(row, data);
     if (!next) continue; // someone else was faster: ask Stripe again, so the older answer never wins
     if (next.state === 'refused' && !next.ownersToldAt) await tellOwnersRefused(next);
-    // No more tries, or no need for one: close it, so an old link can't start another paid check.
-    if (session?.status === 'requires_input' && (next.state === 'refused' || passed(next) || outOfTries(next))) await close(session.id);
+    // No more tries, no need for one, or the account is closed: close it, so an old link can't start another paid check.
+    if (session?.status === 'requires_input'
+      && (next.state === 'refused' || passed(next) || outOfTries(next) || (await closedCreatorIds()).has(creatorId))) await close(session.id);
     return { row: next, session };
   }
   throw busy();
@@ -180,11 +182,12 @@ async function tellOwnersRefused({ creatorId, reason, approvedAt }: PayoutIdChec
   });
   if (!creator || creator.user.deletedAt) return;
   const { id, username, displayName } = creator.user;
+  const closed = (await closedCreatorIds()).has(creatorId);
   const why = reason === 'under_18' ? `Stripe's ID check says @${username} is under 18` : `Stripe turned @${username} away because of their age`;
   const told = await alertOwners({
     type: 'owner_age',
     title: `${displayName} was refused a payout`,
-    body: `${why}, so they can't ask for a payout. ${approvedAt ? 'They had been marked as checked by hand before this came in, so look at any payout that is waiting. ' : ''}Nothing else about their account has changed. Decide what to do next under Users.`,
+    body: `${why}, so they can't ask for a payout. ${approvedAt ? 'They had been marked as checked by hand before this came in, so look at any payout that is waiting. ' : ''}${closed ? 'Their account was already closed because of their birthday.' : 'Nothing else about their account has changed. Decide what to do next under Users.'}`,
     path: `/admin/users?search=${encodeURIComponent(username)}`,
     action: 'Open Users',
     aboutUserId: id,
@@ -402,7 +405,22 @@ export async function approveByHand(creatorId: string, ownerId: string, sure: bo
   throw busy();
 }
 
-// ─── Deleted accounts ─────────────────────────────────────────────────────
+// ─── Closed and deleted accounts ──────────────────────────────────────────
+
+/**
+ * A closed account's link to Stripe stops working, so nobody under 18 is asked
+ * for an ID and a selfie. What is known stays, and an unused try is not lost if
+ * the account opens again. Never throws: the hourly check of closed accounts
+ * asks again. Works with the check switched off too, for a link from before.
+ */
+export async function stopIdCheck(creatorId: string): Promise<void> {
+  try {
+    const row = await find(creatorId);
+    if (env.STRIPE_SECRET_KEY && row?.sessionId && (row.state === 'requires_input' || row.state === 'processing')) await recheck(creatorId);
+  } catch (err: any) {
+    logger.warn(`Payout ID check of ${creatorId} not stopped yet (${said(err)})`);
+  }
+}
 
 async function isDeleted(creatorId: string): Promise<boolean> {
   const creator = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { user: { select: { deletedAt: true } } } });

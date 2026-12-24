@@ -39,7 +39,8 @@ Everything is in Admin, Payouts.
 
 - Every waiting payout says **ID checked**, **Checked by hand** or **ID not checked**. Payouts that were waiting when you switched it on say ID not checked. You can still pay them, after a warning.
 - **Someone can't or won't use the face check.** They write to support@bewithme.live. Look at their ID another way, for example on a video call. Do not save a copy in the app. Then type their username under "Check someone's ID by hand", and make sure the name it shows is the right person. Your name and the date are kept. It can't be undone in Admin.
-- **The ID says under 18.** The payout is refused and you get an alert. Nothing else about the account changes. What happens next is your decision.
+- **The ID says under 18.** The payout is refused and you get an alert. Nothing else about the account changes: an ID check never closes an account. What happens next is your decision. If you are sure the birthday they gave is wrong, correct it in Admin, Users. A birthday under 18 closes the account.
+- **The account is closed.** Closing it stops an ID check that isn't finished. Results and tries are kept. You can't mark a closed account as checked by hand. Correct the birthday first. A payout that was already waiting stays in the list, marked **Account closed**, and you decide whether to pay it.
 - **Stripe turned them away because of their age.** Same thing, but we don't know the age. Stripe refuses anyone who is not an adult where they live, and in a few places that is older than 18.
 - **You marked someone by hand while Stripe was still looking.** If Stripe then says they are too young, new payouts stop again and you get an alert. A payout that is already waiting shows it in red.
 - **Someone ran out of tries, or the month is full.** They are told it may not be their fault and to write to support. Check them by hand, or raise the number in Render.

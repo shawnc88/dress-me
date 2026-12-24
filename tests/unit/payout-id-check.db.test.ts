@@ -19,7 +19,9 @@ vi.mock('../../server/node_modules/stripe/esm/stripe.esm.node.js', async (real) 
   out.stripe = await startFakeStripe();
   return { default: function (key: string, config: object) { return new Real(key, { ...config, host: '127.0.0.1', port: out.stripe.port, protocol: 'http' }); } };
 });
-vi.mock('../../server/src/index', () => ({ io: { to: () => ({ emit: () => {} }) } }));
+vi.mock('../../server/src/index', () => ({
+  io: { to: () => ({ emit: () => {} }), in: () => ({ disconnectSockets: () => {} }), of: () => ({ sockets: new Map() }) },
+}));
 vi.mock('../../server/src/services/email', () => ({ sendModerationAlert: async () => {}, sendOwnerEmail: async () => {} }));
 vi.mock('../../server/src/services/ownerAlerts', () => ({ alertOwners: async (a: unknown) => { if (!out.alertsDown) out.alerts.push(a); return !out.alertsDown; } }));
 
@@ -37,6 +39,9 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
   const { adminRouter } = await import('../../server/src/routes/admin');
   const { userRouter } = await import('../../server/src/routes/users');
   const { moderationRouter } = await import('../../server/src/routes/moderation');
+  const { ageRouter } = await import('../../server/src/routes/age');
+  const { isClosed } = await import('../../server/src/services/closedAccounts');
+  const { sweepClosedAccounts } = await import('../../server/src/services/birthDate');
   const { eraseIdChecksOfDeleted, sweepIdChecks } = await import('../../server/src/services/payoutIdCheck');
   const stripe = out.stripe as FakeStripe;
 
@@ -108,6 +113,7 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
     app.use('/admin', adminRouter);
     app.use('/users', userRouter);
     app.use('/moderation', moderationRouter);
+    app.use('/age', ageRouter);
     app.use(errorHandler);
     await new Promise<void>((r) => { server = app.listen(0, r); });
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -419,7 +425,7 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
       expect(stripe.sessions.get(await sessionOf(c)).status).toBe('canceled');
       // Stripe does not say "under 18", so neither do we.
       expect(out.alerts[0].body).toContain('turned');
-      expect(out.alerts[0].body).not.toContain('18');
+      expect(out.alerts[0].body).not.toContain('under 18'); // the username has digits of its own
       expect((await call(await newUser('ADMIN'), 'GET', `/admin/id-checks/${c.user.username}`)).body.idCheck.status).toBe('age_refused');
     });
 
@@ -680,6 +686,165 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
       expect(await event('verified', id)).toBe(200);
       expect(stripe.sessions.get(id).redaction).toBeTruthy();
       expect(await gone(c)).toBeNull();
+    });
+  });
+
+  describe('an account closed for a birthday under 18', () => {
+    const settle = (ms = 400) => new Promise((r) => setTimeout(r, ms));
+    const year = new Date().getUTCFullYear();
+    const close = async (c: Creator) => {
+      expect((await call(c.user, 'POST', '/age', { year: year - 15, month: 5, day: 1, closes: true })).body).toEqual({ status: 'under_18' });
+      await settle();
+    };
+    const reopen = async (c: Creator) => {
+      expect((await call(await newUser('ADMIN'), 'PUT', `/admin/users/${c.user.id}/birth-date`, { year: 1990, month: 5, day: 1 })).body).toEqual({ ageStatus: 'adult' });
+      await settle();
+    };
+    const aboutId = () => out.alerts.filter((a) => a.type === 'owner_age');
+
+    it.each([['on', 'true'], ['off', undefined]])('stops an unfinished check, with the switch %s, and the try is still there when it opens again', async (_, enabled) => {
+      const c = await newCreator();
+      await start(c);
+      const id = await sessionOf(c);
+      env.PAYOUT_ID_CHECK_ENABLED = enabled;
+      await close(c);
+      expect(stripe.sessions.get(id)).toMatchObject({ status: 'canceled', redaction: null });
+      env.PAYOUT_ID_CHECK_ENABLED = 'true';
+      expect(await event('canceled', id)).toBe(200);
+      for (const r of [await start(c), await ask(c), await call(c.user, 'POST', '/threads/payout-check/refresh'), await call(c.user, 'GET', '/threads/payouts')]) {
+        expect([r.status, r.body.error.code]).toEqual([403, 'ACCOUNT_CLOSED']);
+      }
+      expect([creates().length, await balance(c), await prisma.payoutRequest.count({ where: { creatorId: c.id } })]).toEqual([1, 4200, 0]);
+
+      await reopen(c);
+      expect((await start(c)).body).toMatchObject({ url: expect.stringContaining('verify.stripe'), idCheck: { state: 'open', triesLeft: 3 } });
+      expect([await sessionOf(c) === id, await people()]).toEqual([false, 1]);
+    });
+
+    it('never asks Stripe about someone who had no check, or whose check is done', async () => {
+      const [none, done] = [await newCreator(), await newCreator()];
+      await passes(done);
+      stripe.calls.length = 0;
+      await close(none);
+      await close(done);
+      expect(stripe.calls).toHaveLength(0);
+      await reopen(done);
+      expect((await ask(done)).status).toBe(200); // the result was kept
+    });
+
+    it('is not opened by an ID that passes, and a check that fails while closed is stopped', async () => {
+      const [pass, fail] = [await newCreator(), await newCreator()];
+      for (const [c, code] of [[pass, undefined], [fail, 'document_unverified_other']] as const) {
+        await start(c);
+        const id = await sessionOf(c);
+        stripe.submit(id);
+        await close(c); // Stripe is looking: it can't be stopped now
+        expect(stripe.sessions.get(id).status).toBe('processing');
+        stripe.finish(id, { code });
+        expect(await event(code ? 'requires_input' : 'verified', id)).toBe(200);
+        expect(await isClosed(c.user.id)).toBe(true);
+        expect((await ask(c)).body.error.code).toBe('ACCOUNT_CLOSED');
+      }
+      expect((await row(pass)).state).toBe('verified');
+      expect(stripe.sessions.get(await sessionOf(fail)).status).toBe('canceled');
+    });
+
+    it('closes while Stripe is down, and the hourly check stops the ID check later', async () => {
+      const c = await newCreator();
+      await start(c);
+      const id = await sessionOf(c);
+      stripe.control.down = true;
+      await close(c);
+      expect(await isClosed(c.user.id)).toBe(true);
+      await settle(1500); // the Stripe package tries twice
+      expect(stripe.sessions.get(id).status).toBe('requires_input');
+      expect(out.alerts.some((a) => a.type === 'owner_closed' && a.aboutUserId === c.user.id)).toBe(true);
+      stripe.control.down = false;
+      await sweepClosedAccounts();
+      expect(stripe.sessions.get(id).status).toBe('canceled');
+    });
+
+    it('gets no payout, even in the seconds before the list of closed accounts is read again', async () => {
+      const c = await newCreator();
+      await passes(c);
+      expect(await isClosed(c.user.id)).toBe(false);
+      await prisma.ageCheck.create({ data: { userId: c.user.id, birthDate: new Date(Date.UTC(year - 15, 4, 1)) } });
+      for (const enabled of ['true', undefined]) {
+        env.PAYOUT_ID_CHECK_ENABLED = enabled;
+        expect((await ask(c)).body.error.code).toBe('ACCOUNT_CLOSED');
+      }
+      expect([await balance(c), await prisma.payoutRequest.count({ where: { creatorId: c.id } })]).toEqual([4200, 0]);
+    });
+
+    it('keeps a waiting payout for the owner to decide, marked closed and with how the ID stands', async () => {
+      const admin = await newUser('ADMIN');
+      env.PAYOUT_ID_CHECK_ENABLED = undefined;
+      const c = await newCreator();
+      await ask(c);
+      await close(c);
+      const mine = async () => (await call(admin, 'GET', '/admin/payouts')).body.requests.find((r: any) => r.creatorId === c.id);
+      const off = await mine();
+      expect(off).toMatchObject({ status: 'PENDING', creator: { closed: true } });
+      expect(off).not.toHaveProperty('idCheck');
+
+      env.PAYOUT_ID_CHECK_ENABLED = 'true';
+      expect(await mine()).toMatchObject({ status: 'PENDING', creator: { closed: true }, idCheck: { status: 'not_checked' } });
+      const pay = (body: object) => call(admin, 'POST', `/admin/payouts/${off.id}/paid`, body);
+      expect((await pay({})).body.error.code).toBe('ID_CHECK_MISSING');
+      expect((await mine()).status).toBe('PENDING');
+      expect((await pay({ acknowledgedNoIdCheck: 'not_checked' })).status).toBe(200);
+      expect(await mine()).toMatchObject({ status: 'PAID', creator: { closed: true } });
+    });
+
+    it('cannot be marked by hand until the birthday is corrected', async () => {
+      const admin = await newUser('ADMIN');
+      const c = await newCreator();
+      await start(c);
+      await close(c);
+      expect((await call(admin, 'GET', `/admin/id-checks/${c.user.username}`)).body).toMatchObject({ creatorId: c.id, closed: true, idCheck: { status: 'not_checked' } });
+      const mark = () => call(admin, 'POST', `/admin/id-checks/${c.id}`, { acknowledgedAgeRefused: true });
+      const no = await mark();
+      expect([no.status, no.body.error.message]).toEqual([409, 'This account is closed. Correct the birthday first.']);
+      expect((await row(c)).approvedAt).toBeNull();
+
+      await reopen(c);
+      const yes = await mark();
+      expect(yes.body.idCheck.status).toBe('by_hand');
+      expect(yes.body).not.toHaveProperty('closed');
+      expect((await ask(c)).status).toBe(200);
+    });
+
+    it('an ID under 18 closes nothing by itself, and a corrected birthday does not undo the refusal', async () => {
+      env.STRIPE_IDENTITY_KEY = 'rk_test_identity';
+      const young = { year: year - 15, month: 5, day: 1 };
+      const [open, closed] = [await newCreator(), await newCreator()];
+      await passes(open, young);
+      await sweepClosedAccounts();
+      expect(await isClosed(open.user.id)).toBe(false);
+      expect((await payouts(open)).idCheck.state).toBe('refused');
+      expect(aboutId()).toHaveLength(1);
+      expect(aboutId()[0].body).toContain('Nothing else about their account has changed');
+
+      await start(closed);
+      const id = await sessionOf(closed);
+      stripe.submit(id);
+      await close(closed);
+      stripe.finish(id, { dob: young });
+      expect(await event('verified', id)).toBe(200);
+      expect(aboutId()).toHaveLength(2);
+      expect(aboutId()[1].body).toContain('already closed because of their birthday');
+      await reopen(closed);
+      expect((await ask(closed)).body.error).toMatchObject({ code: 'ID_CHECK_NEEDED', message: expect.stringContaining('18 or over') });
+    });
+
+    it('has the ID check erased at Stripe when the closed account is deleted', async () => {
+      const c = await newCreator();
+      const id = await passes(c);
+      await close(c);
+      expect((await call(c.user, 'DELETE', '/users/me', { confirm: 'DELETE' })).status).toBe(200);
+      await settle();
+      expect(stripe.sessions.get(id).redaction).toBeTruthy();
+      expect(await prisma.payoutIdCheck.count({ where: { creatorId: c.id } })).toBe(0);
     });
   });
 

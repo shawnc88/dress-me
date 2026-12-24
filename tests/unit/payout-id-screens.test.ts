@@ -17,6 +17,7 @@ vi.mock('../../client/src/components/layout/Layout', () => ({ Layout: ({ childre
 vi.mock('../../client/src/components/studio/useGiftTable', () => ({ useGiftTable: () => ({ data: null, load: () => {}, retry: () => {} }) }));
 
 const { default: Earnings } = await import('../../client/src/pages/dashboard/earnings');
+const { default: AdminPayouts } = await import('../../client/src/pages/admin/payouts');
 
 let root: Root;
 let calls: string[] = [];
@@ -139,5 +140,31 @@ describe('Earnings with the ID check', () => {
     expect(text()).not.toMatch(/tries left|try again/);
     expect(text()).toContain('support@bewithme.live');
     if (reason === 'consent_declined') expect(text()).not.toContain("didn't go through");
+  });
+
+  it('shows the owner that an account is closed next to its ID check, and offers no mark by hand for it', async () => {
+    const idCheck = { status: 'not_checked', at: null, by: null, ageRead: false };
+    const person = { username: 'kim', displayName: 'Kim' };
+    let closed = true;
+    localStorage.setItem('user', JSON.stringify({ id: 'me', username: 'me', role: 'ADMIN' }));
+    vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.endsWith('/api/admin/payouts')
+      ? { idCheckOn: true, pendingTotalCents: 2000, requests: [{ id: 'p', status: 'PENDING', amountCents: 2000, threads: 4200, method: 'wise', handle: 'x', createdAt: new Date().toISOString(), creator: { ...person, email: 'e', closed }, idCheck }] }
+      : { creatorId: 'c', ...person, ...(closed && { closed }), idCheck })));
+    await act(async () => { root.render(createElement(AdminPayouts)); });
+    await wait();
+    expect(text()).toContain('Account closed');
+    expect(text()).toContain('ID not checked');
+
+    const name = document.querySelector<HTMLInputElement>('#id-check-name')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'kim');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await tap(/^Find$/);
+    expect(text()).toContain('Correct the birthday under Users');
+    expect(button(/Mark as checked by hand/)).toBeUndefined();
+    closed = false;
+    await tap(/^Find$/);
+    expect(button(/Mark as checked by hand/)).toBeTruthy();
   });
 });

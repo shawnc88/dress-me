@@ -267,7 +267,7 @@ export default function AdminPayouts() {
   );
 }
 
-interface Found { creatorId: string; username: string; displayName: string; idCheck: IdCheck }
+interface Found { creatorId: string; username: string; displayName: string; closed?: boolean; idCheck: IdCheck }
 
 /** For a creator who can't or won't use the face check and wrote to support. */
 function CheckByHand({ onDone }: { onDone: () => void }) {
@@ -330,9 +330,10 @@ function CheckByHand({ onDone }: { onDone: () => void }) {
         <div className="space-y-3">
           <div>
             <p className="text-white text-sm font-semibold break-words">{found.displayName} <span className="text-tertiary font-medium">@{found.username}</span></p>
+            {found.closed && <p className="text-sm text-live">Account closed. Correct the birthday under Users before you check their ID.</p>}
             <p className={`text-sm font-bold ${idCheckColor(found.idCheck)}`}>{idCheckWords(found.idCheck)}</p>
           </div>
-          {!mayBePaid(found.idCheck) && (
+          {!found.closed && !mayBePaid(found.idCheck) && (
             <button type="button" onClick={() => mark(found)} disabled={busy} className="w-full min-h-[44px] rounded-full bg-accent-green text-ink-950 text-sm font-bold disabled:opacity-50">
               {busy ? 'Saving…' : 'Mark as checked by hand'}
             </button>
