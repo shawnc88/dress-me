@@ -124,5 +124,5 @@ type Shown = { id: string; username: string; displayName: string; avatarUrl: str
  */
 export async function closedAsDeleted(): Promise<<P extends Shown>(person: P) => P> {
   const closed = await closedUserIds();
-  return (p) => (closed.has(p.id) ? { ...p, username: 'deleted_user', displayName: 'Deleted user', avatarUrl: null } : p);
+  return (p) => (closed.has(p.id) ? { ...p, id: NOBODY, username: 'deleted_user', displayName: 'Deleted user', avatarUrl: null } : p);
 }

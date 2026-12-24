@@ -81,7 +81,7 @@ export async function settleClosed(userId: string): Promise<void> {
     ...(stopped > 0 ? [`${stopped} card ${stopped === 1 ? 'membership' : 'memberships'} will not renew.`] : []),
     ...(failed > 0 ? [`${failed} card ${failed === 1 ? 'membership' : 'memberships'} could not be stopped yet. We try again every hour; check Stripe.`] : []),
     ...(ownApple + ownApplePlus > 0 ? ['They still pay for a membership through Apple. Only they can cancel it.'] : []),
-    ...(appleFans.length ? [`${people(appleFans.length)} still pay for their membership through Apple. We told them how to cancel.`] : []),
+    ...(appleFans.length ? [`${people(appleFans.length)} still ${appleFans.length === 1 ? 'pays' : 'pay'} for their membership through Apple. We told them how to cancel.`] : []),
   ];
   const since = answer.correctedAt ?? answer.createdAt;
   await alertOwners({

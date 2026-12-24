@@ -11,7 +11,7 @@ import { AppleIapError, verifyAppleNotification, verifyAppleTransaction } from '
 import { handleAppleNotification, issueAppleToken, restoreAppleTransaction, type EventOutcome } from '../services/appleEvents';
 import { handleStripeWebhook } from '../services/stripeEvents';
 import { getActiveFanSubGrant } from '../services/fanGrants';
-import { closedAsDeleted, closedCreatorIds, closedUserIds } from '../services/closedAccounts';
+import { NOBODY, closedAsDeleted, closedCreatorIds, closedUserIds } from '../services/closedAccounts';
 import { publicCreatorSelect } from './streams';
 
 export const fanSubscriptionRouter = Router();
@@ -46,7 +46,7 @@ fanSubscriptionRouter.get(
       });
       // Still listed, so that it can be canceled, but without saying whose it was.
       const shown = await closedAsDeleted();
-      const creatorMap = Object.fromEntries(creators.map(c => [c.id, { ...c, user: shown(c.user), ...(closed.has(c.id) ? { isLive: false, socialLinks: null } : {}) }]));
+      const creatorMap = Object.fromEntries(creators.map(c => [c.id, { ...c, user: shown(c.user), ...(closed.has(c.id) ? { userId: NOBODY, isLive: false, socialLinks: null } : {}) }]));
 
       res.json({
         subscriptions: subs.map(s => ({

@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
-import { closedAccountsChanged, closedUserIds } from '../services/closedAccounts';
+import { closedAccountsChanged, closedUserIds, isThere } from '../services/closedAccounts';
 import { authenticate, authenticateEvenClosed } from '../middleware/auth';
 import { logger } from '../utils/logger';
 import { creatorIdToUserId } from '../utils/moderation';
@@ -84,6 +84,9 @@ moderationRouter.post('/block', authenticate, async (req: Request, res: Response
 
     if (userId === req.user!.userId) {
       return res.status(400).json({ error: 'Cannot block yourself' });
+    }
+    if (!(await isThere(req.user, userId)) || !(await prisma.user.findUnique({ where: { id: userId }, select: { id: true } }))) {
+      return res.status(404).json({ error: 'User not found' });
     }
 
     const existing = await prisma.userBlock.findUnique({

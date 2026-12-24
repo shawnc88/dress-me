@@ -3,10 +3,12 @@ import { prisma } from '../utils/prisma';
 import { closedUserIds } from '../services/closedAccounts';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { getCreatorGrowthMetrics, generatePostStreamSummary, updateCreatorDailyMetrics } from '../services/creatorGrowth';
 import { getStreamEarningsBreakdown } from '../services/earningsEngine';
 
 export const creatorGrowthRouter = Router();
+hideClosed(creatorGrowthRouter, { id: 'creator' });
 
 /** A show's figures go to the creator named in the path, and only when it is their show. */
 async function assertOwnShow(req: Request, streamId: string): Promise<void> {
