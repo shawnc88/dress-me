@@ -3,7 +3,7 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { ADULT_AGE, ageOn, isLikelySlip, isPossibleBirthDate, isTimeZone, todayIn, type CalendarDate } from '../utils/age';
 import { SUPPORT_EMAIL, ageStatus, ageStatuses, type AgeStatus } from './ageCheck';
-import { closedAccounts, closedAccountsChanged, isClosed, isStaff } from './closedAccounts';
+import { closedAccounts, closedAccountsChanged, isStaff } from './closedAccounts';
 import { settleClosed, signOutEverywhere } from './closeAccount';
 import { endShow, stopOutput } from './endShow';
 import { createNotification } from './notifications';
@@ -77,7 +77,7 @@ export async function giveBirthDate(userId: string, date: CalendarDate, zone?: s
   const status = await ageStatus(userId);
   if (!count) return status; // two taps at once: the other one was first
 
-  await apply(userId, status);
+  await apply(userId, status, isStaff(user));
   return status;
 }
 
@@ -103,7 +103,7 @@ export async function correctBirthDate(userId: string, date: CalendarDate, owner
     .catch(() => { throw notSaved(); });
   const status = await ageStatus(userId);
   logger.info(`Birth date of ${userId} corrected by owner ${ownerId}`);
-  await apply(userId, status);
+  await apply(userId, status, isStaff(user));
   if (row && before === 'under_18' && status === 'adult') await rollSkippedShows(userId, row.createdAt);
   return status;
 }
@@ -118,10 +118,11 @@ async function rollSkippedShows(userId: string, since: Date): Promise<void> {
   for (const { id } of ended) await rollRecurringShow(id); // one at a time: it skips a show that already has a next date
 }
 
-async function apply(userId: string, status: AgeStatus): Promise<void> {
+async function apply(userId: string, status: AgeStatus, staff: boolean): Promise<void> {
   closedAccountsChanged();
   // The answer is saved; what follows must not turn it into an error.
-  const closed = status === 'under_18' && (await isClosed(userId).catch(() => true));
+  // Not asked of the list in memory: that can be an old one while the database is away.
+  const closed = status === 'under_18' && !staff;
   const work = status === 'adult'
     ? [openShows(userId)]
     : closed

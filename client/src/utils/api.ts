@@ -17,7 +17,7 @@ export async function fetchWithTimeout(
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(input, { ...init, signal: controller.signal });
-    if (res.status === 403) await noticeClosed(res.clone());
+    if (res.status === 403) await noticeClosed(res.clone(), new Headers(init.headers).get('Authorization'));
     return res;
   } finally {
     clearTimeout(id);
@@ -25,9 +25,11 @@ export async function fetchWithTimeout(
 }
 
 /** Whatever they were doing, the answer is the same: this account is closed. */
-async function noticeClosed(res: Response) {
+async function noticeClosed(res: Response, sentWith: string | null) {
   const data = await res.json().catch(() => null);
-  if (data?.error?.code === 'ACCOUNT_CLOSED') accountIsClosed(data.pass);
+  if (data?.error?.code !== 'ACCOUNT_CLOSED') return;
+  if (data.pass) accountIsClosed(data.pass, true); // only logging in gives one
+  else accountIsClosed(sentWith?.replace('Bearer ', '') ?? null);
 }
 
 /** The sign-in header for a plain fetch, or nothing when signed out. */
@@ -54,7 +56,8 @@ export async function apiFetch<T = any>(
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  if (token) {
+  // A caller that says whose request this is means it: this browser may be signed in as somebody else.
+  if (token && !headers['Authorization']) {
     headers['Authorization'] = `Bearer ${token}`;
   }
 

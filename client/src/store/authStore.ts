@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { apiFetch, ApiError } from '../utils/api';
 import { disconnectSocket } from '../utils/socket';
+import { forgetClosedPass } from '../lib/closedAccount';
 
 interface User {
   id: string;
@@ -38,6 +39,12 @@ function persistUser(user: User | null) {
   } catch {}
 }
 
+// Whoever signs in now has nothing to do with a closed account seen here before.
+function keepToken(token: string) {
+  localStorage.setItem('token', token);
+  forgetClosedPass();
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   token: null,
@@ -64,7 +71,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         method: 'POST',
         body: JSON.stringify({ email, password }),
       });
-      localStorage.setItem('token', data.token);
+      keepToken(data.token);
       persistUser(data.user);
       set({ user: data.user, token: data.token, isLoading: false });
     } catch (err) {
@@ -80,7 +87,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         method: 'POST',
         body: JSON.stringify(formData),
       });
-      localStorage.setItem('token', data.token);
+      keepToken(data.token);
       persistUser(data.user);
       set({ user: data.user, token: data.token, isLoading: false });
     } catch (err) {
@@ -99,11 +106,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   fetchMe: async () => {
+    // Someone else may have signed in, here or in another tab, before the answer comes.
+    const asked = localStorage.getItem('token');
+    const replaced = () => { const now = localStorage.getItem('token'); return !!now && now !== asked; };
     try {
       const data = await apiFetch<{ user: User }>('/api/auth/me');
+      if (replaced()) return;
       persistUser(data.user);
       set({ user: data.user });
     } catch (e) {
+      if (replaced()) return;
       // Only clear the session on a real auth failure — a network blip or
       // cold backend should not log the user out.
       if (e instanceof ApiError && (e.statusCode === 401 || e.statusCode === 403)) {
@@ -116,7 +128,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setToken: (token) => {
-    if (typeof window !== 'undefined') localStorage.setItem('token', token);
+    if (typeof window !== 'undefined') keepToken(token);
     set({ token });
   },
 

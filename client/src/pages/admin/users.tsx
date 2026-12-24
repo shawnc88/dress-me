@@ -280,10 +280,10 @@ export default function AdminUsers() {
                       )}
                     </div>
                     {u.ageStatus && (
-                      <p className="mt-1 pl-[60px] text-[11px] text-decorative">
+                      <p className="mt-1 flex flex-wrap items-center gap-x-3 pl-[60px] text-[11px] text-decorative">
                         <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{u.closed ? 'Under 18, so the account is closed' : AGE[u.ageStatus]}</span>
                         {u.ageStatus !== 'not_given' && (
-                          <button type="button" onClick={() => setCorrecting(u)} className="ml-3 min-h-[44px] text-left text-tertiary underline underline-offset-2">
+                          <button type="button" onClick={() => setCorrecting(u)} className="min-h-[44px] text-left text-tertiary underline underline-offset-2">
                             Correct birth date
                           </button>
                         )}

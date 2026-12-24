@@ -1,21 +1,43 @@
 import Head from 'next/head';
 import Link from 'next/link';
+import { useRouter } from 'next/router';
 import { useEffect, useRef, useState } from 'react';
 import { AuthScreen } from '@/components/auth/AuthScreen';
 import { closedPass, forgetClosedPass } from '@/lib/closedAccount';
+import { useAuthStore } from '@/store/authStore';
 import { apiFetch } from '@/utils/api';
 
 const Mail = () => <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>;
 
 /** All a person sees of an account that closed because its birth date is under 18. */
 export default function Closed() {
+  const router = useRouter();
+  const [leaving, setLeaving] = useState(false);
   const [pass, setPass] = useState<string | null>(null);
   const [sure, setSure] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState(false);
   const [error, setError] = useState('');
   const next = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { setPass(closedPass()); }, []);
+  useEffect(() => {
+    setPass(closedPass());
+    // Whoever is signed in on this browser now, here or in another tab, is not who this page is about.
+    function leaveIfSignedIn() {
+      if (!localStorage.getItem('token')) return;
+      forgetClosedPass();
+      setPass(null);
+      setLeaving(true);
+      useAuthStore.getState().hydrate();
+      void router.replace('/');
+    }
+    leaveIfSignedIn();
+    window.addEventListener('storage', leaveIfSignedIn);
+    window.addEventListener('pageshow', leaveIfSignedIn);
+    return () => {
+      window.removeEventListener('storage', leaveIfSignedIn);
+      window.removeEventListener('pageshow', leaveIfSignedIn);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // The button that was pressed is gone, so keep the keyboard's place.
   useEffect(() => { if (sure || deleted) next.current?.focus({ preventScroll: true }); }, [sure, deleted]);
 
@@ -34,6 +56,8 @@ export default function Closed() {
       setDeleting(false);
     }
   }
+
+  if (leaving) return null;
 
   if (deleted) {
     return (

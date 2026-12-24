@@ -9,8 +9,9 @@ import { AppError } from '../middleware/error';
 import { plusLock, settleEntitlements } from './entitlements';
 import { accountIsGone, creditCreatorEarning, lockKey, type Tx } from './paymentLedger';
 import { sessionIsPaid, sessionPaymentKey } from './stripeShapes';
-import { mayGetGifts } from './ageCheck';
-import { isClosed } from './closedAccounts';
+import { SUPPORT_EMAIL, mayGetGifts } from './ageCheck';
+import { isClosed, isClosedNow } from './closedAccounts';
+import { alertOwners } from './ownerAlerts';
 import {
   PLUS_DROP_THREADS,
   grantPlusDrop,
@@ -693,13 +694,16 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
 
 /**
  * The payment page was opened before someone here said they are under 18. That
- * is refused before any charge elsewhere; this late, the money goes straight back.
+ * is refused before any charge elsewhere; this late, the gift is not delivered.
+ * For a closed account the money stays where it is and an owner decides. For
+ * staff, whose accounts never close, it goes straight back.
  */
-async function sentBack(stripe: Stripe | null, session: Stripe.Checkout.Session, granterId: string, receivers: string[]): Promise<boolean> {
+async function notDelivered(stripe: Stripe | null, session: Stripe.Checkout.Session, granterId: string, receivers: string[]): Promise<boolean> {
   if ((await Promise.all(receivers.map((id) => mayGetGifts(id)))).every(Boolean)) return false;
   const where = { stripeSessionId: session.id };
   // Delivered before the answer: a repeated event must not undo it.
   if ((await prisma.plusGrant.count({ where })) + (await prisma.fanSubGrant.count({ where })) > 0) return false;
+  for (const id of receivers) if (await isClosedNow(id, prisma)) { await holdForOwner(session, granterId, id); return true; }
   const paymentIntent = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent?.id;
   if (!stripe || !paymentIntent) {
     throw new AppError(410, `gift session ${session.id} is paid but can't be delivered: refund it in Stripe`);
@@ -713,6 +717,34 @@ async function sentBack(stripe: Stripe | null, session: Stripe.Checkout.Session,
     body: 'We couldn’t deliver it, so the money is on its way back to you.',
   }).catch(() => {});
   return true;
+}
+
+/** Nothing is refunded by itself because an account closed. The owners are told what was paid, and by whom. */
+async function holdForOwner(session: Stripe.Checkout.Session, granterId: string, closedId: string): Promise<void> {
+  const [closed, buyer] = await Promise.all(
+    [closedId, granterId].map((id) => prisma.user.findUnique({ where: { id }, select: { username: true } })),
+  );
+  const path = `/admin/users?search=${encodeURIComponent(closed?.username ?? '')}&gift=${session.id}`;
+  const told = () => prisma.notification.count({ where: { type: 'owner_gift_held', data: { path: ['url'], equals: path } } });
+  if (await told()) return;
+  await alertOwners({
+    type: 'owner_gift_held',
+    title: 'A paid gift is waiting for you',
+    body: `@${buyer?.username ?? 'deleted_user'} paid $${((session.amount_total ?? 0) / 100).toFixed(2)} for a gift that can't be delivered, because the account of @${closed?.username} is closed. `
+      + `Nothing was refunded. To give the money back, find payment ${session.id} in Stripe and refund it there.`,
+    path,
+    action: 'Open Users',
+    aboutUserId: closedId,
+  });
+  // The alert is the only record of it here, so without one Stripe has to send this again.
+  if (!(await told())) throw new AppError(503, `gift session ${session.id} is paid and held, but no owner could be told`);
+  logger.info(`Gift session ${session.id} held for an owner: it can't be delivered`);
+  await createNotification({
+    userId: granterId,
+    type: 'PLUS_GIFT_EXPIRED',
+    title: "Your gift wasn't delivered",
+    body: `We couldn't deliver it. Our team has been told about your payment. Questions? Write to ${SUPPORT_EMAIL}.`,
+  }).catch(() => {});
 }
 
 /** @returns true when the event WAS a gift event (caller stops). */
@@ -737,7 +769,7 @@ export async function handleGiftStripeEvent(event: Stripe.Event, stripe: Stripe 
       return true;
     }
     // With nobody left to receive it, it stays unclaimed and the sweep refunds it.
-    if (meta.recipientUserId && (await sentBack(stripe, session, granterId, [meta.recipientUserId]))) return true;
+    if (meta.recipientUserId && (await notDelivered(stripe, session, granterId, [meta.recipientUserId]))) return true;
     const recipientGone = !!meta.recipientUserId && (await accountIsGone(prisma, meta.recipientUserId));
     if (recipientGone) logger.error(`plus_gift session ${session.id}: recipient no longer exists`);
     await createPlusGrant({
@@ -766,7 +798,7 @@ export async function handleGiftStripeEvent(event: Stripe.Event, stripe: Stripe 
     // Nothing to retry for: the webhook logs this and acknowledges the event.
     throw new AppError(410, `seat_gift session ${session.id} is paid but its creator or recipient is gone: refund it in Stripe`);
   }
-  if (await sentBack(stripe, session, granterId, [creator.userId, recipientUserId])) return true;
+  if (await notDelivered(stripe, session, granterId, [creator.userId, recipientUserId])) return true;
   await createFanSubGrant({
     granterId,
     recipientUserId,

@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 type Reply = [status: number, body: unknown] | 'lost';
 const h = vi.hoisted(() => ({
   calls: [] as string[],
+  as: [] as (string | null)[], // the sign-in each call was made with
   replies: {} as Record<string, unknown>,
   router: { pathname: '/dashboard/go-live', query: {} as Record<string, string>, isReady: true, push: () => {}, replace: () => {} } as any,
 }));
@@ -71,6 +72,7 @@ const sent = (what: string) => h.calls.filter((c) => c.startsWith(what));
 beforeEach(() => {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   h.calls = [];
+  h.as = [];
   h.replies = {};
   h.router.query = {};
   h.router.replace = vi.fn(({ query }: any) => { h.router.query = query; });
@@ -82,6 +84,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
     const key = `${init.method ?? 'GET'} ${new URL(url, 'http://x').pathname}`;
     h.calls.push(`${key} ${init.body ?? ''}`.trim());
+    h.as.push(new Headers(init.headers).get('Authorization'));
     let reply = h.replies[key] as Reply | Reply[] | undefined;
     // A list of replies is given one by one, the last one from then on.
     if (Array.isArray(reply) && typeof reply[0] !== 'number') reply = ((reply as Reply[]).length > 1 ? (reply as Reply[]).shift() : (reply as Reply[])[0]);
@@ -249,8 +252,32 @@ describe('a date under 18', () => {
     await expect(apiFetch('/api/other')).rejects.toMatchObject({ code: 'BIRTH_DATE_NEEDED' });
     expect(closed).not.toHaveBeenCalled();
     await expect(apiFetch('/api/anything')).rejects.toMatchObject({ code: 'ACCOUNT_CLOSED' });
-    expect((await (await fetchWithTimeout('http://x/api/anything')).json()).error.code).toBe('ACCOUNT_CLOSED'); // still readable
+    expect((await (await fetchWithTimeout('http://x/api/anything', { headers: { Authorization: 'Bearer t' } })).json()).error.code).toBe('ACCOUNT_CLOSED'); // still readable
     expect(closed).toHaveBeenCalledTimes(2);
+  });
+
+  it('a late answer about somebody signed in here before leaves the person signed in now alone', async () => {
+    const { apiFetch } = await import('../../client/src/utils/api');
+    const { accountIsClosed } = await import('../../client/src/lib/closedAccount');
+    h.replies = { 'GET /api/anything': CLOSED, 'GET /api/auth/me': CLOSED };
+    localStorage.setItem('token', 'old');
+    const late = [apiFetch('/api/anything').catch(() => {}), useAuthStore.getState().fetchMe()];
+    localStorage.setItem('token', 'new');
+    await Promise.all(late);
+    accountIsClosed('old'); // the same news over the old socket
+    expect(closed).not.toHaveBeenCalled();
+    expect(localStorage.getItem('token')).toBe('new');
+    expect(sessionStorage.getItem('bwm:closed-pass')).toBeNull();
+  });
+
+  it('logging in to a closed account says so even where someone else was signed in, and the next sign-in forgets it', async () => {
+    h.replies = { 'POST /api/auth/login': [403, { pass: 'pass', error: { message: 'closed', code: 'ACCOUNT_CLOSED' } }] };
+    await expect(useAuthStore.getState().login('a@b.test', 'x')).rejects.toMatchObject({ code: 'ACCOUNT_CLOSED' });
+    expect(closed).toHaveBeenCalledTimes(1);
+    expect(sessionStorage.getItem('bwm:closed-pass')).toBe('pass');
+    h.replies = { 'POST /api/auth/login': [200, { token: 'new', user: { id: 'b' } }] };
+    await useAuthStore.getState().login('b@b.test', 'x');
+    expect(sessionStorage.getItem('bwm:closed-pass')).toBeNull();
   });
 });
 
@@ -271,8 +298,34 @@ describe('the closed page', () => {
     expect(h.calls).toEqual([]);
     await tap('Delete');
     expect(sent(DELETE)).toHaveLength(1);
+    expect(h.as).toEqual(['Bearer pass']);
     expect(text()).toContain('Your account is deleted');
     expect(sessionStorage.getItem('bwm:closed-pass')).toBeNull();
+  });
+  it('deletes only the closed account, even when somebody else signs in on this browser meanwhile', async () => {
+    h.replies = { [DELETE]: [200, { deleted: true }] };
+    await show('pass');
+    await tap('Delete account');
+    localStorage.setItem('token', 'somebody-else');
+    await tap('Delete');
+    expect(h.as[h.calls.findIndex((c) => c.startsWith(DELETE))]).toBe('Bearer pass');
+    expect(localStorage.getItem('token')).toBe('somebody-else');
+  });
+  it('is not shown to someone who is signed in: opened with Back, or left open while another tab signs in', async () => {
+    h.router.replace = vi.fn();
+    await show('pass');
+    expect(h.router.replace).not.toHaveBeenCalled();
+    localStorage.setItem('token', 'somebody-else');
+    await act(async () => { window.dispatchEvent(new Event('storage')); });
+    expect(h.router.replace).toHaveBeenCalledWith('/');
+    expect(text()).not.toContain('This account is closed');
+    expect(sessionStorage.getItem('bwm:closed-pass')).toBeNull();
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    sessionStorage.setItem('bwm:closed-pass', 'pass');
+    await open(ClosedPage);
+    expect(h.router.replace).toHaveBeenCalledTimes(2);
+    expect(button('Delete account')).toBeUndefined();
   });
   it('without a pass, or with one that ran out, it asks them to log in first', async () => {
     await show();

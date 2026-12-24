@@ -67,14 +67,14 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
   }
 
   /** What the server has saved, however it got there. */
-  async function settle(status: AgeStatus) {
+  async function settle(status: AgeStatus, askedAs: string | null) {
     setUnsure(false);
     if (status === 'not_given') return;
     setTyped(NOTHING_TYPED);
     if (status === 'adult') { onDone(); return; }
     // Closed, unless this is an owner's own account: only those are let in to ask.
     if ((await askServer()) === 'under_18') setUnder(true);
-    else accountIsClosed();
+    else accountIsClosed(askedAs);
   }
   const askServer = () => apiFetch<{ status: AgeStatus }>('/api/age').then((r) => r.status, () => null);
   const LOST = "We couldn't tell if that saved. Check your connection and try again.";
@@ -92,6 +92,7 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
     if (!date || saving) return;
     setSaving(true);
     setError('');
+    const askedAs = localStorage.getItem('token');
     try {
       if (correct) {
         await correct.save(date, tooYoung);
@@ -99,7 +100,7 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
         onDone();
         return;
       }
-      await settle((await apiFetch<{ status: AgeStatus }>('/api/age', { method: 'POST', body: JSON.stringify(birthDateBody(date, tooYoung)) })).status);
+      await settle((await apiFetch<{ status: AgeStatus }>('/api/age', { method: 'POST', body: JSON.stringify(birthDateBody(date, tooYoung)) })).status, askedAs);
     } catch (err: any) {
       if (err?.code === 'ACCOUNT_CLOSED') return;
       if (err?.closes && !tooYoung) { setServerSaysUnder(true); return; }
@@ -107,7 +108,7 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
       if (correct) { setError(LOST); return; }
       // The answer may have been saved and only the reply lost. The first one counts, so look before saying.
       const status = await askServer();
-      if (status) await settle(status);
+      if (status) await settle(status, askedAs);
       else setUnsure(true);
       if (!status) setError(LOST);
       else if (status === 'not_given') setError("That didn't save. Try again.");
@@ -121,10 +122,11 @@ export function BirthDateSheet({ step, doing = 'go live', onClose, onDone, corre
     if (saving) return;
     if (unsure) {
       setSaving(true);
+      const askedAs = localStorage.getItem('token');
       const status = await askServer();
       setSaving(false);
       if (!status) { setError(LOST); return; }
-      await settle(status);
+      await settle(status, askedAs);
       if (status !== 'not_given') return;
     }
     setError('');

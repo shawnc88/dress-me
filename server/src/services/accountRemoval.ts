@@ -62,7 +62,7 @@ export async function stopRenewals(userId: string, creatorId?: string): Promise<
         provider: 'STRIPE',
         AND: { OR: [{ status: 'ACTIVE', cancelAtPeriodEnd: false }, { status: 'PAST_DUE' }] },
       },
-      select: { id: true, userId: true, status: true, providerSubscriptionId: true },
+      select: { id: true, userId: true, cancelAtPeriodEnd: true, providerSubscriptionId: true },
     }),
     prisma.subscription.findFirst({
       where: {
@@ -70,38 +70,47 @@ export async function stopRenewals(userId: string, creatorId?: string): Promise<
         // A gifted month on top marks the row as ending while the card is still charged.
         OR: [{ cancelAtPeriodEnd: false }, { status: { in: ['PAST_DUE', 'INCOMPLETE'] } }, { source: 'GIFT' }],
       },
-      select: { id: true, status: true, providerSubscriptionId: true },
+      select: { id: true, source: true, cancelAtPeriodEnd: true, providerSubscriptionId: true },
     }),
   ]);
   if (!fanSubs.length && !plus) return done;
   const stripe = env.STRIPE_SECRET_KEY ? new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-03-31.basil' as any }) : null;
 
-  /** 'gone' = over at Stripe, 'ending' = runs to the end of what is paid, null = it still renews. */
-  const stop = async (id: string | null, status: string): Promise<'gone' | 'ending' | null> => {
-    if (!id) return 'ending'; // never had a card behind it
+  /**
+   * `over` = ended at Stripe, otherwise it runs to the end of what is paid.
+   * `now` = this call is what stopped it. Null = it may still renew. Stripe is
+   * asked how it stands first: our row can be behind a payment that just went
+   * through, or name a subscription that ended long ago.
+   */
+  const stop = async (id: string | null): Promise<{ over: boolean; now: boolean } | null> => {
+    if (!id) return { over: false, now: false }; // never had a card behind it
     if (!stripe) return null;
     try {
+      const sub = await stripe.subscriptions.retrieve(id);
+      if (sub.status === 'canceled' || sub.status === 'incomplete_expired') return { over: true, now: false };
       // Unpaid: Stripe would keep trying the card, so it ends now.
-      if (status !== 'ACTIVE' && status !== 'TRIALING') { await stripe.subscriptions.cancel(id); return 'gone'; }
+      if (sub.status !== 'active' && sub.status !== 'trialing') { await stripe.subscriptions.cancel(id); return { over: true, now: true }; }
+      if (sub.cancel_at_period_end) return { over: false, now: false };
       await stripe.subscriptions.update(id, { cancel_at_period_end: true });
-      return 'ending';
+      return { over: false, now: true };
     } catch (err: any) {
-      if (err?.code === 'resource_missing') return 'gone';
+      if (err?.code === 'resource_missing') return { over: true, now: false };
       logger.error(`Renewal not stopped for ${id}: ${err?.message || err}`);
       return null;
     }
   };
 
   for (const sub of fanSubs) {
-    const how = await stop(sub.providerSubscriptionId, sub.status);
+    const how = await stop(sub.providerSubscriptionId);
     if (!how) { done.failed++; continue; }
-    done.stopped++;
+    const news = how.now || !sub.cancelAtPeriodEnd; // not when an earlier check already said so
+    if (news) done.stopped++;
     await prisma.fanSubscription.update({
       where: { id: sub.id },
-      data: { cancelAtPeriodEnd: true, ...(how === 'gone' ? { status: 'CANCELED' as const, endsAt: new Date() } : {}) },
+      data: { cancelAtPeriodEnd: true, ...(how.over ? { status: 'CANCELED' as const, endsAt: new Date() } : {}) },
     });
     // The fan is told their own money news, and nothing about whose account it was.
-    if (sub.userId !== userId) {
+    if (news && sub.userId !== userId) {
       await createNotification({
         userId: sub.userId, type: 'membership_ending', title: 'One of your memberships is ending',
         body: "It won't renew, and your card won't be charged for it again.",
@@ -109,10 +118,12 @@ export async function stopRenewals(userId: string, creatorId?: string): Promise<
     }
   }
   if (plus) {
-    const how = await stop(plus.providerSubscriptionId, plus.status);
+    const how = await stop(plus.providerSubscriptionId);
     if (how) {
-      done.stopped++;
-      await prisma.subscription.update({ where: { id: plus.id }, data: { cancelAtPeriodEnd: true, ...(how === 'gone' ? { status: 'CANCELED' as const } : {}) } });
+      if (how.now || !plus.cancelAtPeriodEnd) done.stopped++;
+      // Gifted months are paid for by somebody else and outlive the card payment under them.
+      const ended = how.over && plus.source !== 'GIFT';
+      await prisma.subscription.update({ where: { id: plus.id }, data: { cancelAtPeriodEnd: true, ...(ended ? { status: 'CANCELED' as const } : {}) } });
       invalidatePlus(userId);
     } else done.failed++;
   }

@@ -16,7 +16,8 @@ Object.assign(process.env, {
 
 const out = vi.hoisted(() => ({
   emits: [] as { room: string; event: string; data: any }[], cut: [] as string[], suite: new Map<string, any>(),
-  emails: [] as string[], ending: [] as string[], canceled: [] as string[], stripeDown: false, checkouts: 0, removed: [] as string[], reads: 0,
+  emails: [] as string[], ending: [] as string[], canceled: [] as string[], stripeDown: false, checkouts: 0, listDown: false, removed: [] as string[], reads: 0,
+  /** How a subscription stands at Stripe when that is not simply paid. */ at: {} as Record<string, string>, stopped: new Set<string>(),
 }));
 vi.mock('../../server/src/index', () => ({
   io: {
@@ -36,13 +37,18 @@ vi.mock('../../server/src/services/streaming/livekit', async (real) => ({
 // The one question asked of the database about closed accounts.
 vi.mock('../../server/src/services/ageCheck', async (real) => {
   const actual = await real<typeof import('../../server/src/services/ageCheck')>();
-  return { ...actual, under18UserIds: async (...a: []) => { out.reads++; return actual.under18UserIds(...a); } };
+  return { ...actual, under18UserIds: async (...a: []) => { out.reads++; if (out.listDown) throw new Error('away'); return actual.under18UserIds(...a); } };
 });
 const { FakeStripe } = vi.hoisted(() => ({
   FakeStripe: class {
     subscriptions = {
-      update: async (id: string, d: any) => { if (out.stripeDown) throw new Error('away'); if (d.cancel_at_period_end) out.ending.push(id); return {}; },
-      cancel: async (id: string) => { if (out.stripeDown) throw new Error('away'); out.canceled.push(id); return {}; },
+      retrieve: async (id: string) => {
+        if (out.stripeDown) throw new Error('away');
+        if (out.at[id] === 'missing') throw Object.assign(new Error('No such subscription'), { code: 'resource_missing' });
+        return { id, status: out.at[id] ?? 'active', cancel_at_period_end: out.stopped.has(id) };
+      },
+      update: async (id: string, d: any) => { if (out.stripeDown) throw new Error('away'); if (d.cancel_at_period_end) { out.ending.push(id); out.stopped.add(id); } return {}; },
+      cancel: async (id: string) => { if (out.stripeDown) throw new Error('away'); out.canceled.push(id); out.at[id] = 'canceled'; return {}; },
     };
     checkout = { sessions: { create: async () => { out.checkouts++; return { id: 'cs', url: 'https://pay.test' }; } } };
     prices = { list: async () => ({ data: [] }) };
@@ -473,6 +479,7 @@ describe.skipIf(!isLocal)('closed accounts (database)', async () => {
       await prisma.user.update({ where: { id: c.userId }, data: { threadBalance: 340 } });
       const paid = await member(fan, c.id);
       const unpaid = await member(late, c.id, { status: 'PAST_DUE' });
+      out.at[unpaid] = 'past_due';
       await member(appleFan, c.id, { provider: 'APPLE_IAP' });
       const own = await member(c.userId, other.id);
       await member(otherFan, other.id);
@@ -537,6 +544,46 @@ describe.skipIf(!isLocal)('closed accounts (database)', async () => {
       const lateId = await member(lateFan, c.id);
       await sweepClosedAccounts();
       expect(out.ending).toEqual([id, lateId]);
+    });
+
+    it('gifted Plus months stay when the card membership under them ended long ago', async () => {
+      const until = new Date(Date.now() + 864e5 * 300);
+      for (const at of ['missing', 'canceled', 'active', 'past_due']) {
+        const c = await newCreator();
+        const id = `plus_${c.userId}`;
+        out.at[id] = at;
+        await prisma.subscription.create({ data: { userId: c.userId, tier: 'PLUS', status: 'ACTIVE', source: 'GIFT', cancelAtPeriodEnd: true, currentPeriodEnd: until, provider: 'STRIPE', providerSubscriptionId: id } as any });
+        await close(c.userId);
+        await sweepClosedAccounts();
+        expect(await prisma.subscription.findUniqueOrThrow({ where: { userId: c.userId } }), at).toMatchObject({ status: 'ACTIVE', currentPeriodEnd: until });
+        const [a] = await alerts(c.userId);
+        expect(a.body, at).not.toContain('could not be stopped');
+        expect(a.body.includes('1 card membership will not renew'), at).toBe(at === 'active' || at === 'past_due');
+        expect(out.ending.includes(id), at).toBe(at === 'active');
+        expect(out.canceled.includes(id), at).toBe(at === 'past_due');
+      }
+    });
+
+    it('a late payment that went through is not cut short, though our row still says unpaid', async () => {
+      const [c, fan] = [await newCreator(), await newUser()];
+      const id = await member(fan, c.id, { status: 'PAST_DUE' }); // Stripe already says active
+      await close(c.userId);
+      for (let i = 0; i < 2; i++) await sweepClosedAccounts();
+      expect(out.canceled).toEqual([]);
+      expect(out.ending).toEqual([id]);
+      expect(await prisma.fanSubscription.findFirstOrThrow({ where: { userId: fan } })).toMatchObject({ status: 'PAST_DUE', cancelAtPeriodEnd: true });
+      expect(await prisma.notification.count({ where: { userId: fan } })).toBe(1);
+    });
+
+    it('closes for good even when the list of closed accounts cannot be read just then', async () => {
+      const c = await newCreator();
+      await get(c.userId, '/age'); // a list from before is in memory
+      out.listDown = true;
+      await close(c.userId);
+      out.listDown = false;
+      expect(out.emits).toContainEqual({ room: `user:${c.userId}`, event: 'account:closed', data: {} });
+      expect(out.cut).toContain(`user:${c.userId}`);
+      await vi.waitFor(async () => expect(await alerts(c.userId)).not.toHaveLength(0));
     });
 
     it('someone who answered before accounts closed is settled too, without answering again', async () => {

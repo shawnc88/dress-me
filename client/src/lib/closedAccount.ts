@@ -6,8 +6,15 @@
 export const ACCOUNT_CLOSED = 'bwm:account-closed';
 const PASS = 'bwm:closed-pass';
 
-/** `pass` opens nothing any more, except deleting the account. Kept for this tab only. */
-export function accountIsClosed(pass = localStorage.getItem('token')) {
+/**
+ * `pass` is the sign-in that was refused. It opens nothing any more, except
+ * deleting the account. Kept for this tab only. A late answer about somebody who
+ * was signed in here before says nothing about the person who is now, unless
+ * they have `justLoggedIn` to the closed account.
+ */
+export function accountIsClosed(pass: string | null, justLoggedIn = false) {
+  const now = localStorage.getItem('token');
+  if (!justLoggedIn && now && now !== pass) return;
   try { if (pass) sessionStorage.setItem(PASS, pass); } catch {}
   window.dispatchEvent(new Event(ACCOUNT_CLOSED));
 }

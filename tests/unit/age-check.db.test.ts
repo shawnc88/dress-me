@@ -710,9 +710,9 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       expect((await claimPlusGrant(grant.claimCode, fan)).plus).toBe(true);
     });
 
-    it('a payment page opened before the answer and paid after it is refunded, once', async () => {
+    it('a payment page opened before the account closed and paid after: nothing is delivered or refunded, and an owner is told once', async () => {
       const c = await room(false);
-      const [buyer, fan] = [await newUser(), await newUser()];
+      const [buyer, fan, owner] = [await newUser(), await newUser(), await newUser('ADMIN')];
       const event = (kind: string, id: string) => ({
         type: 'checkout.session.completed',
         data: { object: { id, mode: 'payment', payment_status: 'paid', payment_intent: `pi_${id}`, amount_total: 500, metadata: { kind, granterId: buyer, creatorId: c.id, tierName: 'VIP', months: '1', recipientUserId: kind === 'plus_gift' ? c.userId : fan } } },
@@ -723,12 +723,30 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       const [before] = await prisma.creatorEarning.findMany({ where: { creatorId: c.id } });
       await give(c.userId, TEEN);
       for (const [kind, id] of [['seat_gift', `cs_seat_${c.id}`], ['plus_gift', `cs_plus_${c.id}`]]) expect(await handleGiftStripeEvent(event(kind, id), stripe)).toBe(true);
-      await handleGiftStripeEvent(event('seat_gift', early), stripe); // Stripe repeats itself
-      expect(out.refunds).toEqual([`pi_cs_seat_${c.id}`, `pi_cs_plus_${c.id}`]);
+      for (const id of [early, `cs_seat_${c.id}`]) await handleGiftStripeEvent(event('seat_gift', id), stripe); // Stripe repeats itself
+      expect(out.refunds).toEqual([]);
+      const held = await prisma.notification.findMany({ where: { userId: owner, type: 'owner_gift_held' }, orderBy: { createdAt: 'asc' } });
+      expect(held).toHaveLength(2);
+      expect(held[0].body).toContain(`@${buyer} paid $5.00`);
+      expect(held[0].body).toContain(`cs_seat_${c.id}`);
+      expect(await prisma.plusGrant.count({ where: { recipientUserId: c.userId } })).toBe(0);
       expect(await prisma.creatorEarning.findMany({ where: { creatorId: c.id } })).toEqual([before]);
-      const told = await prisma.notification.findMany({ where: { userId: buyer, title: 'Your gift was refunded' } });
+      const told = await prisma.notification.findMany({ where: { userId: buyer, title: "Your gift wasn't delivered" } });
       expect(told).toHaveLength(2);
       neutral({ text: told[0].body });
+    });
+
+    it('for staff, whose accounts never close, a gift paid after the answer still goes back, once', async () => {
+      const c = await room(false);
+      const [buyer, fan] = [await newUser(), await newUser()];
+      await prisma.user.update({ where: { id: c.userId }, data: { role: 'ADMIN' } });
+      await prisma.ageCheck.upsert({ where: { userId: c.userId }, create: { userId: c.userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) }, update: { birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+      const event = (kind: string, id: string) => ({
+        type: 'checkout.session.completed',
+        data: { object: { id, mode: 'payment', payment_status: 'paid', payment_intent: `pi_${id}`, amount_total: 500, metadata: { kind, granterId: buyer, creatorId: c.id, tierName: 'VIP', months: '1', recipientUserId: fan } } },
+      }) as any;
+      expect(await handleGiftStripeEvent(event('seat_gift', `cs_staff_${c.id}`), new FakeStripe() as any)).toBe(true);
+      expect(out.refunds).toEqual([`pi_cs_staff_${c.id}`]);
       await expect(handleGiftStripeEvent(event('seat_gift', `cs_none_${c.id}`), null)).rejects.toThrow(/refund it in Stripe/);
     });
   });
