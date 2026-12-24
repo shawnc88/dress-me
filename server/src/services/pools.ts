@@ -10,6 +10,7 @@ import { getViewerFlair } from './viewerFlair';
 import { notifyGiftReceived } from './notifications';
 import { getBlockedUserIds } from '../utils/moderation';
 import { mayGetGifts } from './ageCheck';
+import { accountClosed, closedAsDeleted, closedCreatorIds, isClosedNow } from './closedAccounts';
 
 // ─── "Send as club" — the gift pool ──────────────────────────────────────
 //
@@ -120,7 +121,8 @@ async function serialize(poolId: string): Promise<SerializedPool | null> {
       select: { user: { select: { displayName: true, username: true } } },
     }),
   ]);
-  const userMap = new Map(users.map((u) => [u.id, u]));
+  const shown = await closedAsDeleted();
+  const userMap = new Map(users.map((u) => [u.id, shown(u)]));
   const row = (userId: string, threads: number): PoolContributor => {
     const u = userMap.get(userId);
     return {
@@ -280,7 +282,7 @@ async function startPool(input: OpenPoolInput): Promise<SerializedPool> {
     where: { id: input.streamId },
     select: { id: true, status: true, creatorId: true },
   });
-  if (!stream || stream.status !== 'LIVE') {
+  if (!stream || stream.status !== 'LIVE' || (await closedCreatorIds()).has(stream.creatorId)) {
     throw new PoolError(400, 'Stream not found or not live', 'STREAM_NOT_LIVE');
   }
 
@@ -442,6 +444,7 @@ async function takeChip(poolId: string, userId: string, threads: number, attempt
   const { contributed, raised, balance } = await serializable(
     async (tx) => {
       if (!(await mayGetGifts(creator.userId, tx))) throw notReady();
+      if (await isClosedNow(userId, tx)) throw accountClosed();
       const fresh = await tx.giftPool.findUnique({
         where: { id: poolId },
         select: { status: true, raised: true, target: true, expiresAt: true },
@@ -839,9 +842,9 @@ export async function getActivePool(streamId: string): Promise<SerializedPool | 
   const pool = await prisma.giftPool.findFirst({
     where: { streamId, status: 'OPEN', expiresAt: { gt: new Date() } },
     orderBy: { createdAt: 'desc' },
-    select: { id: true },
+    select: { id: true, creatorId: true },
   });
-  if (!pool) return null;
+  if (!pool || (await closedCreatorIds()).has(pool.creatorId)) return null;
   return serialize(pool.id);
 }
 

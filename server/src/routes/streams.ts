@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { bookOnce } from '../middleware/bookOnce';
 import { createMuxLiveStream, getMuxStreamStatus, isMuxConfigured, MUX_RTMP_URL, type LatencyMode } from '../services/streaming/mux';
@@ -20,6 +21,7 @@ import { heartsOnStreams } from '../services/hearts';
 import { assertNotBlocked, canWatchStream, playbackFor, shownRecordings, showsShownTo, statusShownTo } from '../services/streamAccess';
 
 export const streamRouter = Router();
+hideClosed(streamRouter, { id: 'stream' });
 
 const createStreamSchema = z.object({
   title: z.string().min(1).max(100),

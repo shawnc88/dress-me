@@ -2,10 +2,12 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { assertMayBeOnAir } from '../services/ageCheck';
+import { isClosed } from '../services/closedAccounts';
 import { generateGuestToken, isLivekitConfigured, layoutPageOn, showsGuests } from '../services/streaming/livekit';
 import {
   buildCandidateList,
@@ -18,6 +20,7 @@ import {
 } from '../services/suite/guests';
 
 export const suiteRouter = Router();
+hideClosed(suiteRouter, { streamId: 'stream' });
 
 /**
  * Verify the authenticated user owns the stream's creator profile.
@@ -219,7 +222,7 @@ suiteRouter.post(
         where: { username },
         select: { id: true, displayName: true, username: true },
       });
-      if (!user) throw new AppError(404, 'User not found');
+      if (!user || (await isClosed(user.id))) throw new AppError(404, 'User not found');
 
       const [invite] = await inviteGuests(req.params.streamId, [user.id]);
 

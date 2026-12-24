@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { createMuxUpload, getMuxUploadStatus, getMuxAssetPlaybackId, isMuxConfigured } from '../services/streaming/mux';
 import { logger } from '../utils/logger';
@@ -10,6 +11,7 @@ import { withReelHearts } from '../services/hearts';
 import { getBlockedCreatorIds, getBlockedUserIds, getHiddenCreatorIds } from '../utils/moderation';
 
 export const reelRouter = Router();
+hideClosed(reelRouter, { id: 'reel' });
 
 // Resolve a reel's owning user id (reel.creatorId is a CreatorProfile id).
 async function reelOwnerUserId(reelId: string): Promise<string | null> {
@@ -176,7 +178,7 @@ reelRouter.get('/:id', optionalAuth, async (req: Request, res: Response, next: N
   try {
     const reel = await prisma.reel.findUnique({ where: { id: req.params.id } });
     if (!reel) throw new AppError(404, 'Reel not found');
-    if ((await getBlockedCreatorIds(req.user?.userId)).has(reel.creatorId)) throw new AppError(404, 'Reel not found');
+    if (req.user?.role !== 'ADMIN' && (await getBlockedCreatorIds(req.user?.userId)).has(reel.creatorId)) throw new AppError(404, 'Reel not found');
 
     const creatorProfile = await prisma.creatorProfile.findUnique({
       where: { id: reel.creatorId },

@@ -4,12 +4,14 @@ import type { Call } from '@prisma/client';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { createNotification } from '../services/notifications';
 import { sendDirectMessage } from '../services/directMessages';
 import { OFFICIAL_USERNAME } from '../services/welcome';
 import { ageStatuses } from '../services/ageCheck';
+import { isClosed } from '../services/closedAccounts';
 import {
   isLivekitConfigured,
   createCallRoom,
@@ -29,6 +31,7 @@ import {
  * the two people's message thread.
  */
 export const callRouter = Router();
+hideClosed(callRouter, { userId: 'user' });
 
 const RING_SECONDS = 40;
 const PERSON = { id: true, username: true, displayName: true, avatarUrl: true } as const;
@@ -67,7 +70,7 @@ async function whyNotAllowed(callerId: string, calleeId: string): Promise<string
     where: { id: calleeId },
     select: { id: true, username: true, allowCalls: true, creatorProfile: { select: { id: true } } },
   });
-  if (!callee || callee.username.startsWith('deleted_')) return 'This account is no longer available.';
+  if (!callee || callee.username.startsWith('deleted_') || (await isClosed(calleeId))) return 'This account is no longer available.';
   if (callee.username === OFFICIAL_USERNAME) return "The Be With Me team account doesn't take calls.";
 
   const block = await prisma.userBlock.findFirst({
@@ -157,6 +160,16 @@ export async function stopVideoCalls(userId: string): Promise<void> {
   }
 }
 
+/** Their account has just been closed: any call ends at once, and the other person hears only that it ended. */
+export async function endCallsOf(userId: string): Promise<void> {
+  for (let look = 0; look < 2; look++) { // twice, for the reason above
+    const open = await prisma.call.findMany({
+      where: { status: { in: ['RINGING', 'ACTIVE'] }, OR: [{ callerId: userId }, { calleeId: userId }] },
+    });
+    for (const call of open) await endForNoVideo(call, userId, true);
+  }
+}
+
 /**
  * Close out a call, tell both phones, and leave the line in their thread.
  * `noVideoFor` = it ends because this person may not be on video.
@@ -206,7 +219,7 @@ async function finishCall(callId: string, reason: EndReason, noVideoFor?: { user
       notify: false,
     });
     // A ring nobody answered is worth a lock-screen line; a finished call is not.
-    if (!answered && reason !== 'declined') {
+    if (!answered && reason !== 'declined' && !(await isClosed(call.callerId))) {
       const caller = await prisma.user.findUnique({ where: { id: call.callerId }, select: { displayName: true, username: true } });
       await createNotification({
         userId: call.calleeId,

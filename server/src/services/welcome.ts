@@ -1,6 +1,7 @@
 import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { sendDirectMessage } from './directMessages';
+import { HOUSE_USERNAME, isClosed } from './closedAccounts';
 
 /**
  * The first message every new account gets, sent from the house account
@@ -9,7 +10,7 @@ import { sendDirectMessage } from './directMessages';
  * gets the creator message then. Each is sent once per person.
  */
 
-export const OFFICIAL_USERNAME = 'bewithme';
+export const OFFICIAL_USERNAME = HOUSE_USERNAME;
 const SIGNUP_DELAY_MS = 3 * 60 * 1000;
 const SWEEP_WINDOW_DAYS = 30;
 
@@ -63,8 +64,8 @@ export async function ensureWelcome(userId: string): Promise<'sent' | 'skipped'>
       }),
     ]);
     if (!official || !user || user.id === official.id) return 'skipped';
-    // Deleted accounts and our own test and house accounts get nothing.
-    if (user.username.startsWith('deleted_')) return 'skipped';
+    // Deleted and closed accounts and our own test and house accounts get nothing.
+    if (user.username.startsWith('deleted_') || (await isClosed(user.id))) return 'skipped';
     if (/@(example\.com|bewithme\.live)$/i.test(user.email)) return 'skipped';
 
     const isCreator = user.role === 'CREATOR' && !!user.creatorProfile;

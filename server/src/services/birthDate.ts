@@ -3,12 +3,13 @@ import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { ADULT_AGE, ageOn, isLikelySlip, isPossibleBirthDate, isTimeZone, todayIn, type CalendarDate } from '../utils/age';
 import { SUPPORT_EMAIL, ageStatus, ageStatuses, type AgeStatus } from './ageCheck';
-import { alertOwners } from './ownerAlerts';
+import { closedAccounts, closedAccountsChanged, isStaff } from './closedAccounts';
+import { settleClosed, signOutEverywhere } from './closeAccount';
 import { endShow, stopOutput } from './endShow';
 import { createNotification } from './notifications';
 import { rollRecurringShow } from './recurrence';
 import { removeGuest } from './suite/guests';
-import { stopVideoCalls } from '../routes/calls';
+import { endCallsOf, stopVideoCalls } from '../routes/calls';
 import { enableMuxStream, isMuxConfigured } from './streaming/mux';
 
 // Saving and correcting a birth date, and what follows from it. The date is
@@ -42,53 +43,67 @@ export function birthDateForSignUp(date: CalendarDate, zone?: string, sure = fal
 /** Prisma quotes the values it was given in some errors, so none of them get out. */
 const notSaved = () => new AppError(503, "That didn't save. Try again in a moment.");
 
-/** Someone's own answer. The first one counts; answering again changes nothing. */
-export async function giveBirthDate(userId: string, date: CalendarDate, zone?: string, sure = false): Promise<AgeStatus> {
+/** Owners and the team's own account reopen other people's, so a slip must not lock them out of their own. */
+const refuseStaff = () => new AppError(400, 'This account helps run Be With Me, so it can\'t have a birthday under 18. Check the year.')
+  .withCode('BIRTH_DATE_INVALID');
+
+/**
+ * Someone's own answer. The first one counts; answering again changes nothing.
+ * Under 18 closes the account, so that is saved only with `closes`: they were
+ * told so and said yes. An older app can't tell them. It never sends `closes`,
+ * goes back to its form, and shows the words below as they are.
+ */
+export async function giveBirthDate(userId: string, date: CalendarDate, zone?: string, sure = false, closes = false): Promise<AgeStatus> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { username: true, displayName: true, deletedAt: true },
+    select: { username: true, role: true, deletedAt: true },
   });
   if (!user || user.deletedAt) throw new AppError(404, 'Account not found');
 
   const before = await ageStatus(userId);
   if (before !== 'not_given') return before;
 
-  const { row } = checkedAnswer(date, zone, sure);
+  const { age, row } = checkedAnswer(date, zone, sure);
+  if (age < ADULT_AGE) {
+    if (isStaff(user)) throw refuseStaff();
+    if (!closes) {
+      throw new AppError(400, 'Be With Me is for people 18 and over. Wrong date? Fix it here. If it is right, close the app, open it again and answer there.')
+        .withCode('BIRTH_DATE_INVALID', { closes: true });
+    }
+  }
   const { count } = await prisma.ageCheck
     .createMany({ data: [{ userId, ...row }], skipDuplicates: true })
     .catch(() => { throw notSaved(); });
   const status = await ageStatus(userId);
   if (!count) return status; // two taps at once: the other one was first
 
-  await apply(userId, status);
-  if (status === 'under_18') {
-    void alertOwners({
-      type: 'owner_age',
-      title: `${user.displayName} says they are under 18`,
-      body: `@${user.username} can't go live or get gifts. The rest of their account works as before. If it was a mistake, you can correct it under Users.`,
-      path: `/admin/users?search=${encodeURIComponent(user.username)}`,
-      action: 'Open Users',
-      aboutUserId: userId,
-    });
-  }
+  await apply(userId, status, isStaff(user));
   return status;
 }
 
-/** An owner puts a wrong date right. */
-export async function correctBirthDate(userId: string, date: CalendarDate, ownerId: string): Promise<AgeStatus> {
+/** An owner puts a wrong date right. One that closes the account needs `closes`: the form warned them. */
+export async function correctBirthDate(userId: string, date: CalendarDate, ownerId: string, closes = false): Promise<AgeStatus> {
   const [user, row] = await Promise.all([
-    prisma.user.findUnique({ where: { id: userId }, select: { deletedAt: true } }),
+    prisma.user.findUnique({ where: { id: userId }, select: { username: true, role: true, deletedAt: true } }),
     prisma.ageCheck.findUnique({ where: { userId }, select: { timeZone: true, createdAt: true } }),
   ]);
   if (!user || user.deletedAt) throw new AppError(404, 'User not found');
   const before = await ageStatus(userId);
-  const data = { birthDate: checked(date, row?.timeZone ?? null), correctedById: ownerId, correctedAt: new Date() };
+  const birthDate = checked(date, row?.timeZone ?? null);
+  if (ageOn(date, todayIn(row?.timeZone)) < ADULT_AGE) {
+    if (isStaff(user)) throw refuseStaff();
+    if (!closes && before !== 'under_18') {
+      throw new AppError(400, 'That date makes them under 18, so saving it closes their account. Reload this page to confirm it.')
+        .withCode('BIRTH_DATE_INVALID', { closes: true });
+    }
+  }
+  const data = { birthDate, correctedById: ownerId, correctedAt: new Date() };
   await prisma.ageCheck
     .upsert({ where: { userId }, create: { userId, ...data }, update: data })
     .catch(() => { throw notSaved(); });
   const status = await ageStatus(userId);
   logger.info(`Birth date of ${userId} corrected by owner ${ownerId}`);
-  await apply(userId, status);
+  await apply(userId, status, isStaff(user));
   if (row && before === 'under_18' && status === 'adult') await rollSkippedShows(userId, row.createdAt);
   return status;
 }
@@ -103,16 +118,48 @@ async function rollSkippedShows(userId: string, since: Date): Promise<void> {
   for (const { id } of ended) await rollRecurringShow(id); // one at a time: it skips a show that already has a next date
 }
 
-async function apply(userId: string, status: AgeStatus): Promise<void> {
+async function apply(userId: string, status: AgeStatus, staff: boolean): Promise<void> {
+  closedAccountsChanged();
   // The answer is saved; what follows must not turn it into an error.
+  // Not asked of the list in memory: that can be an old one while the database is away.
+  const closed = status === 'under_18' && !staff;
   const work = status === 'adult'
     ? [openShows(userId)]
-    : [takeOffAir(userId), stopVideoCalls(userId)];
+    : closed
+      ? [takeOffAir(userId), endCallsOf(userId), signOutEverywhere(userId)]
+      : [takeOffAir(userId), stopVideoCalls(userId)];
   // An old "add your birth date" notice must not ask someone who has answered.
   const notices = prisma.notification.deleteMany({ where: { userId, type: 'age_needed' } });
   // Each on its own: one that fails must not hide or cut short another.
   for (const done of await Promise.allSettled([...work, notices])) {
     if (done.status === 'rejected') logger.error(`After age check of ${userId}: ${done.reason?.message || done.reason}`);
+  }
+  // Stripe is asked once per membership, which can take a while: they don't wait for it.
+  if (closed) void settleOne(userId);
+}
+
+const settling = new Set<string>();
+
+async function settleOne(userId: string): Promise<void> {
+  if (settling.has(userId)) return;
+  settling.add(userId);
+  await settleClosed(userId)
+    .catch((err) => logger.error(`Closed account ${userId} not settled, tried again within the hour: ${err?.message || err}`))
+    .finally(() => settling.delete(userId));
+}
+
+/**
+ * Shortly after a start and every hour: everything that follows from a closed
+ * account, for whatever was missed. A restart in the middle, Stripe being away,
+ * a payment that came in late, or an answer from before accounts were closed.
+ */
+export async function sweepClosedAccounts(): Promise<void> {
+  for (const userId of (await closedAccounts()).userIds) {
+    const work = [takeOffAir(userId), endCallsOf(userId), signOutEverywhere(userId)];
+    for (const done of await Promise.allSettled(work)) {
+      if (done.status === 'rejected') logger.error(`Closed account ${userId}: ${done.reason?.message || done.reason}`);
+    }
+    await settleOne(userId);
   }
 }
 

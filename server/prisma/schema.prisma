@@ -1676,3 +1676,33 @@ model HelperSpend {
   microUsd Int    @default(0)
   calls    Int    @default(0)
 }
+
+// Whether a creator has proved who they are, asked once before they are paid.
+// Stripe does the check. Only its result is here: never a name, a date, an
+// address, a document number or a picture. Empty while the check is switched
+// off. Read it only through services/payoutIdCheck.ts.
+model PayoutIdCheck {
+  creatorId    String    @id // CreatorProfile.id
+  state        String    @default("new") // new | requires_input | processing | canceled | verified | refused (too young)
+  reason       String? // Stripe's code for what went wrong
+  sessionId    String?   @unique
+  sessionNo    Int       @default(0) // names the next session, so two taps can't make two
+  attempts     Int       @default(0)
+  attemptOpen  Boolean   @default(false) // the last attempt was handed out and has no result yet
+  reportId     String? // the last result counted, so none counts twice
+  month        String? // 2026-12: the last month this person was counted in PayoutIdMonth
+  ageRead      Boolean   @default(false) // we compared the ID's age with 18 ourselves
+  approvedById String? // the owner who marked them checked by hand
+  approvedAt   DateTime?
+  checkedAt    DateTime? // when it was verified or refused
+  ownersToldAt DateTime? // the owners were alerted about a refusal
+  version      Int       @default(0) // goes up with every change, so an old answer never replaces a newer one
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @default(now()) @updatedAt
+}
+
+// How many people were sent to the ID check in a month (UTC).
+model PayoutIdMonth {
+  month  String @id // 2026-12
+  people Int    @default(0)
+}

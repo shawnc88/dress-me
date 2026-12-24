@@ -1,8 +1,9 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import Stripe from 'stripe';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { authenticate, authenticateEvenClosed } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
@@ -37,6 +38,8 @@ import { getViewerFlair } from '../services/viewerFlair';
 import { sendModerationAlert } from '../services/email';
 import { OFFLIVE_HOLD_DAYS, isPlus, scoreMultiplierFor } from '../services/plus';
 import { mayGetGifts } from '../services/ageCheck';
+import { accountClosed, closedAsDeleted, closedCreatorIds, isClosedNow } from '../services/closedAccounts';
+import { assertIdChecked, idCheckView, payoutIdCheckOn, refreshIdCheck, startIdCheck } from '../services/payoutIdCheck';
 // The iOS gift rail is a CONSUMABLE verified through the coin path below.
 import {
   APPLE_PLUS_GIFT_PRODUCT,
@@ -214,7 +217,8 @@ const APPLE_THREAD_PRODUCTS: Record<string, number> = {
 };
 
 // POST /api/threads/apple-iap — Credit threads from Apple IAP consumable purchase
-threadRouter.post('/apple-iap', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+// Works for a closed account too: Apple has already been paid, and the balance is kept for when it opens again.
+threadRouter.post('/apple-iap', authenticateEvenClosed, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { signedTransaction } = z.object({
       signedTransaction: z.string(),
@@ -410,7 +414,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
         select: { id: true, creatorId: true, status: true },
       });
       // Live path unchanged — same guard, same message.
-      if (!found || (surface === 'live' && found.status !== 'LIVE')) {
+      if (!found || (await closedCreatorIds()).has(found.creatorId) || (surface === 'live' && found.status !== 'LIVE')) {
         throw new AppError(400, 'Stream not found or not live');
       }
       stream = found;
@@ -475,6 +479,7 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
       // The same attempt may have gone through since the check above.
       if (attemptId && (await giftForAttempt(tx, senderId, attemptId, want))) return null;
       if (!(await mayGetGifts(creator.userId, tx))) throw notReady(); // answered since the check above
+      if (await isClosedNow(senderId, tx)) throw accountClosed();
       if (testCoins) await lockKey(tx, buyerLock(senderId));
       const user = await tx.user.findUnique({
         where: { id: senderId },
@@ -657,6 +662,8 @@ threadRouter.get('/away', authenticate, async (req: Request, res: Response, next
       },
     });
 
+    const shown = await closedAsDeleted();
+
     // Reel captions give the "REEL · <caption>" context line.
     const reelIds = [...new Set(gifts.filter(g => g.surface === 'reel' && g.postId).map(g => g.postId!))];
     const reels = reelIds.length
@@ -683,7 +690,7 @@ threadRouter.get('/away', authenticate, async (req: Request, res: Response, next
             : g.surface.toUpperCase();
         return {
           id: g.id,
-          sender: g.sender,
+          sender: shown(g.sender),
           giftType: g.giftType,
           threads: g.threads,
           quantity: g.quantity,
@@ -717,8 +724,9 @@ threadRouter.get('/received', authenticate, async (req: Request, res: Response, 
     ]);
     // A club gift is one gift, however many people paid for it.
     const seen = new Set<string>();
+    const shown = await closedAsDeleted();
     const items = gifts.filter((g) => !g.poolId || (!seen.has(g.poolId) && !!seen.add(g.poolId))).slice(0, 60)
-      .map(({ poolId, ...g }) => (poolId ? { ...g, id: poolId, quantity: 1, sender: null, club: true } : { ...g, club: false }));
+      .map(({ poolId, ...g }) => (poolId ? { ...g, id: poolId, quantity: 1, sender: null, club: true } : { ...g, sender: shown(g.sender), club: false }));
     res.set('Cache-Control', 'private, no-store').json({ items, total: counts.get(streamId)?.count ?? 0 });
   } catch (err) {
     next(err);
@@ -779,38 +787,46 @@ const payoutRequestSchema = z.object({
   handle: z.string().trim().min(3).max(200),
 });
 
+/** The creator and what they can take out now, or the reason nothing can be paid. */
+async function readyForPayout(tx: Tx, userId: string) {
+  const creator = await tx.creatorProfile.findUnique({
+    where: { userId },
+    include: { user: { select: { username: true } } },
+  });
+  // A token can outlive its account.
+  if (!creator || creator.user?.username.startsWith('deleted_')) throw new AppError(403, 'Creator profile required');
+  if (await isClosedNow(userId, tx)) throw accountClosed();
+
+  const pending = await tx.payoutRequest.findFirst({
+    where: { creatorId: creator.id, status: 'PENDING' },
+  });
+  if (pending) throw new AppError(409, 'You already have a payout on the way — it will be paid in the next batch.');
+
+  // Gifts hold for LIVE_HOLD_DAYS / OFFLIVE_HOLD_DAYS before they leave the
+  // building (anti-laundering). Held Threads stay on the balance and are
+  // simply not withdrawable yet.
+  const { heldThreads, nextClearAt } = await heldThreadsFor(creator.id, tx as any);
+  const withdrawableThreads = Math.max(0, creator.threadBalance - heldThreads);
+  const payoutUsd = withdrawableThreads / CREATOR_PAYOUT_RATE;
+  if (payoutUsd < 10) {
+    if (heldThreads > 0) {
+      throw new AppError(
+        400,
+        `$${payoutUsd.toFixed(2)} is ready. ${heldThreads} Threads are still clearing.`,
+      ).withCode('HELD', { heldThreads, nextClearAt, withdrawableThreads });
+    }
+    throw new AppError(400, `Minimum payout is $10.00. Your balance is $${payoutUsd.toFixed(2)}`);
+  }
+  return { creator, withdrawableThreads, payoutUsd };
+}
+
 threadRouter.post('/request-payout', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { method, handle } = payoutRequestSchema.parse(req.body ?? {});
 
     const result = await serializable(async (tx) => {
-      const creator = await tx.creatorProfile.findUnique({
-        where: { userId: req.user!.userId },
-        include: { user: { select: { username: true } } },
-      });
-      // A token can outlive its account.
-      if (!creator || creator.user?.username.startsWith('deleted_')) throw new AppError(403, 'Creator profile required');
-
-      const pending = await tx.payoutRequest.findFirst({
-        where: { creatorId: creator.id, status: 'PENDING' },
-      });
-      if (pending) throw new AppError(409, 'You already have a payout on the way — it will be paid in the next batch.');
-
-      // Gifts hold for LIVE_HOLD_DAYS / OFFLIVE_HOLD_DAYS before they leave the
-      // building (anti-laundering). Held Threads stay on the balance and are
-      // simply not withdrawable yet.
-      const { heldThreads, nextClearAt } = await heldThreadsFor(creator.id, tx as any);
-      const withdrawableThreads = Math.max(0, creator.threadBalance - heldThreads);
-      const payoutUsd = withdrawableThreads / CREATOR_PAYOUT_RATE;
-      if (payoutUsd < 10) {
-        if (heldThreads > 0) {
-          throw new AppError(
-            400,
-            `$${payoutUsd.toFixed(2)} is ready. ${heldThreads} Threads are still clearing.`,
-          ).withCode('HELD', { heldThreads, nextClearAt, withdrawableThreads });
-        }
-        throw new AppError(400, `Minimum payout is $10.00. Your balance is $${payoutUsd.toFixed(2)}`);
-      }
+      const { creator, withdrawableThreads, payoutUsd } = await readyForPayout(tx, req.user!.userId);
+      if (payoutIdCheckOn()) await assertIdChecked(creator.id, tx);
 
       const threadsToDeduct = withdrawableThreads;
       const amountCents = Math.round(payoutUsd * 100);
@@ -854,6 +870,43 @@ threadRouter.post('/request-payout', authenticate, async (req: Request, res: Res
   }
 });
 
+// GET /api/threads/payout-check — whether creators are asked for ID, for the Privacy page.
+threadRouter.get('/payout-check', (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store').json({ on: payoutIdCheckOn() });
+});
+
+// Each of these asks Stripe, on the same account that takes card payments. The page asks every 8 seconds at most.
+const idCheckLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req as Request).user!.userId,
+  message: { error: { message: 'That was a lot at once. Try again in a minute.' } },
+});
+
+// POST /api/threads/payout-check/start — a fresh link to Stripe's check, only when a payout could go out now.
+threadRouter.post('/payout-check/start', authenticate, idCheckLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (!payoutIdCheckOn()) throw new AppError(409, 'You don\'t need an ID check right now. Ask for your payout again.').withCode('ID_CHECK_OFF');
+    const { creator } = await readyForPayout(prisma, req.user!.userId);
+    res.set('Cache-Control', 'no-store').json(await startIdCheck(creator.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/threads/payout-check/refresh — ask Stripe how the check went, in case its message never came.
+threadRouter.post('/payout-check/refresh', authenticate, idCheckLimiter, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const creator = await prisma.creatorProfile.findUnique({ where: { userId: req.user!.userId }, select: { id: true } });
+    if (!creator) throw new AppError(403, 'Creator profile required');
+    res.set('Cache-Control', 'no-store').json({ idCheck: payoutIdCheckOn() ? await refreshIdCheck(creator.id) : null });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/threads/payouts — the caller's payout history + saved method
 threadRouter.get('/payouts', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -888,6 +941,8 @@ threadRouter.get('/payouts', authenticate, async (req: Request, res: Response, n
       holdDays: Math.max(env.LIVE_HOLD_DAYS, OFFLIVE_HOLD_DAYS),
       withdrawable: Math.max(0, creator.threadBalance - held.heldThreads),
       payoutRate: CREATOR_PAYOUT_RATE,
+      // Only while the check is on. An older app leaves it out.
+      ...(payoutIdCheckOn() ? { idCheck: await idCheckView(creator.id) } : {}),
     });
   } catch (err) {
     next(err);

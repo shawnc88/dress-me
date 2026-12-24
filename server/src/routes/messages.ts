@@ -4,6 +4,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { sendDirectMessage } from '../services/directMessages';
+import { isThere } from '../services/closedAccounts';
 import { getBlockedUserIds } from '../utils/moderation';
 
 export const messageRouter = Router();
@@ -54,6 +55,9 @@ messageRouter.get('/:conversationId', authenticate, async (req: Request, res: Re
       throw new AppError(404, 'Conversation not found');
     }
 
+    const otherUserId = conv.user1Id === userId ? conv.user2Id : conv.user1Id;
+    if (!(await isThere(req.user, otherUserId))) throw new AppError(404, 'Conversation not found');
+
     // The newest 100, handed over oldest first.
     const messages = (await prisma.directMessage.findMany({
       where: { conversationId: req.params.conversationId },
@@ -65,7 +69,6 @@ messageRouter.get('/:conversationId', authenticate, async (req: Request, res: Re
     // The other participant, from the conversation row itself — the client
     // must not have to infer the recipient from the message list (a thread
     // where every message is mine made send silently impossible).
-    const otherUserId = conv.user1Id === userId ? conv.user2Id : conv.user1Id;
     const otherUser = await prisma.user.findUnique({
       where: { id: otherUserId },
       select: {
@@ -98,7 +101,7 @@ messageRouter.post('/open', authenticate, async (req: Request, res: Response, ne
     if (userId === recipientId) throw new AppError(400, 'Cannot message yourself');
 
     const recipient = await prisma.user.findUnique({ where: { id: recipientId }, select: { id: true } });
-    if (!recipient) throw new AppError(404, 'Recipient not found');
+    if (!recipient || !(await isThere(req.user, recipientId))) throw new AppError(404, 'Recipient not found');
 
     const [id1, id2] = [userId, recipientId].sort();
     const conv = await prisma.conversation.upsert({
@@ -125,7 +128,7 @@ messageRouter.post('/send', authenticate, async (req: Request, res: Response, ne
 
     // Ensure recipient exists (avoid orphaned conversations pointing to deleted users)
     const recipient = await prisma.user.findUnique({ where: { id: recipientId }, select: { id: true } });
-    if (!recipient) throw new AppError(404, 'Recipient not found');
+    if (!recipient || !(await isThere(req.user, recipientId))) throw new AppError(404, 'Recipient not found');
 
     if ((await getBlockedUserIds(userId)).has(recipientId)) throw new AppError(403, "You can't message this person");
 

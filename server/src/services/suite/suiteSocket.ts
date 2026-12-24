@@ -1,9 +1,7 @@
 import { Server as SocketServer } from 'socket.io';
-import jwt from 'jsonwebtoken';
-import { env } from '../../config/env';
 import { prisma } from '../../utils/prisma';
 import { logger } from '../../utils/logger';
-import { AuthPayload } from '../../middleware/auth';
+import { readToken, signInState } from '../../middleware/auth';
 import { moderateContent } from '../ai/moderation';
 
 interface SuiteUser {
@@ -44,7 +42,8 @@ export function setupSuiteSocket(io: SocketServer) {
     if (!token) return next(new Error('Authentication required'));
 
     try {
-      const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] }) as AuthPayload;
+      const payload = readToken(token);
+      if (!payload || (await signInState(payload.userId)) !== 'open') return next(new Error('Invalid or expired token'));
       const user = await prisma.user.findUnique({
         where: { id: payload.userId },
         select: { id: true, displayName: true, avatarUrl: true, role: true },

@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { isPlus } from '../services/plus';
@@ -14,6 +15,7 @@ import {
 } from '../services/pins';
 
 export const pinRouter = Router();
+hideClosed(pinRouter, { id: 'stream' });
 
 // ─── Chat pin — mounted at /api/streams (after streamRouter) ─────────────
 // `/:id/pin` cannot collide with streamRouter's `/:id`, so this rides the

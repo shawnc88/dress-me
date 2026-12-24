@@ -4,6 +4,7 @@ import { prisma } from '../utils/prisma';
 import { logger } from '../utils/logger';
 import { env } from '../config/env';
 import { sendApnsToUser } from './apns';
+import { closedUserIds, isClosed } from './closedAccounts';
 
 const VAPID_PUBLIC_KEY = env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = env.VAPID_PRIVATE_KEY || '';
@@ -27,7 +28,8 @@ export async function peopleWithPush(userIds?: string[]): Promise<Set<string>> {
     prisma.pushDevice.findMany({ where: { ...who, isActive: true, platform: 'ios' }, select: { userId: true }, distinct: ['userId'] }),
     prisma.pushSubscription.findMany({ where: who, select: { userId: true }, distinct: ['userId'] }),
   ]);
-  return new Set([...phones, ...browsers].map((d) => d.userId));
+  const closed = await closedUserIds();
+  return new Set([...phones, ...browsers].map((d) => d.userId).filter((id) => !closed.has(id)));
 }
 
 /** Longest one browser's push service may take. Anyone can register an address that never answers. */
@@ -46,6 +48,7 @@ const within = (ms: number, took: Promise<boolean>): Promise<boolean> => {
  * took it. A device that does not answer in time did not.
  */
 export async function ringUser(userId: string, payload: PushPayload): Promise<boolean> {
+  if (await isClosed(userId)) return false;
   const results = await Promise.all([
     within(RING_LIMIT_MS, sendApnsToUser(userId, { title: payload.title, body: payload.body, url: payload.url })),
     within(RING_LIMIT_MS, sendWebPushToUser(userId, payload)),
@@ -54,6 +57,8 @@ export async function ringUser(userId: string, payload: PushPayload): Promise<bo
 }
 
 export async function sendPushToUser(userId: string, payload: PushPayload) {
+  // Their devices stay on record, so alerts come back if the account opens again.
+  if (await isClosed(userId)) return;
   // Native iOS lock-screen push rides along with every web push — one entry
   // point means every existing caller (bell, smartPush, DMs, go-live) reaches
   // phones automatically once APNs env is configured. Fire-and-forget.

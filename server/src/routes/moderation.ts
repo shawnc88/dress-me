@@ -1,10 +1,12 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { closedAccountsChanged, closedUserIds, isThere } from '../services/closedAccounts';
+import { authenticate, authenticateEvenClosed } from '../middleware/auth';
 import { logger } from '../utils/logger';
 import { creatorIdToUserId } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
+import { eraseIdCheck } from '../services/payoutIdCheck';
 import { sendModerationAlert } from '../services/email';
 import { removeAcrossBlock } from '../services/suite/guests';
 
@@ -84,6 +86,9 @@ moderationRouter.post('/block', authenticate, async (req: Request, res: Response
     if (userId === req.user!.userId) {
       return res.status(400).json({ error: 'Cannot block yourself' });
     }
+    if (!(await isThere(req.user, userId)) || !(await prisma.user.findUnique({ where: { id: userId }, select: { id: true } }))) {
+      return res.status(404).json({ error: 'User not found' });
+    }
 
     const existing = await prisma.userBlock.findUnique({
       where: {
@@ -129,7 +134,7 @@ moderationRouter.post('/block', authenticate, async (req: Request, res: Response
 moderationRouter.get('/blocked', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const blocks = await prisma.userBlock.findMany({
-      where: { blockerId: req.user!.userId },
+      where: { blockerId: req.user!.userId, blockedId: { notIn: [...(await closedUserIds())] } },
       select: { blockedId: true, createdAt: true },
     });
     res.json({ blocked: blocks });
@@ -141,7 +146,7 @@ moderationRouter.get('/blocked', authenticate, async (req: Request, res: Respons
 // DELETE /api/moderation/account — Legacy account deletion endpoint.
 // Kept for older mobile builds. Delegates to the same anonymization logic
 // used by DELETE /api/users/me so both paths stay consistent.
-moderationRouter.delete('/account', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+moderationRouter.delete('/account', authenticateEvenClosed, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.userId;
 
@@ -165,6 +170,7 @@ moderationRouter.delete('/account', authenticate, async (req: Request, res: Resp
       },
     });
     await prisma.ageCheck.deleteMany({ where: { userId } }); // the birth date goes too
+    closedAccountsChanged();
 
     if (creator) {
       await prisma.creatorProfile.update({
@@ -180,6 +186,7 @@ moderationRouter.delete('/account', authenticate, async (req: Request, res: Resp
       await prisma.reel.deleteMany({ where: { creatorId: creator.id } });
     }
 
+    if (creator) void eraseIdCheck(creator.id); // Stripe may be down: tried again every hour
     logger.info(`Account anonymized (legacy route): userId=${userId}`);
     res.json({ deleted: true });
   } catch (err) {

@@ -23,6 +23,7 @@ vi.mock('../../src/middleware/auth', () => ({
     req.user = h.caller;
     next();
   },
+  authenticateEvenClosed: (_req: any, _res: any, next: any) => next(),
   optionalAuth: (_req: any, _res: any, next: any) => next(),
   requireRole: () => (_req: any, _res: any, next: any) => next(),
 }));
@@ -30,6 +31,7 @@ vi.mock('../../src/middleware/auth', () => ({
 vi.mock('../../src/utils/prisma', () => {
   const client: any = {
     user: { findUnique: vi.fn(async () => null), update: vi.fn() },
+    ageCheck: { findMany: vi.fn(async () => []) },
     stream: { findUnique: vi.fn(async () => null), findFirst: vi.fn(async () => null) },
     creatorProfile: {
       findUnique: vi.fn(async () => h.creator),

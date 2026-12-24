@@ -6,6 +6,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { getBlockedCreatorIds, getBlockedUserIds, LISTED_PERSON } from '../utils/moderation';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { scheduleWelcome } from '../services/welcome';
 import { env } from '../config/env';
 import { notifyAnnouncement } from '../services/smartPush';
@@ -20,6 +21,7 @@ import { FREE_REPLAY_DAYS, RECENT_MIN_SECONDS } from './replays';
 import rateLimit from 'express-rate-limit';
 
 export const creatorRouter = Router();
+hideClosed(creatorRouter, { username: 'username' });
 
 const onboardSchema = z.object({
   bio: z.string().max(500).optional(),
@@ -594,7 +596,7 @@ creatorRouter.get('/:username/gift-wall', optionalAuth, async (req: Request, res
       throw new AppError(404, 'Creator not found');
     }
     const blocked = await getBlockedUserIds(req.user?.userId);
-    if (blocked.has(user.id)) throw new AppError(404, 'Creator not found');
+    if (blocked.has(user.id) && req.user?.role !== 'ADMIN') throw new AppError(404, 'Creator not found');
     const creatorId = user.creatorProfile.id;
     const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 

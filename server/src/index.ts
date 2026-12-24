@@ -49,6 +49,7 @@ import { noteRouter } from './routes/notes';
 import { fanClubRouter } from './routes/fanClub';
 import { playbookRouter } from './routes/playbook';
 import { callRouter } from './routes/calls';
+import { sweepIdChecks } from './services/payoutIdCheck';
 import { ageRouter } from './routes/age';
 import { helperRouter } from './routes/helper';
 import { sweepWelcomes } from './services/welcome';
@@ -61,7 +62,7 @@ import { recoverOpenPools } from './services/pools';
 import { notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
-import { openAllowedShows } from './services/birthDate';
+import { openAllowedShows, sweepClosedAccounts } from './services/birthDate';
 import { sweepViewerCounts } from './services/presence';
 import { CAMERA_CHECK_MS, sweepCameras } from './services/cameraWatch';
 import { sweepGuests } from './services/suite/guests';
@@ -292,6 +293,11 @@ httpServer.listen(env.PORT, () => {
   setTimeout(() => { sweepHouseChannels().catch(() => {}); }, 3 * 60 * 1000);
   setInterval(() => { sweepHouseChannels().catch(() => {}); }, 15 * 60 * 1000);
 
+  // Accounts closed for being under 18: finish whatever was missed.
+  const closedSweep = () => { sweepClosedAccounts().catch((err) => logger.error(`Closed accounts check failed: ${err?.message || err}`)); };
+  setTimeout(closedSweep, 30 * 1000);
+  setInterval(closedSweep, 60 * 60 * 1000);
+
   // Imported YouTube uploads: refresh every 30 minutes (and once shortly after boot)
   setInterval(() => { sweepSocialImports().catch(() => {}); }, 30 * 60 * 1000);
   setTimeout(() => { sweepSocialImports().catch(() => {}); }, 60 * 1000);
@@ -303,6 +309,9 @@ httpServer.listen(env.PORT, () => {
     bumpMissedRecurringShows().catch(() => {});
     openAllowedShows().catch(() => {});
   }, 5 * 60 * 1000);
+
+  // ID checks: what a lost message from Stripe or a restart left undone.
+  setInterval(() => { sweepIdChecks().catch(() => {}); }, 60 * 60 * 1000);
 
   // People who close the app without leaving drop out of the viewer counts.
   setInterval(() => { sweepViewerCounts().catch(() => {}); }, 15 * 1000);

@@ -8,6 +8,7 @@ import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { getBlockedUserIds } from '../utils/moderation';
 import { mayGetGifts } from '../services/ageCheck';
+import { closedCreatorIds, isClosed } from '../services/closedAccounts';
 import { SEAT_MONTH_FACTORS, seatGiftPriceCents } from '../services/plusGifts';
 
 export const membershipRouter = Router();
@@ -43,7 +44,9 @@ membershipRouter.get('/gift/quote', authenticate, async (req: Request, res: Resp
       where: { creatorId_name: { creatorId, name: tierName as any } },
       select: { id: true, name: true, priceCents: true, active: true },
     });
-    if (!tier || !tier.active) throw new AppError(404, 'That tier isn’t available.').withCode('TIER_NOT_FOUND');
+    if (!tier || !tier.active || (await closedCreatorIds()).has(creatorId)) {
+      throw new AppError(404, 'That tier isn’t available.').withCode('TIER_NOT_FOUND');
+    }
 
     res.json({
       creatorId,
@@ -97,7 +100,7 @@ membershipRouter.post('/gift', authenticate, async (req: Request, res: Response,
       }),
     ]);
 
-    if (!recipient || recipient.username.startsWith('deleted_')) {
+    if (!recipient || recipient.username.startsWith('deleted_') || (await isClosed(recipient.id))) {
       throw new AppError(404, 'We can’t find that person.').withCode('RECIPIENT_NOT_FOUND');
     }
     if (!creator || !creator.isOnboarded || creator.user?.hiddenFromPublic || !(await mayGetGifts(creator.userId))) {

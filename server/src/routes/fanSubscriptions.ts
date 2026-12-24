@@ -2,17 +2,20 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import Stripe from 'stripe';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { authenticate, authenticateEvenClosed } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { AppleIapError, verifyAppleNotification, verifyAppleTransaction } from '../services/appleIap';
 import { handleAppleNotification, issueAppleToken, restoreAppleTransaction, type EventOutcome } from '../services/appleEvents';
 import { handleStripeWebhook } from '../services/stripeEvents';
 import { getActiveFanSubGrant } from '../services/fanGrants';
+import { NOBODY, closedAsDeleted, closedCreatorIds, closedUserIds } from '../services/closedAccounts';
 import { publicCreatorSelect } from './streams';
 
 export const fanSubscriptionRouter = Router();
+hideClosed(fanSubscriptionRouter, { creatorId: 'creator' });
 
 const stripe = env.STRIPE_SECRET_KEY
   ? new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2025-03-31.basil' as any })
@@ -36,11 +39,14 @@ fanSubscriptionRouter.get(
 
       // Enrich with creator info
       const creatorIds = [...new Set(subs.map(s => s.creatorId))];
+      const closed = await closedCreatorIds();
       const creators = await prisma.creatorProfile.findMany({
         where: { id: { in: creatorIds } },
         select: publicCreatorSelect,
       });
-      const creatorMap = Object.fromEntries(creators.map(c => [c.id, c]));
+      // Still listed, so that it can be canceled, but without saying whose it was.
+      const shown = await closedAsDeleted();
+      const creatorMap = Object.fromEntries(creators.map(c => [c.id, { ...c, user: shown(c.user), ...(closed.has(c.id) ? { userId: NOBODY, isLive: false, socialLinks: null } : {}) }]));
 
       res.json({
         subscriptions: subs.map(s => ({
@@ -108,7 +114,7 @@ fanSubscriptionRouter.post(
       const { tierId } = z.object({ tierId: z.string() }).parse(req.body);
 
       const tier = await prisma.creatorTier.findUnique({ where: { id: tierId } });
-      if (!tier || !tier.active) throw new AppError(404, 'Tier not found or inactive');
+      if (!tier || !tier.active || (await closedCreatorIds()).has(tier.creatorId)) throw new AppError(404, 'Tier not found or inactive');
 
       // Atomic slot limit check + existing subscription check inside transaction
       // to prevent race conditions on concurrent checkouts
@@ -267,7 +273,7 @@ fanSubscriptionRouter.post(
         where: { userId_creatorId: { userId: req.user!.userId, creatorId } },
         include: { tier: true },
       });
-      if (!existing || existing.status !== 'ACTIVE') {
+      if (!existing || existing.status !== 'ACTIVE' || (await closedCreatorIds()).has(creatorId)) {
         throw new AppError(400, 'No active subscription to upgrade');
       }
 
@@ -413,7 +419,7 @@ fanSubscriptionRouter.post(
 
       // Validate tier exists + belongs to the creator
       const tier = await prisma.creatorTier.findUnique({ where: { id: tierId } });
-      if (!tier || !tier.active || tier.creatorId !== creatorId) {
+      if (!tier || !tier.active || tier.creatorId !== creatorId || (await closedCreatorIds()).has(creatorId)) {
         throw new AppError(404, 'Tier not found or inactive');
       }
       await issueAppleToken(appAccountToken, req.user!.userId, creatorId);
@@ -509,7 +515,7 @@ fanSubscriptionRouter.post(
       const targetTier = await prisma.creatorTier.findUnique({
         where: { creatorId_name: { creatorId, name: targetTierName } },
       });
-      if (!targetTier) {
+      if (!targetTier || (await closedCreatorIds()).has(creatorId)) {
         throw new AppError(404, `Creator has no ${targetTierName} tier`);
       }
 
@@ -618,9 +624,10 @@ fanSubscriptionRouter.post(
 // native plugin sends as signedTransactionInfo) counts as proof. A creatorId
 // in the body is accepted from older clients and ignored.
 
+// Works for a closed account too: Apple has already been paid.
 fanSubscriptionRouter.post(
   '/restore',
-  authenticate,
+  authenticateEvenClosed,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { signedTransactions } = z.object({
@@ -676,7 +683,7 @@ fanSubscriptionRouter.get(
       }
 
       const subs = await prisma.fanSubscription.findMany({
-        where: { creatorId: creator.id, status: 'ACTIVE' },
+        where: { creatorId: creator.id, status: 'ACTIVE', userId: { notIn: [...(await closedUserIds())] } },
         include: {
           tier: { select: { name: true, priceCents: true } },
           user: { select: { id: true, displayName: true, username: true, avatarUrl: true } },

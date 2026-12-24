@@ -8,12 +8,12 @@ import { generatePlaybackToken, isSigningConfigured } from './streaming/mux';
 type Viewer = { userId: string; role?: string } | undefined;
 
 /**
- * 404 when the creator has blocked this viewer, or the viewer blocked them.
- * The owner and staff always get through; a signed-out visitor has no blocks.
+ * 404 when the creator's account is closed, or one of the two blocked the
+ * other. The owner and staff always get through.
  */
 export async function assertNotBlocked(viewer: Viewer, creatorUserId: string): Promise<void> {
-  if (!viewer || viewer.role === 'ADMIN' || viewer.userId === creatorUserId) return;
-  if ((await getBlockedUserIds(viewer.userId)).has(creatorUserId)) {
+  if (viewer?.role === 'ADMIN' || viewer?.userId === creatorUserId) return;
+  if ((await getBlockedUserIds(viewer?.userId)).has(creatorUserId)) {
     throw new AppError(404, 'Stream not found');
   }
 }

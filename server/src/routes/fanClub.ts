@@ -2,9 +2,12 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { invalidateFlair } from '../services/viewerFlair';
+import { closedUserIds } from '../services/closedAccounts';
 
 export const fanClubRouter = Router();
+hideClosed(fanClubRouter, { creatorId: 'creator' });
 
 // ─── Fan clubs — a creator's named supporter group ───────────────
 // Join requires 3+ gifts to that creator. Members get a chat badge and a
@@ -17,10 +20,11 @@ const JOIN_GIFT_THRESHOLD = 3;
 fanClubRouter.get('/:creatorId', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const creatorId = req.params.creatorId;
+    const shown = { creatorId, userId: { notIn: [...(await closedUserIds())] } };
     const [count, members] = await Promise.all([
-      prisma.fanClubMember.count({ where: { creatorId } }),
+      prisma.fanClubMember.count({ where: shown }),
       prisma.fanClubMember.findMany({
-        where: { creatorId },
+        where: shown,
         orderBy: { joinedAt: 'asc' },
         take: 12,
       }),
@@ -79,7 +83,7 @@ fanClubRouter.post('/:creatorId/join', authenticate, async (req: Request, res: R
     });
     invalidateFlair(userId);
 
-    const count = await prisma.fanClubMember.count({ where: { creatorId } });
+    const count = await prisma.fanClubMember.count({ where: { creatorId, userId: { notIn: [...(await closedUserIds())] } } });
     res.status(201).json({ ok: true, count });
   } catch (err) {
     next(err);

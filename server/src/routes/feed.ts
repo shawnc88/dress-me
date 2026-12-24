@@ -3,6 +3,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { generateFeed } from '../services/feed/algorithm';
 import { notifyNewFollower as notifyNewFollowerInApp } from '../services/notifications';
+import { closedCreatorIds } from '../services/closedAccounts';
 
 export const feedRouter = Router();
 
@@ -66,6 +67,7 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
   try {
     const { creatorId, follow } = req.body;
     if (!creatorId) return res.status(400).json({ error: 'creatorId is required' });
+    if ((await closedCreatorIds()).has(creatorId)) return res.status(404).json({ error: 'Creator not found' });
 
     const existing = await prisma.userFollow.findUnique({
       where: {
@@ -95,6 +97,8 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
     }
 
     // Follow
+    const creatorProfile = await prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } });
+    if (!creatorProfile) return res.status(404).json({ error: 'Creator not found' });
     await prisma.userFollow.create({
       data: {
         followerId: req.user!.userId,
@@ -112,15 +116,10 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
     });
 
     // Notify creator of new follower
-    const [follower, creatorProfile] = await Promise.all([
-      prisma.user.findUnique({ where: { id: req.user!.userId }, select: { displayName: true } }),
-      prisma.creatorProfile.findUnique({ where: { id: creatorId }, select: { userId: true } }),
-    ]);
-    if (creatorProfile) {
-      // Write the in-app bell row (Notification table) AND fire a push — the old
-      // smartPush-only path never populated the bell, so follows were invisible.
-      notifyNewFollowerInApp(creatorProfile.userId, follower?.displayName || 'Someone').catch(() => {});
-    }
+    const follower = await prisma.user.findUnique({ where: { id: req.user!.userId }, select: { displayName: true } });
+    // Write the in-app bell row (Notification table) AND fire a push — the old
+    // smartPush-only path never populated the bell, so follows were invisible.
+    notifyNewFollowerInApp(creatorProfile.userId, follower?.displayName || 'Someone').catch(() => {});
 
     res.json({ followed: true });
   } catch (err) {
@@ -132,7 +131,7 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
 feedRouter.get('/following', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const follows = await prisma.userFollow.findMany({
-      where: { followerId: req.user!.userId },
+      where: { followerId: req.user!.userId, creatorId: { notIn: [...(await closedCreatorIds())] } },
       select: { creatorId: true },
     });
 

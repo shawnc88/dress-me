@@ -2,10 +2,13 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { getActiveStoryGroups } from '../services/stories';
+import { closedUserIds } from '../services/closedAccounts';
 
 export const storyRouter = Router();
+hideClosed(storyRouter, { id: 'story' });
 
 // GET /api/stories — Get all active stories grouped by creator
 storyRouter.get('/', optionalAuth, async (req: Request, res: Response, next: NextFunction) => {
@@ -78,7 +81,7 @@ storyRouter.post('/:id/view', authenticate, async (req: Request, res: Response, 
 storyRouter.get('/:id/viewers', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const views = await prisma.storyView.findMany({
-      where: { storyId: req.params.id },
+      where: { storyId: req.params.id, userId: { notIn: [...(await closedUserIds())] } },
       orderBy: { viewedAt: 'desc' },
       take: 50,
     });

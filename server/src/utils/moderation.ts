@@ -1,4 +1,5 @@
 import { prisma } from './prisma';
+import { closedCreatorIds, closedUserIds } from '../services/closedAccounts';
 
 /**
  * User-generated-content safety helpers (App Store Guideline 1.2).
@@ -9,17 +10,22 @@ import { prisma } from './prisma';
  * translate to the CreatorProfile ids that feed queries filter on.
  */
 
-/** Every User id this user has blocked, plus every user who has blocked them. */
+/**
+ * Everyone this person is not to see: whoever they blocked, whoever blocked
+ * them, and every closed account, which is not there for anybody. With nobody
+ * signed in that leaves the closed ones.
+ */
 export async function getBlockedUserIds(
   userId: string | null | undefined,
   db: Pick<typeof prisma, 'userBlock'> = prisma,
 ): Promise<Set<string>> {
-  if (!userId) return new Set();
+  const ids = new Set(await closedUserIds());
+  if (!userId) return ids;
+  ids.delete(userId);
   const blocks = await db.userBlock.findMany({
     where: { OR: [{ blockerId: userId }, { blockedId: userId }] },
     select: { blockerId: true, blockedId: true },
   });
-  const ids = new Set<string>();
   for (const b of blocks) {
     ids.add(b.blockerId === userId ? b.blockedId : b.blockerId);
   }
@@ -28,13 +34,14 @@ export async function getBlockedUserIds(
 
 /** CreatorProfile ids whose content must be hidden from this user's feeds. */
 export async function getBlockedCreatorIds(userId: string | null | undefined): Promise<Set<string>> {
-  const userIds = await getBlockedUserIds(userId);
-  if (userIds.size === 0) return new Set();
+  const [userIds, closed, closedCreators] = await Promise.all([getBlockedUserIds(userId), closedUserIds(), closedCreatorIds()]);
+  const blocked = [...userIds].filter((id) => !closed.has(id));
+  if (blocked.length === 0) return new Set(closedCreators);
   const profiles = await prisma.creatorProfile.findMany({
-    where: { userId: { in: [...userIds] } },
+    where: { userId: { in: blocked } },
     select: { id: true },
   });
-  return new Set(profiles.map(p => p.id));
+  return new Set([...closedCreators, ...profiles.map(p => p.id)]);
 }
 
 /** Resolve a CreatorProfile id to its owning User id (block/report operate on User ids). */

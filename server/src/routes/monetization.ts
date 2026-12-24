@@ -2,9 +2,11 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { getBlockedUserIds } from '../utils/moderation';
 
 export const monetizationRouter = Router();
+hideClosed(monetizationRouter, { creatorId: 'creator', streamId: 'stream' });
 
 // ─── EVENT TRACKING ─────────────────────────────────────────────
 

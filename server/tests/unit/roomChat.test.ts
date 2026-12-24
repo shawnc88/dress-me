@@ -9,7 +9,8 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock('../../src/utils/prisma', () => {
   const prisma: any = {
-    user: { findUnique: async (a: any) => h.users.find((u) => u.id === a.where.id) ?? null },
+    user: { findUnique: async (a: any) => h.users.find((u) => u.id === a.where.id) ?? null, findMany: async () => [] },
+    ageCheck: { findMany: async () => [] },
     stream: {
       findUnique: async (a: any) => ({ open: { streamType: 'PUBLIC' }, club: { streamType: 'PREMIUM' } } as any)[a.where.id]
         ? { streamType: a.where.id === 'open' ? 'PUBLIC' : 'PREMIUM', creatorId: 'c', creator: { userId: 'host' } } : null,
