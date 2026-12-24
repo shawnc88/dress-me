@@ -1648,3 +1648,31 @@ model HeldShow {
 
   @@index([userId])
 }
+
+// One press of "Yes, schedule it", so a repeat of it answers with the show it
+// already made. streamId is empty while the show is being made.
+model BookedOnce {
+  userId    String
+  attemptId String // or "at:<time>", held only while a show for that moment is being made
+  streamId  String?
+  createdAt DateTime @default(now())
+
+  @@id([userId, attemptId])
+}
+
+// The studio helper's paid reader: how often each person used it on a day
+// (UTC), and what it cost in a month in millionths of a dollar. Counts only,
+// never what was said. Empty while the paid reader is switched off.
+model HelperUse {
+  userId String
+  day    String // 2026-12-24
+  count  Int    @default(0)
+
+  @@id([userId, day])
+}
+
+model HelperSpend {
+  month    String @id // 2026-12
+  microUsd Int    @default(0)
+  calls    Int    @default(0)
+}

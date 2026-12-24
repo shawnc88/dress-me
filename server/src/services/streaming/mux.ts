@@ -55,7 +55,7 @@ export async function createMuxLiveStream(
 
   const playbackId = liveStream.playback_ids?.[0]?.id || '';
 
-  logger.info(`Mux live stream created: ${liveStream.id} for "${title}" (policy: ${policy})`);
+  logger.info(`Mux live stream created: ${liveStream.id} (policy: ${policy})`);
 
   return {
     muxStreamId: liveStream.id,

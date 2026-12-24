@@ -3,9 +3,9 @@ import { env } from './env';
 
 let initialized = false;
 
-/** Birth dates travel in these requests' bodies, so the body stays out of reports. */
+/** Birth dates, and what someone said to the studio helper, travel in these requests' bodies, so the body stays out of reports. */
 export function withoutBirthDate<T extends { request?: { url?: string; data?: unknown } }>(event: T): T {
-  if (/\/api\/age|\/birth-date|\/auth\/register/.test(event.request?.url ?? '')) delete event.request!.data;
+  if (/\/api\/age|\/birth-date|\/auth\/register|\/api\/helper/.test(event.request?.url ?? '')) delete event.request!.data;
   return event;
 }
 
