@@ -185,7 +185,7 @@ export default function AdminUsers() {
                       className="pointer-events-none absolute top-0 inset-x-6 h-px bg-gradient-to-r from-transparent via-accent-violet/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity"
                       aria-hidden
                     />
-                    <div className="flex items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-3 sm:flex-nowrap">
                       {/* Avatar */}
                       <div className="w-11 h-11 rounded-full overflow-hidden flex-shrink-0 bg-brand-500/10 border border-white/[0.08]">
                         {u.avatarUrl ? (
@@ -198,8 +198,8 @@ export default function AdminUsers() {
                       </div>
 
                       {/* Info */}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 basis-[calc(100%-60px)] sm:basis-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                           <Link href={`/profile/${u.username}`} className="text-sm font-bold text-white truncate hover:underline">
                             {u.displayName}
                           </Link>
@@ -220,8 +220,8 @@ export default function AdminUsers() {
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-tertiary mt-0.5">@{u.username} &middot; {u.email}</p>
-                        <div className="flex items-center gap-3 mt-1 text-[11px] text-decorative">
+                        <p className="text-xs text-tertiary mt-0.5 break-words">@{u.username} &middot; {u.email}</p>
+                        <div className="flex flex-wrap items-center gap-x-3 mt-1 text-[11px] text-decorative">
                           <span>Joined {formatDate(u.createdAt)}</span>
                           <span className="text-accent-green/70">{u.threadBalance} threads</span>
                           <span>{u._count.posts} posts</span>
@@ -281,7 +281,7 @@ export default function AdminUsers() {
                     </div>
                     {u.ageStatus && (
                       <p className="mt-1 pl-[60px] text-[11px] text-decorative">
-                        <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{u.closed ? 'Under 18, so the account is closed. Correct the birth date to open it.' : AGE[u.ageStatus]}</span>
+                        <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{u.closed ? 'Under 18, so the account is closed' : AGE[u.ageStatus]}</span>
                         {u.ageStatus !== 'not_given' && (
                           <button type="button" onClick={() => setCorrecting(u)} className="ml-3 min-h-[44px] text-left text-tertiary underline underline-offset-2">
                             Correct birth date
