@@ -3,6 +3,7 @@ import Head from 'next/head';
 import { useRouter } from 'next/router';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { EarningsBreakdown } from '@/components/creator/EarningsBreakdown';
+import { IdCheckNote, IdCheckSheet, needsSupport, payoutDraft, useIdCheck, type IdCheck } from '@/components/creator/PayoutIdCheck';
 import { Layout } from '@/components/layout/Layout';
 import { useGiftTable } from '@/components/studio/useGiftTable';
 import { EmptyLine } from '@/components/ui/EmptyLine';
@@ -35,6 +36,8 @@ interface Payouts {
   holdDays?: number;
   /** Every payout ever marked paid; `requests` is only the recent ones. */
   paidOutCents?: number;
+  /** Only while creators are asked for ID before they are paid. */
+  idCheck?: IdCheck;
 }
 
 // Shawn sets this in Vercel the day he commits to a run date. Until then the
@@ -63,6 +66,7 @@ export default function EarningsPage() {
   const [requesting, setRequesting] = useState(false);
   const [payoutError, setPayoutError] = useState('');
   const [payoutOk, setPayoutOk] = useState(false);
+  const [asking, setAsking] = useState(false);
   const table = useGiftTable(true, false);
   const [counting, setCounting] = useState<'never' | 'open' | 'shut'>('never');
 
@@ -71,6 +75,8 @@ export default function EarningsPage() {
       setPayouts(d);
       if (d.savedMethod) setMethod(d.savedMethod);
       if (d.savedHandle) setHandle(d.savedHandle);
+      const draft = d.idCheck && payoutDraft.read(); // back from Stripe
+      if (draft) { setMethod(draft.method); setHandle(draft.handle); }
     })
     .catch(() => setPayouts('failed')), []);
 
@@ -95,6 +101,8 @@ export default function EarningsPage() {
   useEffect(() => { load(); }, [load]);
 
   const p = payouts && payouts !== 'failed' ? payouts : null;
+  const setIdCheck = (idCheck?: IdCheck) => setPayouts((now) => (now && now !== 'failed' ? { ...now, idCheck } : now));
+  useIdCheck(p?.idCheck, setIdCheck);
   // The gift table's money when there is any, so this page and Count my money can never differ.
   const now = table.data && table.data !== 'failed' ? table.data.money : p;
   // The server caps a payout at balance − held, so "Available" shows the same
@@ -114,9 +122,21 @@ export default function EarningsPage() {
     if (handle.trim().length < 3) { setPayoutError(`Fill in your ${hint} first.`); return; }
     setRequesting(true);
     apiFetch('/api/threads/request-payout', { method: 'POST', body: JSON.stringify({ method, handle: handle.trim() }) })
-      .then(() => { setPayoutOk(true); table.load(); return loadPayouts(); })
-      .catch((e) => setPayoutError(e?.statusCode && e.statusCode < 500 ? e.message : "Your request didn't go through. Try again."))
+      .then(() => { setPayoutOk(true); payoutDraft.clear(); table.load(); return loadPayouts(); })
+      .catch((e) => {
+        if (e?.code === 'ID_CHECK_NEEDED') return askForId();
+        setPayoutError(e?.statusCode && e.statusCode < 500 ? e.message : "Your request didn't go through. Try again.");
+      })
       .finally(() => setRequesting(false));
+  }
+
+  /** The server wants an ID check first. Nothing was taken from the balance. */
+  async function askForId() {
+    payoutDraft.save({ method, handle: handle.trim() });
+    const now = await apiFetch<Payouts>('/api/threads/payouts').catch(() => null);
+    if (now) setPayouts(now);
+    const state = now?.idCheck?.state;
+    if (!state || state === 'needed' || state === 'open' || state === 'failed') setAsking(true);
   }
 
   const stats: Stat[] = [
@@ -174,6 +194,7 @@ export default function EarningsPage() {
             <p className="mt-1 text-body text-secondary">
               {FIRST_PAYOUT_DATE ? `The next payouts go out ${FIRST_PAYOUT_DATE}. ` : ''}We send payouts by hand, through Wise, Payoneer or your bank.
             </p>
+            {needsSupport(p.idCheck) ? <IdCheckNote check={p.idCheck!} back={false} /> : (<>
             <div role="group" aria-label="How" className="mt-4 flex gap-2">
               {METHODS.map((m) => (
                 <button key={m.id} type="button" aria-pressed={method === m.id} onClick={() => { setMethod(m.id); setPayoutError(''); }}
@@ -188,9 +209,11 @@ export default function EarningsPage() {
               aria-invalid={payoutError ? true : undefined} aria-describedby={payoutError ? `${id}-e` : undefined} className="input-field" />
             {payoutError && <p id={`${id}-e`} role="alert" className="pt-2 text-body text-live">{payoutError}</p>}
             {payoutOk && !payoutError && <p role="status" className="pt-2 text-body text-secondary">We have your request. It shows below once it&apos;s paid.</p>}
+            {p.idCheck && <IdCheckNote check={p.idCheck} back={!!payoutDraft.read()} />}
             <button type="button" onClick={requestPayout} aria-busy={requesting || undefined} className="q-btn q-btn-gold q-btn-lg mt-4 w-full">
               {requesting ? 'Sending your request' : `Pay me ${dollars(available)}`}
             </button>
+            </>)}
           </section>
         )}
 
@@ -226,6 +249,7 @@ export default function EarningsPage() {
       </div>
 
       {counting !== 'never' && <CountUp open={counting === 'open'} onClose={() => setCounting('shut')} hue={personHue(getStoredUser()?.username)} table={table.data} onRetry={table.retry} onEarnings />}
+      <IdCheckSheet open={asking} onClose={() => setAsking(false)} onChange={setIdCheck} />
       <GlassBottomSheet open={!!open} onClose={() => setOpen(null)} title={open?.title || 'This show'} maxHeight="80vh">
         {open && <EarningsBreakdown streamId={open.streamId} creatorId={creatorId} hue={personHue(getStoredUser()?.username)} />}
       </GlassBottomSheet>

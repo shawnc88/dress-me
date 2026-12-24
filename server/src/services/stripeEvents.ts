@@ -6,6 +6,7 @@ import { logger } from '../utils/logger';
 import { AppError } from '../middleware/error';
 import { creditCoinPurchase, reverseCoinPurchase } from './coinPurchases';
 import { activateMembership, memberLock, settleEntitlements } from './entitlements';
+import { handleIdCheckEvent } from './payoutIdCheck';
 import { lockKey, type PaymentReversalInput } from './paymentLedger';
 import { handlePlusStripeEvent, invalidatePlus } from './plus';
 import { handleGiftStripeEvent } from './plusGifts';
@@ -144,6 +145,7 @@ async function withCurrentState(event: Stripe.Event, stripe: Stripe | null): Pro
 }
 
 async function dispatch(event: Stripe.Event, stripe: Stripe | null): Promise<Outcome> {
+  if (event.type.startsWith('identity.verification_session.')) return handleIdCheckEvent(event);
   // Plus and gifts are tagged metadata.kind, memberships metadata.type; coins
   // carry neither.
   if (await handlePlusStripeEvent(event)) return 'processed';

@@ -3,10 +3,12 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { logger } from '../utils/logger';
 import { invalidateHiddenCreators } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { openPayoutReview } from '../services/paymentLedger';
 import { ageStatuses } from '../services/ageCheck';
+import { approveByHand, eraseIdCheck, idChecksForOwner, payoutIdCheckOn } from '../services/payoutIdCheck';
 import { correctBirthDate } from '../services/birthDate';
 import { readBirthDate } from './age';
 
@@ -354,6 +356,7 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
       prisma.subscription.deleteMany({ where: { userId } }),
       ...removeAccount,
     ]);
+    if (creatorId) void eraseIdCheck(creatorId); // Stripe may be down: tried again every hour
 
     res.json({ deleted: true, anonymized: keepLedger });
   } catch (err) {
@@ -553,13 +556,15 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
     });
     const creatorMap = new Map(creators.map(c => [c.id, c.user]));
     const pendingCreators = [...new Set(requests.filter(r => r.status === 'PENDING').map(r => r.creatorId))];
-    const [sources, flags] = await Promise.all([
+    const idCheckOn = payoutIdCheckOn();
+    const [sources, flags, idChecks] = await Promise.all([
       giftSources(pendingCreators),
       prisma.payoutReviewFlag.findMany({
         where: { creatorId: { in: pendingCreators }, status: 'OPEN' },
         orderBy: { createdAt: 'asc' },
         select: { creatorId: true, paymentKey: true, buyerId: true, reason: true, amountCents: true, threads: true, createdAt: true },
       }),
+      idCheckOn ? idChecksForOwner(pendingCreators) : null,
     ]);
     // One PENDING request per creator, so this runs once for each.
     const held = new Map<string, Map<string, number>>();
@@ -585,8 +590,10 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
           reviewFlags,
           needsReview: reviewFlags.length > 0,
           reviewAmountCents: reviewFlags.reduce((s, f) => s + f.amountCents, 0),
+          ...(idChecks ? { idCheck: idChecks.get(r.creatorId) } : {}),
         };
       }),
+      ...(idCheckOn ? { idCheckOn } : {}),
       pendingTotalCents: requests.filter(r => r.status === 'PENDING').reduce((s, r) => s + r.amountCents, 0),
     });
   } catch (err) {
@@ -596,7 +603,8 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
 
 // POST /api/admin/payouts/:id/paid — record the sent transfer. With open refund
 // flags the admin sends back the flagged amount they saw; if it has grown
-// since, the request is refused so they look again.
+// since, the request is refused so they look again. While the ID check is on,
+// paying someone not checked needs `acknowledgedNoIdCheck`.
 adminRouter.post('/payouts/:id/paid', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (req.user!.role !== 'ADMIN') return res.status(403).json({ error: 'Admin only' });
@@ -620,6 +628,16 @@ adminRouter.post('/payouts/:id/paid', async (req: Request, res: Response, next: 
         },
       });
       if (count === 0) throw new AppError(409, 'This payout was already settled.').withCode('ALREADY_SETTLED');
+      const idCheck = payoutIdCheckOn() ? (await idChecksForOwner([reqRow.creatorId])).get(reqRow.creatorId)! : null;
+      if (idCheck && idCheck.status !== 'checked' && idCheck.status !== 'by_hand') {
+        if (req.body?.acknowledgedNoIdCheck !== idCheck.status) {
+          throw new AppError(409, idCheck.status === 'under_18'
+            ? "Stripe's ID check says this creator is under 18. Look into it before paying."
+            : "This creator's ID has not been checked. Look into it before paying.")
+            .withCode('ID_CHECK_MISSING', { idCheck: idCheck.status });
+        }
+        logger.info(`Payout ${reqRow.id} paid without an ID check by owner ${req.user!.userId}`);
+      }
       if (review.needsReview) {
         if (acknowledgedCents !== review.reviewAmountCents) {
           throw new AppError(409, 'Some of these earnings came from refunded, disputed or test payments. Review before paying.')
@@ -670,6 +688,41 @@ adminRouter.post('/payouts/:id/reject', async (req: Request, res: Response, next
       return tx.payoutRequest.findUnique({ where: { id: reqRow.id } });
     });
     res.json({ ok: true, request: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ─── ID check before a payout ──────────────────────────────────────────────
+
+const creatorByUsername = async (username: string) => {
+  const creator = await prisma.creatorProfile.findFirst({
+    where: { user: { username: { equals: username.trim().replace(/^@/, ''), mode: 'insensitive' }, deletedAt: null } },
+    select: { id: true, user: { select: { username: true, displayName: true } } },
+  });
+  if (!creator) throw new AppError(404, 'No creator has that username.');
+  return creator;
+};
+
+// GET /api/admin/id-checks/:username — whether this creator may be paid. Only the result, nothing from the ID.
+adminRouter.get('/id-checks/:username', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (req.user!.role !== 'ADMIN') return res.status(403).json({ error: 'Admin only' });
+    const { id, user } = await creatorByUsername(req.params.username);
+    res.json({ ...user, idCheck: (await idChecksForOwner([id])).get(id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/admin/id-checks/:username — mark them checked by hand. Kept with who did it and when.
+adminRouter.post('/id-checks/:username', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    if (req.user!.role !== 'ADMIN') return res.status(403).json({ error: 'Admin only' });
+    if (!payoutIdCheckOn()) throw new AppError(409, 'The ID check is switched off.');
+    const { id, user } = await creatorByUsername(req.params.username);
+    await approveByHand(id, req.user!.userId, req.body?.acknowledgedUnder18 === true);
+    res.json({ ...user, idCheck: (await idChecksForOwner([id])).get(id) });
   } catch (err) {
     next(err);
   }
