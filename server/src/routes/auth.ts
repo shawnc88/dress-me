@@ -8,10 +8,11 @@ import { env } from '../config/env';
 import { AppError } from '../middleware/error';
 import { scheduleWelcome } from '../services/welcome';
 import { alertOwners } from '../services/ownerAlerts';
-import { authenticate } from '../middleware/auth';
+import { authenticate, signInState } from '../middleware/auth';
 import { sendPasswordResetEmail } from '../services/email';
 import { logger } from '../utils/logger';
 import { birthDateForSignUp } from '../services/birthDate';
+import { accountClosed } from '../services/closedAccounts';
 import { readBirthDate } from './age';
 
 export const authRouter = Router();
@@ -119,6 +120,12 @@ authRouter.post('/login', async (req: Request, res: Response, next: NextFunction
     const user = await prisma.user.findUnique({ where: { email: data.email.toLowerCase() } });
     if (!user || !(await bcrypt.compare(data.password, user.passwordHash))) {
       throw new AppError(401, 'Invalid email or password');
+    }
+
+    // The pass opens nothing while the account is closed, except deleting it.
+    if ((await signInState(user.id)) === 'closed') {
+      const pass = jwt.sign({ userId: user.id, role: user.role }, env.JWT_SECRET, { algorithm: 'HS256', expiresIn: '30m' });
+      throw accountClosed({ pass });
     }
 
     const token = jwt.sign({ userId: user.id, role: user.role }, env.JWT_SECRET, {

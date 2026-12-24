@@ -1,4 +1,5 @@
 import { prisma } from '../utils/prisma';
+import { closedAsDeleted } from './closedAccounts';
 import { logger } from '../utils/logger';
 import { countGifts, foldGiftRows } from './giftCounts';
 
@@ -66,7 +67,8 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
   });
   if (!stream || !stream.startedAt) return null;
 
-  const gifts = await prisma.gift.findMany({
+  const shown = await closedAsDeleted();
+  const gifts = (await prisma.gift.findMany({
     where: { streamId },
     include: {
       sender: {
@@ -74,7 +76,7 @@ export async function getStreamEarningsBreakdown(streamId: string): Promise<Earn
       },
     },
     orderBy: { createdAt: 'asc' },
-  });
+  })).map((g) => ({ ...g, sender: shown(g.sender) }));
 
   if (gifts.length === 0) {
     return {

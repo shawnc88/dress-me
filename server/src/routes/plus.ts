@@ -28,6 +28,7 @@ import { issueAppleToken } from '../services/appleEvents';
 import { assertNotPayingOnStripe, createPlusCheckout } from '../services/plusCheckout';
 import { getBlockedUserIds } from '../utils/moderation';
 import { mayGetGifts } from '../services/ageCheck';
+import { closedCreatorIds, isClosed } from '../services/closedAccounts';
 
 export const plusRouter = Router();
 
@@ -229,7 +230,7 @@ plusRouter.get('/double-impact', optionalAuth, async (req: Request, res: Respons
       where: { id: creatorId },
       select: { doubleImpactDay: true, doubleImpactHour: true, doubleImpactTz: true },
     });
-    res.json(getDoubleImpactWindow(creator));
+    res.json(getDoubleImpactWindow((await closedCreatorIds()).has(creatorId) ? null : creator));
   } catch (err) {
     next(err);
   }
@@ -247,7 +248,7 @@ plusRouter.get('/double-impact/upcoming', authenticate, async (req: Request, res
 
     const creators = await prisma.creatorProfile.findMany({
       where: {
-        id: { in: follows.map((f) => f.creatorId) },
+        id: { in: follows.map((f) => f.creatorId), notIn: [...(await closedCreatorIds())] },
         doubleImpactDay: { not: null },
         doubleImpactHour: { not: null },
         user: { hiddenFromPublic: false },
@@ -316,7 +317,7 @@ plusRouter.post('/gift', authenticate, async (req: Request, res: Response, next:
         where: { id: body.recipientUserId },
         select: { id: true, username: true },
       });
-      if (!recipient || recipient.username.startsWith('deleted_')) {
+      if (!recipient || recipient.username.startsWith('deleted_') || (await isClosed(recipient.id))) {
         throw new AppError(404, 'We can’t find that person.').withCode('RECIPIENT_NOT_FOUND');
       }
       // A blocked relation in either direction kills the gift before money

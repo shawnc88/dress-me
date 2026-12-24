@@ -8,11 +8,13 @@ import { threadsToCents } from '../utils/revenue';
 import { countGifts, giftCountsByStream, giftCountsByType } from '../services/giftCounts';
 import { getViewerFlair } from '../services/viewerFlair';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { getBlockedUserIds } from '../utils/moderation';
 import { STALE_MS, countWatching, syncViewerCount, whoIsHere } from '../services/presence';
 import { assertNotBlocked, canWatchStream } from '../services/streamAccess';
 
 export const engagementRouter = Router();
+hideClosed(engagementRouter, { streamId: 'stream' });
 
 const MAX_PEOPLE = 30;
 

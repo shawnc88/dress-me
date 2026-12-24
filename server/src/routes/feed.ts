@@ -3,6 +3,7 @@ import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
 import { generateFeed } from '../services/feed/algorithm';
 import { notifyNewFollower as notifyNewFollowerInApp } from '../services/notifications';
+import { closedCreatorIds } from '../services/closedAccounts';
 
 export const feedRouter = Router();
 
@@ -66,6 +67,7 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
   try {
     const { creatorId, follow } = req.body;
     if (!creatorId) return res.status(400).json({ error: 'creatorId is required' });
+    if ((await closedCreatorIds()).has(creatorId)) return res.status(404).json({ error: 'Creator not found' });
 
     const existing = await prisma.userFollow.findUnique({
       where: {
@@ -132,7 +134,7 @@ feedRouter.post('/follow', authenticate, async (req: Request, res: Response, nex
 feedRouter.get('/following', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const follows = await prisma.userFollow.findMany({
-      where: { followerId: req.user!.userId },
+      where: { followerId: req.user!.userId, creatorId: { notIn: [...(await closedCreatorIds())] } },
       select: { creatorId: true },
     });
 

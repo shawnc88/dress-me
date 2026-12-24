@@ -2,11 +2,14 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { getBlockedUserIds } from '../utils/moderation';
+import { isClosed } from '../services/closedAccounts';
 import { lockKey, type Tx } from '../services/paymentLedger';
 import crypto from 'crypto';
 
 export const viralRouter = Router();
+hideClosed(viralRouter, { streamId: 'stream' });
 
 const REFERRER_BONUS = 50;
 const NEW_USER_BONUS = 25;
@@ -73,7 +76,7 @@ viralRouter.get('/referral/:code', async (req: Request, res: Response, next: Nex
       where: { code: req.params.code },
     });
 
-    if (!referral) {
+    if (!referral || (await isClosed(referral.referrerId))) {
       return res.status(404).json({ error: 'Referral not found' });
     }
 
@@ -112,7 +115,7 @@ viralRouter.post('/referral/:code/claim', authenticate, async (req: Request, res
       prisma.user.findUnique({ where: { id: userId }, select: { createdAt: true } }),
     ]);
 
-    if (!referral || !user) return res.status(404).json({ error: 'Referral not found' });
+    if (!referral || !user || (await isClosed(referral.referrerId))) return res.status(404).json({ error: 'Referral not found' });
     const { referrerId } = referral;
     if (referrerId === userId) return res.status(400).json({ error: 'Cannot claim own referral' });
 

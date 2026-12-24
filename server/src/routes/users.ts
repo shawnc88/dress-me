@@ -2,7 +2,9 @@ import { importYouTubeFor, clearImported, resolvePastedLink } from '../services/
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma, rawPrisma, avatarColumnFor, loadStoredImage } from '../utils/prisma';
-import { authenticate, optionalAuth } from '../middleware/auth';
+import { closedAccountsChanged, isClosed } from '../services/closedAccounts';
+import { authenticate, authenticateEvenClosed, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { getBlockedUserIds } from '../utils/moderation';
 import { countWatching } from '../services/presence';
 import { FREE_REPLAY_DAYS } from './replays';
@@ -14,6 +16,7 @@ import { recordingStill } from '../utils/recordingStill';
 import multer from 'multer';
 
 export const userRouter = Router();
+hideClosed(userRouter, { id: 'user', username: 'username' });
 
 const avatarUpload = multer({
   storage: multer.memoryStorage(),
@@ -175,7 +178,8 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
     const isCreator = user.role === 'CREATOR' || user.role === 'ADMIN';
     // Blocked either way: the page still opens, so there is somewhere to
     // unblock from, but nothing they post, stream or plan is on it.
-    const blocked = (await getBlockedUserIds(req.user?.userId)).has(user.id);
+    const closed = await isClosed(user.id); // only owners get this far with one
+    const blocked = !closed && (await getBlockedUserIds(req.user?.userId)).has(user.id);
     const creatorId = blocked ? undefined : user.creatorProfile?.id;
 
     // Fetch counts in parallel
@@ -264,6 +268,7 @@ userRouter.get('/profile/:username', optionalAuth, async (req: Request, res: Res
           ? { id: user.creatorProfile.id, category: user.creatorProfile.category, isLive: !!liveStream, isOnboarded: user.creatorProfile.isOnboarded, socialLinks: user.creatorProfile.socialLinks }
           : null,
         isCreator,
+        ...(closed ? { closed } : {}),
         followerCount,
         totalLikes: totalLikes._sum.likesCount || 0,
         reelCount: (reels as any[]).length,
@@ -389,7 +394,7 @@ userRouter.delete('/me/links/:id', authenticate, async (req: Request, res: Respo
 // DELETE /api/users/me — Delete account (App Store Guideline 5.1.1(v))
 // Uses anonymization rather than hard-delete so non-cascading FK relations
 // (gifts sent, DMs sent) stay referentially valid for other users.
-userRouter.delete('/me', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+userRouter.delete('/me', authenticateEvenClosed, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { confirm } = z.object({ confirm: z.literal('DELETE') }).parse(req.body);
     void confirm;
@@ -419,6 +424,7 @@ userRouter.delete('/me', authenticate, async (req: Request, res: Response, next:
     });
 
     await prisma.ageCheck.deleteMany({ where: { userId } }); // the birth date goes too
+    closedAccountsChanged();
 
     // 3. Tear down creator artifacts that must stop being discoverable
     if (creator) {

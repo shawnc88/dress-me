@@ -11,6 +11,7 @@ const dateSchema = z.object({
   year: z.number().int(), month: z.number().int(), day: z.number().int(),
   timeZone: z.string().max(64).optional(),
   sure: z.boolean().optional(),
+  closes: z.boolean().optional(),
 });
 
 /** A birth date from a request, or a refusal that does not repeat it. */
@@ -33,8 +34,8 @@ ageRouter.get('/', authenticate, async (req: Request, res: Response, next: NextF
 // POST /api/age — my birth date, once. Answers with the status, never the date.
 ageRouter.post('/', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { timeZone, sure, ...date } = readBirthDate(req.body);
-    res.set('Cache-Control', 'no-store').json({ status: await giveBirthDate(req.user!.userId, date, timeZone, sure) });
+    const { timeZone, sure, closes, ...date } = readBirthDate(req.body);
+    res.set('Cache-Control', 'no-store').json({ status: await giveBirthDate(req.user!.userId, date, timeZone, sure, closes) });
   } catch (err) {
     next(err);
   }

@@ -1,5 +1,6 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
+import { closedUserIds } from '../services/closedAccounts';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
 import { getCreatorGrowthMetrics, generatePostStreamSummary, updateCreatorDailyMetrics } from '../services/creatorGrowth';
@@ -53,7 +54,7 @@ creatorGrowthRouter.get('/:id/post-stream-summary', authenticate, async (req: Re
     let topFans: any[] = [];
     if (summary.topFanUserIds.length > 0) {
       topFans = await prisma.user.findMany({
-        where: { id: { in: summary.topFanUserIds } },
+        where: { id: { in: summary.topFanUserIds, notIn: [...(await closedUserIds())] } },
         select: { id: true, username: true, displayName: true, avatarUrl: true },
       });
     }

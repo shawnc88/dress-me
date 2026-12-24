@@ -2,12 +2,14 @@ import { under18UserIds } from '../services/ageCheck';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { getBlockedCreatorIds, getBlockedUserIds } from '../utils/moderation';
 import { publicCreatorSelect } from './streams';
 import { lockKey } from '../services/paymentLedger';
 import { plusIsLive } from '../services/plus';
 
 export const growthRouter = Router();
+hideClosed(growthRouter, { creatorId: 'creator', streamId: 'stream' });
 
 // ─── STREAK SYSTEM ──────────────────────────────────────────────
 

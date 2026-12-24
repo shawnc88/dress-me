@@ -7,6 +7,7 @@ import { invalidateHiddenCreators } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
 import { openPayoutReview } from '../services/paymentLedger';
 import { ageStatuses } from '../services/ageCheck';
+import { closedAccountsChanged, closedCreatorIds, closedUserIds, isClosed } from '../services/closedAccounts';
 import { correctBirthDate } from '../services/birthDate';
 import { readBirthDate } from './age';
 
@@ -146,6 +147,9 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
       ];
     }
     if (role) where.role = role;
+    // Owners see closed accounts, marked closed. Moderators don't: they may not be told why.
+    const closed = await closedUserIds();
+    if (req.user!.role !== 'ADMIN') where.id = { notIn: [...closed] };
 
     const users = await prisma.user.findMany({
       where,
@@ -179,7 +183,7 @@ adminRouter.get('/users', async (req: Request, res: Response, next: NextFunction
       users: items.map(({ creatorProfile, ...u }) => ({
         ...u,
         liveStreamId: creatorProfile?.streams[0]?.id ?? null,
-        ...(ages ? { ageStatus: ages.get(u.id) } : {}),
+        ...(ages ? { ageStatus: ages.get(u.id), closed: closed.has(u.id) } : {}),
       })),
       nextCursor: hasMore ? items[items.length - 1].id : null,
     });
@@ -217,8 +221,8 @@ adminRouter.patch('/users/:id', async (req: Request, res: Response, next: NextFu
 // PUT /api/admin/users/:id/birth-date — put a wrong birth date right (owners only)
 adminRouter.put('/users/:id/birth-date', requireRole('ADMIN'), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { year, month, day } = readBirthDate(req.body);
-    res.json({ ageStatus: await correctBirthDate(req.params.id, { year, month, day }, req.user!.userId) });
+    const { year, month, day, closes } = readBirthDate(req.body);
+    res.json({ ageStatus: await correctBirthDate(req.params.id, { year, month, day }, req.user!.userId, closes) });
   } catch (err) {
     next(err);
   }
@@ -234,6 +238,11 @@ adminRouter.patch('/users/:id/role', async (req: Request, res: Response, next: N
     // Only ADMIN can set ADMIN role
     if (role === 'ADMIN' && req.user!.role !== 'ADMIN') {
       return res.status(403).json({ error: 'Only admins can promote to admin' });
+    }
+
+    // An owner's account is never closed, so this would open it without anyone looking at the birthday.
+    if (role === 'ADMIN' && (await isClosed(req.params.id))) {
+      return res.status(409).json({ error: 'This account is closed. Correct the birthday first.' });
     }
 
     // An ADMIN's role is only changed by another ADMIN. The condition sits in
@@ -354,6 +363,7 @@ adminRouter.delete('/users/:id', requireRole('ADMIN'), async (req: Request, res:
       prisma.subscription.deleteMany({ where: { userId } }),
       ...removeAccount,
     ]);
+    closedAccountsChanged();
 
     res.json({ deleted: true, anonymized: keepLedger });
   } catch (err) {
@@ -551,7 +561,8 @@ adminRouter.get('/payouts', async (req: Request, res: Response, next: NextFuncti
       where: { id: { in: [...new Set(requests.map(r => r.creatorId))] } },
       select: { id: true, user: { select: { username: true, displayName: true, email: true } } },
     });
-    const creatorMap = new Map(creators.map(c => [c.id, c.user]));
+    const closed = await closedCreatorIds();
+    const creatorMap = new Map(creators.map(c => [c.id, { ...c.user, ...(closed.has(c.id) ? { closed: true } : {}) }]));
     const pendingCreators = [...new Set(requests.filter(r => r.status === 'PENDING').map(r => r.creatorId))];
     const [sources, flags] = await Promise.all([
       giftSources(pendingCreators),
@@ -693,14 +704,17 @@ adminRouter.get('/founding-applications', async (req: Request, res: Response, ne
 });
 
 // GET /api/admin/featured — current ordered list + creator info
-adminRouter.get('/featured', async (_req: Request, res: Response, next: NextFunction) => {
+adminRouter.get('/featured', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const slots = await prisma.featuredSlot.findMany({ orderBy: { position: 'asc' } });
     const creators = await prisma.creatorProfile.findMany({
       where: { id: { in: slots.map(s => s.creatorId) } },
       select: { id: true, isLive: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },
     });
-    const map = new Map(creators.map(c => [c.id, c]));
+    const closed = await closedCreatorIds();
+    const map = new Map(creators
+      .filter(c => req.user!.role === 'ADMIN' || !closed.has(c.id))
+      .map(c => [c.id, { ...c, ...(closed.has(c.id) ? { closed: true } : {}) }]));
     res.json({ slots: slots.map(s => ({ ...s, creator: map.get(s.creatorId) || null })) });
   } catch (err) {
     next(err);
@@ -739,12 +753,15 @@ adminRouter.get('/creators', async (req: Request, res: Response, next: NextFunct
   try {
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const creators = await prisma.creatorProfile.findMany({
-      where: search
-        ? { user: { OR: [
-            { username: { contains: search, mode: 'insensitive' } },
-            { displayName: { contains: search, mode: 'insensitive' } },
-          ] } }
-        : undefined,
+      where: {
+        id: { notIn: [...(await closedCreatorIds())] },
+        ...(search
+          ? { user: { OR: [
+              { username: { contains: search, mode: 'insensitive' } },
+              { displayName: { contains: search, mode: 'insensitive' } },
+            ] } }
+          : {}),
+      },
       orderBy: { totalEarnings: 'desc' },
       take: 20,
       select: { id: true, category: true, isLive: true, user: { select: { username: true, displayName: true, avatarUrl: true } } },

@@ -1,7 +1,8 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { closedAccountsChanged, closedUserIds } from '../services/closedAccounts';
+import { authenticate, authenticateEvenClosed } from '../middleware/auth';
 import { logger } from '../utils/logger';
 import { creatorIdToUserId } from '../utils/moderation';
 import { cancelStripeBilling, endEntitlements } from '../services/accountRemoval';
@@ -129,7 +130,7 @@ moderationRouter.post('/block', authenticate, async (req: Request, res: Response
 moderationRouter.get('/blocked', authenticate, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const blocks = await prisma.userBlock.findMany({
-      where: { blockerId: req.user!.userId },
+      where: { blockerId: req.user!.userId, blockedId: { notIn: [...(await closedUserIds())] } },
       select: { blockedId: true, createdAt: true },
     });
     res.json({ blocked: blocks });
@@ -141,7 +142,7 @@ moderationRouter.get('/blocked', authenticate, async (req: Request, res: Respons
 // DELETE /api/moderation/account — Legacy account deletion endpoint.
 // Kept for older mobile builds. Delegates to the same anonymization logic
 // used by DELETE /api/users/me so both paths stay consistent.
-moderationRouter.delete('/account', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+moderationRouter.delete('/account', authenticateEvenClosed, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.userId;
 
@@ -165,6 +166,7 @@ moderationRouter.delete('/account', authenticate, async (req: Request, res: Resp
       },
     });
     await prisma.ageCheck.deleteMany({ where: { userId } }); // the birth date goes too
+    closedAccountsChanged();
 
     if (creator) {
       await prisma.creatorProfile.update({

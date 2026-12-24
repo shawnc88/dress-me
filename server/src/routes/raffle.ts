@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { closedUserIds } from '../services/closedAccounts';
 
 export const raffleRouter = Router();
 
@@ -70,6 +71,8 @@ raffleRouter.post(
       });
       if (!creator) throw new AppError(403, 'Creator profile required');
 
+      const closed = await closedUserIds();
+
       // Use a transaction for atomicity
       const result = await prisma.$transaction(async (tx) => {
         const raffle = await tx.raffle.findUnique({
@@ -84,7 +87,7 @@ raffleRouter.post(
           return {
             raffleId: raffle.id,
             status: 'DRAWN' as const,
-            winners: raffle.winners.map((w) => ({
+            winners: raffle.winners.filter((w) => !closed.has(w.subscriberUserId)).map((w) => ({
               userId: w.subscriberUserId,
               tier: w.tier,
               rank: w.rank,
@@ -105,6 +108,7 @@ raffleRouter.post(
           where: {
             tier: 'PLUS',
             status: 'ACTIVE',
+            userId: { notIn: [...closed] },
             OR: [
               { currentPeriodEnd: null },
               { currentPeriodEnd: { gt: new Date() } },
@@ -216,6 +220,7 @@ raffleRouter.get(
         include: {
           _count: { select: { entries: true } },
           winners: {
+            where: { subscriberUserId: { notIn: [...(await closedUserIds())] } },
             orderBy: { rank: 'asc' },
             include: {
               subscriber: {

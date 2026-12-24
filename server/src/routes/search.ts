@@ -86,6 +86,7 @@ searchRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
       // Get trending hashtags from recent reels
       const recentReels = await prisma.reel.findMany({
         take: 200,
+        where: { creatorId: { notIn: out.creatorIds } },
         orderBy: { createdAt: 'desc' },
         select: { hashtags: true },
       });
@@ -163,7 +164,7 @@ searchRouter.get('/', optionalAuth, async (req: Request, res: Response, next: Ne
     const matchingReels = await prisma.reel.findMany({
       take: 200,
       select: { hashtags: true },
-      where: { hashtags: { isEmpty: false } },
+      where: { hashtags: { isEmpty: false }, creatorId: { notIn: out.creatorIds } },
     });
     const tagMatches = new Map<string, number>();
     for (const r of matchingReels) {
@@ -288,7 +289,7 @@ searchRouter.get('/explore', optionalAuth, async (req: Request, res: Response, n
       }
       const allReelCats = await prisma.reel.findMany({
         select: { category: true, creatorId: true },
-        where: { category: { not: null } },
+        where: { category: { not: null }, creatorId: { notIn: out.creatorIds } },
         distinct: ['category'],
         take: 40,
       });

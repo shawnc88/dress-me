@@ -4,9 +4,11 @@ import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
 import { requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
 import { logger } from '../utils/logger';
 
 export const creatorTierRouter = Router();
+hideClosed(creatorTierRouter, { creatorId: 'creator' });
 
 // Default tier templates creators can use
 const DEFAULT_TIERS = {

@@ -10,6 +10,7 @@ import { plusLock, settleEntitlements } from './entitlements';
 import { accountIsGone, creditCreatorEarning, lockKey, type Tx } from './paymentLedger';
 import { sessionIsPaid, sessionPaymentKey } from './stripeShapes';
 import { mayGetGifts } from './ageCheck';
+import { isClosed } from './closedAccounts';
 import {
   PLUS_DROP_THREADS,
   grantPlusDrop,
@@ -501,7 +502,7 @@ export async function getGrantPreview(claimCode: string, viewerId: string) {
   if (!grant) throw new GrantError(404, 'That gift code doesn’t exist.', 'GRANT_NOT_FOUND');
 
   let granter: { displayName: string; avatarUrl: string | null } | null = null;
-  if (!grant.hideGranter) {
+  if (!grant.hideGranter && !(await isClosed(grant.granterId))) {
     const row = await prisma.user.findUnique({
       where: { id: grant.granterId },
       select: { displayName: true, avatarUrl: true },
@@ -646,7 +647,7 @@ export async function createFanSubGrant(input: CreateFanSubGrantInput) {
       })
       .catch(() => null),
   ]);
-  const who = granter?.displayName || granter?.username || 'Someone';
+  const who = (!(await isClosed(input.granterId)) && (granter?.displayName || granter?.username)) || 'Someone';
   const creatorName = creator?.user?.displayName || creator?.user?.username || 'a creator';
   const tierLabel = input.tierName === 'INNER_CIRCLE' ? 'Inner Circle' : input.tierName === 'VIP' ? 'VIP' : 'Supporter';
 

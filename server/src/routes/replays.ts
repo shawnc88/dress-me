@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { logger } from '../utils/logger';
 import { heartsOnStreams } from '../services/hearts';
@@ -13,6 +14,7 @@ import { threadsToCents } from '../utils/revenue';
 export const replayRouter = Router();
 /** Mounted at /api/streams, after streamRouter — same trick as suiteRouter. */
 export const streamReplayRouter = Router();
+hideClosed(streamReplayRouter, { id: 'stream' });
 
 // ─── Plus perk P6: the replay library ────────────────────────────────────
 // Last 14 days only. That window is the product: it is a reason to keep
@@ -230,7 +232,7 @@ async function watchableReplay<T extends ReplayStream>(stream: T | null, user: R
   if (stream.creator.user.hiddenFromPublic || stream.creator.user.username.startsWith('deleted_')) {
     throw new AppError(404, 'Replay not found');
   }
-  if (user && (await getBlockedCreatorIds(user.userId)).has(stream.creatorId)) throw new AppError(404, 'Replay not found');
+  if (user?.role !== 'ADMIN' && (await getBlockedCreatorIds(user?.userId)).has(stream.creatorId)) throw new AppError(404, 'Replay not found');
   // Before the members and Plus answers: those would say there is one.
   if (await recordingHidden(user, stream.creator.userId)) throw new AppError(404, 'Replay not found');
 

@@ -7,6 +7,7 @@ import { lockKey, type Tx } from '../paymentLedger';
 import { canWatchStream } from '../streamAccess';
 import { emitNotifications } from '../notifications';
 import { ageStatus, assertMayBeOnAir } from '../ageCheck';
+import { isClosed } from '../closedAccounts';
 import { peopleInRoom, removeFromRoom } from '../streaming/livekit';
 
 // Guests on camera. A guest is one more person in the host's own broadcast
@@ -51,7 +52,7 @@ async function openSession(tx: Tx, streamId: string): Promise<{ show: Show; suit
 async function whyNot(tx: Tx, show: Show, userId: string): Promise<'host' | 'gone' | 'blocked' | 'members' | null> {
   if (userId === show.creator.userId) return 'host';
   const user = await tx.user.findUnique({ where: { id: userId }, select: { role: true, deletedAt: true } });
-  if (!user || user.deletedAt) return 'gone';
+  if (!user || user.deletedAt || (await isClosed(userId))) return 'gone';
   if ((await getBlockedUserIds(userId, tx)).has(show.creator.userId)) return 'blocked';
   return (await canWatchStream(show, { userId, role: user.role }, tx)) ? null : 'members';
 }

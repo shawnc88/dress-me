@@ -61,7 +61,7 @@ import { recoverOpenPools } from './services/pools';
 import { notifyShowsStartingSoon } from './services/smartPush';
 import { sweepSocialImports } from './services/socialImport';
 import { bumpMissedRecurringShows } from './services/recurrence';
-import { openAllowedShows } from './services/birthDate';
+import { openAllowedShows, sweepClosedAccounts } from './services/birthDate';
 import { sweepViewerCounts } from './services/presence';
 import { CAMERA_CHECK_MS, sweepCameras } from './services/cameraWatch';
 import { sweepGuests } from './services/suite/guests';
@@ -291,6 +291,11 @@ httpServer.listen(env.PORT, () => {
   // House channels post their scheduled clips; checked every 15 minutes.
   setTimeout(() => { sweepHouseChannels().catch(() => {}); }, 3 * 60 * 1000);
   setInterval(() => { sweepHouseChannels().catch(() => {}); }, 15 * 60 * 1000);
+
+  // Accounts closed for being under 18: finish whatever was missed.
+  const closedSweep = () => { sweepClosedAccounts().catch((err) => logger.error(`Closed accounts check failed: ${err?.message || err}`)); };
+  setTimeout(closedSweep, 30 * 1000);
+  setInterval(closedSweep, 60 * 60 * 1000);
 
   // Imported YouTube uploads: refresh every 30 minutes (and once shortly after boot)
   setInterval(() => { sweepSocialImports().catch(() => {}); }, 30 * 60 * 1000);

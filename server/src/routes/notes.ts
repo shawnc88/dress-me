@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate } from '../middleware/auth';
+import { closedUserIds } from '../services/closedAccounts';
 
 export const noteRouter = Router();
 
@@ -48,7 +49,7 @@ noteRouter.get('/', authenticate, async (req: Request, res: Response, next: Next
     });
     const creatorProfiles = follows.length
       ? await prisma.creatorProfile.findMany({
-          where: { id: { in: follows.map(f => f.creatorId) } },
+          where: { id: { in: follows.map(f => f.creatorId) }, userId: { notIn: [...(await closedUserIds())] } },
           select: { userId: true },
         })
       : [];

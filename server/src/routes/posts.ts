@@ -1,12 +1,15 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma, rawPrisma, savePostImage, deletePostImage, loadStoredImage } from '../utils/prisma';
-import { authenticate } from '../middleware/auth';
+import { closedUserIds } from '../services/closedAccounts';
+import { authenticate, optionalAuth } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { notifyPostLike, notifyComment } from '../services/notifications';
 import multer from 'multer';
 
 export const postRouter = Router();
+hideClosed(postRouter, { id: 'post' });
 
 // Configure multer for image uploads — store in memory as base64
 const upload = multer({
@@ -92,6 +95,7 @@ postRouter.get('/:id/image', async (req: Request, res: Response, next: NextFunct
 // GET /api/posts — Get feed (newest first; ?userId= for one person's posts)
 postRouter.get(
   '/',
+  optionalAuth,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const limit = Math.min(Number(req.query.limit) || 20, 50);
@@ -100,7 +104,7 @@ postRouter.get(
       const ofUser = typeof req.query.userId === 'string' && req.query.userId ? req.query.userId : undefined;
       const posts = await prisma.post.findMany({
         take: limit,
-        ...(ofUser ? { where: { userId: ofUser } } : {}),
+        where: { userId: { ...(ofUser ? { equals: ofUser } : {}), notIn: ofUser && req.user?.role === 'ADMIN' ? [] : [...(await closedUserIds())] } },
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
         orderBy: { createdAt: 'desc' },
         include: {
@@ -113,16 +117,7 @@ postRouter.get(
       });
 
       // Check if the requesting user has liked each post
-      let userId: string | null = null;
-      const authHeader = req.headers.authorization;
-      if (authHeader?.startsWith('Bearer ')) {
-        try {
-          const jwt = require('jsonwebtoken');
-          const { env } = require('../config/env');
-          const payload = jwt.verify(authHeader.slice(7), env.JWT_SECRET) as any;
-          userId = payload.userId;
-        } catch {}
-      }
+      const userId = req.user?.userId;
 
       let likedPostIds = new Set<string>();
       if (userId) {
@@ -196,7 +191,7 @@ postRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const comments = await prisma.postComment.findMany({
-        where: { postId: req.params.id },
+        where: { postId: req.params.id, userId: { notIn: [...(await closedUserIds())] } },
         orderBy: { createdAt: 'asc' },
         include: {
           user: { select: { id: true, username: true, displayName: true, avatarUrl: true } },

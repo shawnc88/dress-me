@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, optionalAuth, requireRole } from '../middleware/auth';
+import { hideClosed } from '../middleware/hideClosed';
 import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
@@ -18,6 +19,7 @@ import {
 } from '../services/suite/guests';
 
 export const suiteRouter = Router();
+hideClosed(suiteRouter, { streamId: 'stream' });
 
 /**
  * Verify the authenticated user owns the stream's creator profile.

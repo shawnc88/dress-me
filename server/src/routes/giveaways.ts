@@ -3,8 +3,11 @@ import { z } from 'zod';
 import { prisma } from '../utils/prisma';
 import { authenticate, requireRole } from '../middleware/auth';
 import { AppError } from '../middleware/error';
+import { hideClosed } from '../middleware/hideClosed';
+import { closedCreatorIds, closedUserIds } from '../services/closedAccounts';
 
 export const giveawayRouter = Router();
+hideClosed(giveawayRouter, { id: 'giveaway' });
 
 const HIGH_VALUE_THRESHOLD_CENTS = 500000; // $5,000 - requires NY/FL registration
 
@@ -24,7 +27,7 @@ const createGiveawaySchema = z.object({
 giveawayRouter.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const giveaways = await prisma.giveaway.findMany({
-      where: { status: 'ACTIVE' },
+      where: { status: 'ACTIVE', creatorId: { notIn: [...(await closedCreatorIds())] } },
       include: {
         creator: {
           // Public response: never the stream key, balance or payout handle.
@@ -188,7 +191,7 @@ giveawayRouter.post(
 
       const giveaway = await prisma.giveaway.findUnique({
         where: { id: req.params.id },
-        include: { entries: true },
+        include: { entries: { where: { userId: { notIn: [...(await closedUserIds())] } } } },
       });
       if (!giveaway) throw new AppError(404, 'Giveaway not found');
       if (giveaway.creatorId !== creator.id) throw new AppError(403, 'Not your giveaway');
