@@ -50,7 +50,8 @@ export const payoutDraft = {
   clear() { try { sessionStorage.removeItem(DRAFT); } catch {} },
 };
 
-const waiting = (c?: IdCheck) => c?.state === 'open' || c?.state === 'processing';
+/** Stripe may know more than we do. After a failed try too: they may have gone back there. */
+const waiting = (c?: IdCheck) => c?.state === 'open' || c?.state === 'processing' || c?.state === 'failed';
 
 /** Asks how the check went when they come back, and every few seconds while Stripe is looking. */
 export function useIdCheck(check: IdCheck | undefined, onChange: (c: IdCheck | undefined) => void) {
@@ -88,13 +89,13 @@ export function IdCheckNote({ check, back }: { check: IdCheck; back: boolean }) 
     no_tries: ["Your ID check didn't go through", "That was the last try here, and it may not be your fault. A person can help you another way. Your money is safe."],
     full: ["We can't start more ID checks this month", "It's not about you: we can only do so many each month. A person can help you sooner. Your money is safe."],
     refused: ["We can't pay you yet", 'You need to be 18 or over to be paid. Was your ID read wrong? Write to us and a person will look at it.'],
-    passed: ['Your ID is checked', 'Tap the button and your payout is on its way to us. You won\'t be asked again.'],
+    passed: ['Your ID is checked', 'Tap the button to send us your payout request. You won\'t be asked for ID again.'],
   }[check.state];
   return (
     <div role="status" className="mt-5 rounded-2xl bg-ink-900 p-4">
       <p className="t-name">{title}</p>
       <p className="mt-1 text-body text-secondary">{detail}</p>
-      {check.state === 'failed' && <p className="mt-1 text-body text-secondary">{check.triesLeft === 1 ? 'You have 1 try left.' : `You have ${check.triesLeft} tries left.`} Or write to <Mail />.</p>}
+      {check.state === 'failed' && <p className="mt-1 text-body text-secondary">{check.triesLeft === 1 ? 'You have 1 try left.' : `You have ${check.triesLeft} tries left.`} Tap the button to try again, or write to <Mail />.</p>}
       {needsSupport(check) && (
         <>
           <a href="mailto:support@bewithme.live" className="q-btn q-btn-lg q-btn-gold mt-4 w-full">Email support</a>

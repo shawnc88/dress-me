@@ -210,9 +210,11 @@ export default function EarningsPage() {
             {payoutError && <p id={`${id}-e`} role="alert" className="pt-2 text-body text-live">{payoutError}</p>}
             {payoutOk && !payoutError && <p role="status" className="pt-2 text-body text-secondary">We have your request. It shows below once it&apos;s paid.</p>}
             {p.idCheck && <IdCheckNote check={p.idCheck} back={!!payoutDraft.read()} />}
-            <button type="button" onClick={requestPayout} aria-busy={requesting || undefined} className="q-btn q-btn-gold q-btn-lg mt-4 w-full">
-              {requesting ? 'Sending your request' : `Pay me ${dollars(available)}`}
-            </button>
+            {p.idCheck?.state !== 'processing' && (
+              <button type="button" onClick={requestPayout} aria-busy={requesting || undefined} className="q-btn q-btn-gold q-btn-lg mt-4 w-full">
+                {requesting ? 'Sending your request' : `Pay me ${dollars(available)}`}
+              </button>
+            )}
             </>)}
           </section>
         )}

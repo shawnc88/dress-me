@@ -232,6 +232,17 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
     expect(creates().map((x) => x.idempotencyKey)).toEqual([`payout_id_${c.id}_0`, `payout_id_${c.id}_1`]);
   });
 
+  it('does not mistake the last failure for the result of a new try', async () => {
+    const c = await newCreator();
+    await failsOnce(c, 'document_expired');
+    expect((await start(c)).body.idCheck).toEqual({ state: 'open', reason: null, triesLeft: 2 });
+    expect(await refresh(c)).toEqual({ state: 'open', reason: null, triesLeft: 2 });
+    stripe.leave(await sessionOf(c), 'consent_declined');
+    expect(await refresh(c)).toEqual({ state: 'failed', reason: 'consent_declined', triesLeft: 2 });
+    stripe.finish(await sessionOf(c), { code: 'document_expired' });
+    expect(await refresh(c)).toEqual({ state: 'failed', reason: 'document_expired', triesLeft: 1 });
+  });
+
   it('counts a result that came from an old link', async () => {
     const c = await newCreator();
     await start(c);

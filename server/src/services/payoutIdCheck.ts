@@ -117,6 +117,9 @@ async function isAdultOnId(sessionId: string): Promise<boolean | null> {
   return null;
 }
 
+/** Stripe gives these before anything was handed in. */
+const WITHOUT_RESULT = ['abandoned', 'consent_declined', 'device_not_supported'];
+
 async function outcome(row: PayoutIdCheck, session: Session | null): Promise<Partial<PayoutIdCheck>> {
   if (!session) return { state: 'canceled' }; // Stripe does not know it, for example after the keys changed
   const reportId = stripeId(session.last_verification_report);
@@ -137,8 +140,9 @@ async function outcome(row: PayoutIdCheck, session: Session | null): Promise<Par
   // Stripe itself turns away people under the age of majority.
   if (code === 'under_supported_age') return { ...counted, state: 'refused', reason: code, checkedAt: new Date() };
   if (session.status === 'canceled') return { ...counted, state: 'canceled', reason: code ?? row.reason };
-  // Leaving halfway is not a result.
-  return { ...counted, state: session.status, reason: session.status === 'processing' || code === 'abandoned' ? null : code };
+  // Leaving halfway is not a result. And while a new try is open, Stripe still names what was wrong with the last one.
+  const old = row.attemptOpen && !!row.reportId && !('reportId' in counted) && !WITHOUT_RESULT.includes(code!);
+  return { ...counted, state: session.status, reason: session.status === 'processing' || code === 'abandoned' || old ? null : code };
 }
 
 /** Brings the row up to date with Stripe. `session` is Stripe's answer, or null when there was nothing to ask. */
@@ -221,7 +225,7 @@ async function takeTry(creatorId: string): Promise<PayoutIdCheck | null> {
     if (row.attemptOpen && row.month === month) return row;
     try {
       return await prisma.$transaction(async (tx) => {
-        const next = await change(row, { month, attemptOpen: true, attempts: row.attempts + (row.attemptOpen ? 0 : 1) }, tx);
+        const next = await change(row, { month, ...(row.attemptOpen ? {} : { attemptOpen: true, attempts: row.attempts + 1, reason: null }) }, tx);
         if (!next) throw changed;
         if (row.month !== month) {
           await tx.payoutIdMonth.createMany({ data: [{ month }], skipDuplicates: true });
