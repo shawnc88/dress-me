@@ -40,6 +40,7 @@ export default function Login() {
         router.push('/');
       }
     } catch (err: any) {
+      if (err?.code === 'ACCOUNT_CLOSED') return; // on the way to the page that says so
       setErrors({
         form: err instanceof ApiError && err.statusCode === 401
           ? "That email and password don't match."

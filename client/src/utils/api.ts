@@ -1,3 +1,5 @@
+import { accountIsClosed } from '@/lib/closedAccount';
+
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
 /**
@@ -14,10 +16,18 @@ export async function fetchWithTimeout(
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(input, { ...init, signal: controller.signal });
+    const res = await fetch(input, { ...init, signal: controller.signal });
+    if (res.status === 403) await noticeClosed(res.clone());
+    return res;
   } finally {
     clearTimeout(id);
   }
+}
+
+/** Whatever they were doing, the answer is the same: this account is closed. */
+async function noticeClosed(res: Response) {
+  const data = await res.json().catch(() => null);
+  if (data?.error?.code === 'ACCOUNT_CLOSED') accountIsClosed(data.pass);
 }
 
 /** The sign-in header for a plain fetch, or nothing when signed out. */
@@ -27,8 +37,8 @@ export function authHeaders(): Record<string, string> {
 }
 
 export class ApiError extends Error {
-  /** `code` is the server's machine-readable reason, when it sent one. */
-  constructor(public statusCode: number, message: string, public code?: string) {
+  /** `code` is the server's machine-readable reason, when it sent one. `closes` = saving that birth date closes the account. */
+  constructor(public statusCode: number, message: string, public code?: string, public closes = false) {
     super(message);
   }
 }
@@ -61,7 +71,8 @@ export async function apiFetch<T = any>(
     throw new ApiError(
       res.status,
       data?.error?.message || `Request failed: ${res.status}`,
-      data?.error?.code
+      data?.error?.code,
+      !!data?.closes
     );
   }
 

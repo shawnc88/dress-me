@@ -24,6 +24,8 @@ interface AdminUser {
   liveStreamId?: string | null;
   /** Sent to owners only. The birth date itself is never sent. */
   ageStatus?: 'not_given' | 'adult' | 'under_18';
+  /** Owners only: under 18, so the account is closed. */
+  closed?: boolean;
   _count: { posts: number; sentGifts: number; chatMessages: number };
 }
 
@@ -207,6 +209,11 @@ export default function AdminUsers() {
                           {isCurrentUser && (
                             <span className="text-[11px] text-decorative">(you)</span>
                           )}
+                          {u.closed && (
+                            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border border-live/20 bg-live/10 text-live">
+                              Closed
+                            </span>
+                          )}
                           {u.hiddenFromPublic && (
                             <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border border-white/[0.12] bg-white/[0.05] text-tertiary">
                               Hidden from public
@@ -274,7 +281,7 @@ export default function AdminUsers() {
                     </div>
                     {u.ageStatus && (
                       <p className="mt-1 pl-[60px] text-[11px] text-decorative">
-                        <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{AGE[u.ageStatus]}</span>
+                        <span className={u.ageStatus === 'under_18' ? 'text-live' : ''}>{u.closed ? 'Under 18, so the account is closed. Correct the birth date to open it.' : AGE[u.ageStatus]}</span>
                         {u.ageStatus !== 'not_given' && (
                           <button type="button" onClick={() => setCorrecting(u)} className="ml-3 min-h-[44px] text-left text-tertiary underline underline-offset-2">
                             Correct birth date
@@ -293,10 +300,11 @@ export default function AdminUsers() {
         step={correcting ? 'ask' : null}
         correct={correcting ? {
           name: correcting.displayName,
-          save: async (date) => {
+          closed: !!correcting.closed,
+          save: async (date, closes) => {
             const { id } = correcting;
-            const { ageStatus } = await apiFetch(`/api/admin/users/${id}/birth-date`, { method: 'PUT', body: JSON.stringify(date) });
-            setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ageStatus } : u)));
+            const { ageStatus } = await apiFetch(`/api/admin/users/${id}/birth-date`, { method: 'PUT', body: JSON.stringify({ ...date, closes }) });
+            setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ageStatus, closed: ageStatus === 'under_18' } : u)));
           },
         } : undefined}
         onClose={() => setCorrecting(null)}

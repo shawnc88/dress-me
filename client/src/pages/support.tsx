@@ -37,6 +37,11 @@ export default function Support() {
             A payment can take a few minutes to confirm. If it has been longer than 15 minutes, email <Mail /> with
             your transaction ID and we&apos;ll sort it out.
           </Faq>
+          <Faq q="Why is my account closed?">
+            Be With Me is for people 18 and over, so an account closes when its birth date is under 18. If the date was wrong,
+            write to <Mail /> from the email on your account and we&apos;ll check it. To delete a closed account, log in and choose
+            Delete account.
+          </Faq>
           <Faq q="How do I report someone?">
             Tap the three dots on a clip, a show or a profile and choose Report or block. If someone is in danger, contact
             your local emergency services first, then email us.

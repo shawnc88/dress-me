@@ -19,7 +19,7 @@ export default function Terms() {
           <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">
             Terms of <span className="text-celebration">Service</span>
           </h1>
-          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 22, 2026</p>
+          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 24, 2026</p>
         </header>
 
         {/* ─── Long-form body — subtle glass, high-contrast, easy to read ─── */}
@@ -36,6 +36,7 @@ export default function Terms() {
           <Section number="1" title="Eligibility">
             <ul className="list-disc pl-5 space-y-1">
               <li>You must be at least <strong>18 years old</strong>. We do not knowingly allow minors on the Service.</li>
+              <li>If you give a birth date that makes you under 18, your account is closed. You cannot sign in and other people cannot see it. Card memberships will not renew; ones paid through Apple can only be cancelled by the person who pays, in iPhone Settings. Balances and payouts are not moved, refunded or lost by the closing itself. If the date was wrong, write to <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>; once it is corrected, or when you turn 18, the account opens again. You can still delete the account while it is closed.</li>
               <li>You must provide accurate, complete registration information and keep it current.</li>
               <li>You must not be barred from using the Service under any applicable law or by a prior account termination.</li>
               <li>One account per person. You are responsible for activity under your account and for keeping your password secure.</li>

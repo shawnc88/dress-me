@@ -19,7 +19,7 @@ interface PayoutRow {
   note: string | null;
   createdAt: string;
   paidAt: string | null;
-  creator: { username: string; displayName: string; email: string } | null;
+  creator: { username: string; displayName: string; email: string; closed?: boolean } | null;
   needsReview?: boolean;
   reviewAmountCents?: number;
   // Pending requests only.
@@ -138,6 +138,7 @@ export default function AdminPayouts() {
                 <p className="text-white font-bold text-base">
                   ${(r.amountCents / 100).toFixed(2)} → {r.creator?.displayName || 'Unknown'}{' '}
                   <span className="text-tertiary font-medium text-sm">@{r.creator?.username}</span>
+                  {r.creator?.closed && <span className="ml-2 text-sm font-medium text-live">Account closed</span>}
                 </p>
                 <p className="text-tertiary text-[13px] mt-0.5">
                   {r.method} · <span className="text-primary select-all">{r.handle}</span>

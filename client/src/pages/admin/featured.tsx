@@ -17,6 +17,7 @@ interface CreatorRow {
   id: string;
   category?: string | null;
   isLive?: boolean;
+  closed?: boolean;
   user: { username: string; displayName: string; avatarUrl?: string | null };
 }
 
@@ -117,6 +118,7 @@ export default function AdminFeatured() {
                 <p className="text-white text-sm font-semibold truncate">
                   {s.user.displayName}
                   {s.isLive && <span className="ml-2 text-live text-[11px] font-bold">● LIVE</span>}
+                  {s.closed && <span className="ml-2 text-live text-[11px] font-bold">Account closed</span>}
                 </p>
                 <p className="text-tertiary text-[11px] truncate">@{s.user.username}{s.category ? ` · ${s.category}` : ''}</p>
               </div>

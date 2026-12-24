@@ -18,7 +18,7 @@ export default function Safety() {
           <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">
             Content + <span className="text-celebration">Safety</span> Policy
           </h1>
-          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: April 19, 2026</p>
+          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 24, 2026</p>
         </header>
 
         {/* ─── Long-form body — subtle glass, high-contrast, easy to read ─── */}
@@ -35,8 +35,11 @@ export default function Safety() {
             <p>These rules apply to all users — viewers, creators, moderators —
             in every part of the Service: live streams, Suite video calls, chat,
             direct messages, reels, stories, posts, profile pages, and gifts.
-            You are 18 or older. Accounts belonging to anyone under 18 will be
-            removed.</p>
+            You are 18 or older. If you give a birth date that makes you under
+            18, your account closes: you are signed out, and nobody can see your
+            profile, shows or posts. If the date was a mistake, write to{' '}
+            <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>{' '}
+            and a person will check it.</p>
           </Section>
 
           <Section number="2" title="Allowed Content">

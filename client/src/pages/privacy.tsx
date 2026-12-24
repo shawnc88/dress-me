@@ -18,7 +18,7 @@ export default function Privacy() {
           <h1 className="font-sans text-3xl md:text-4xl font-extrabold tracking-tight text-white">
             Privacy <span className="text-celebration">Policy</span>
           </h1>
-          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 23, 2026</p>
+          <p className="mt-2 text-sm text-tertiary">Effective Date: April 19, 2026 · Last Updated: December 24, 2026</p>
         </header>
 
         {/* ─── Long-form body — subtle glass, high-contrast, easy to read ─── */}
@@ -37,15 +37,17 @@ export default function Privacy() {
             bcrypt hash — never in plain text), and your birth date.</p>
             <p className="mb-2"><strong>Your birth date.</strong> We ask for it when you sign up. If your
             account is from before we asked at sign-up, we ask once in the app. We use it only
-            to work out whether you are 18 or over, because signing up, going live, being on
-            camera and getting gifts are for adults. No ID is needed. Other people never see
+            to work out whether you are 18 or over, because Be With Me is for adults. No ID is needed. Other people never see
             it, and the app does not show it back to you or to our team. The owner of Be With Me
             can see only whether an account is 18 or over, under 18, or has not answered. If
             the date is wrong, write to{' '}
             <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>{' '}
             and we will correct it. If you tell us at sign-up that you are under 18, we do not
             make an account or keep your details. Your device remembers that answer for a
-            day, without the date.</p>
+            day, without the date. If you tell us later, in an account you already have, the
+            account closes: you cannot sign in and other people cannot see it, and we never tell
+            them why. We keep what is in it, so that it can open again if the date was wrong or
+            when you turn 18, unless you ask us to delete it or delete it yourself.</p>
             <p className="mb-2"><strong>Profile content.</strong> Optional profile photo, bio, links you
             add yourself, and preferences.</p>
             <p className="mb-2"><strong>User-generated content.</strong> Live streams (video + audio),
@@ -177,7 +179,8 @@ export default function Privacy() {
 
           <Section number="10" title="Age Restriction">
             <p className="mb-2">Be With Me is intended for users <strong>18 and older</strong>. We do
-            not knowingly collect personal data from anyone under 18. If you
+            not knowingly collect personal data from anyone under 18, and an account whose
+            birth date is under 18 is closed (see section 1). If you
             believe a child has provided us information, email us at{' '}
             <a href="mailto:stopresolutions1@gmail.com" className="text-accent-violet underline decoration-accent-violet/40 underline-offset-2 transition hover:text-white hover:decoration-white/60 hover:drop-shadow-[0_0_8px_rgba(124,92,255,0.55)]">stopresolutions1@gmail.com</a>{' '}
             and we will delete it promptly.</p>

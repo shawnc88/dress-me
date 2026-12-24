@@ -26,8 +26,10 @@ export function ageOf({ year, month, day }: BirthDate, today = new Date()): numb
 /** Far more likely a slip of the finger than the truth. The server has the same rule. */
 export const isLikelySlip = (age: number) => age < 13 || age > 110;
 
-/** The date as the server wants it, once they have said it is right. */
-export const birthDateBody = (date: BirthDate) => ({ ...date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, sure: true });
+/** The date as the server wants it, once they have said it is right. `closes` = and that it closes their account. */
+export const birthDateBody = (date: BirthDate, closes = false) => ({
+  ...date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, sure: true, ...(closes ? { closes } : {}),
+});
 
 const TOLD = 'bwm:under-18';
 const DAY = 24 * 60 * 60 * 1000;

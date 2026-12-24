@@ -28,6 +28,7 @@ const { default: Signup } = await import('../../client/src/pages/auth/signup');
 const { useAuthStore } = await import('../../client/src/store/authStore');
 const { SuiteInviteModal } = await import('../../client/src/components/suite/SuiteInviteModal');
 const { default: GoLive } = await import('../../client/src/pages/dashboard/go-live');
+const { default: ClosedPage } = await import('../../client/src/pages/closed');
 const { default: SuitePage } = await import('../../client/src/pages/suite/[streamId]');
 
 const NEEDED: Reply = [403, { error: { message: 'from the server', code: 'BIRTH_DATE_NEEDED' } }];
@@ -59,6 +60,11 @@ const fill = async (year: string) => {
   await type(field('Year'), year);
   await tap('Next');
 };
+const YES = /Yes, that's right/;
+/** Under 18 it takes two: the date is right, and so the account closes. */
+const yesClose = async () => { await tap(YES); await tap('Close my account'); };
+const BACK = 'Go back and fix the date';
+const CLOSED: Reply = [403, { error: { message: 'closed', code: 'ACCOUNT_CLOSED' } }];
 const asked = () => text().includes("When's your birthday?");
 const sent = (what: string) => h.calls.filter((c) => c.startsWith(what));
 
@@ -99,12 +105,11 @@ describe('saving', () => {
     await open(BirthDateSheet, { step: 'ask', onClose: () => {}, onDone: done, ...extra });
     await fill('2012');
   };
-  const YES = /Yes, that's right/;
 
   it.each([[502, { error: {} }], [404, { error: { message: 'Not found' } }], [500, { error: { message: 'Internal server error' } }]])('a %s is said in plain words', async (code, body) => {
     h.replies = { 'POST /api/age': [code, body], 'GET /api/age': status('not_given') };
     await openSheet();
-    await tap(YES);
+    await yesClose();
     expect(text()).toContain("That didn't save. Try again.");
     expect(text()).not.toMatch(/Request failed|\b[45]\d\d\b|Not found|Internal/);
   });
@@ -118,7 +123,7 @@ describe('saving', () => {
   it("the server's own words about a wrong date are kept, back on the form", async () => {
     h.replies = { 'POST /api/age': [400, { error: { message: "That date doesn't look right.", code: 'BIRTH_DATE_INVALID' } }] };
     await openSheet();
-    await tap(YES);
+    await yesClose();
     expect(asked()).toBe(true);
     expect(text()).toContain("That date doesn't look right.");
     await type(field('Year'), '1982'); // being put right, so it is no longer said
@@ -128,7 +133,7 @@ describe('saving', () => {
   it('when only the reply is lost, the saved answer is found and shown', async () => {
     h.replies = { 'POST /api/age': 'lost', 'GET /api/age': status('under_18') };
     await openSheet();
-    await tap(YES);
+    await yesClose();
     expect(text()).toContain("You can't go live yet");
     expect(text()).not.toContain("didn't save");
   });
@@ -136,12 +141,12 @@ describe('saving', () => {
   it('with no connection at all it does not claim to know, and looks again before a change', async () => {
     h.replies = { 'POST /api/age': 'lost', 'GET /api/age': 'lost' };
     await openSheet();
-    await tap(YES);
+    await yesClose();
     expect(text()).toContain("We couldn't tell if that saved.");
-    await tap('Change it');
+    await tap(BACK);
     expect(asked()).toBe(false);
     h.replies['GET /api/age'] = status('under_18');
-    await tap('Change it');
+    await tap(BACK);
     expect(text()).toContain("You can't go live yet");
     expect(sent('POST /api/age')).toHaveLength(1);
   });
@@ -149,8 +154,8 @@ describe('saving', () => {
   it('nothing saved: it can be changed', async () => {
     h.replies = { 'POST /api/age': 'lost', 'GET /api/age': ['lost', status('not_given')] };
     await openSheet();
-    await tap(YES);
-    await tap('Change it');
+    await yesClose();
+    await tap(BACK);
     expect(asked()).toBe(true);
     h.replies['POST /api/age'] = status('adult');
     await fill('1982');
@@ -159,13 +164,128 @@ describe('saving', () => {
   });
 
   it('the keyboard keeps its place after "Change it" and on the under-18 screen', async () => {
-    h.replies = { 'POST /api/age': status('under_18') };
+    h.replies = { 'POST /api/age': status('under_18'), 'GET /api/age': status('under_18') };
     await openSheet();
     await tap('Change it');
     expect(document.activeElement).toBe(field('Month'));
     await tap('Next');
     await tap(YES);
+    expect(document.activeElement?.textContent).toContain('Your birthday: July 4, 2012');
+    await tap(BACK);
+    expect(document.activeElement).toBe(field('Month'));
+    await tap('Next');
+    await yesClose();
     expect(document.activeElement?.textContent).toContain('You need to be 18');
+  });
+});
+
+describe('a date under 18', () => {
+  const closed = vi.fn();
+  beforeEach(() => { closed.mockClear(); sessionStorage.clear(); window.addEventListener('bwm:account-closed', closed); });
+  afterEach(() => window.removeEventListener('bwm:account-closed', closed));
+
+  it('says the age and that the account closes, asks twice, and only then sends it', async () => {
+    h.replies = { 'POST /api/age': status('under_18'), 'GET /api/age': CLOSED };
+    await open(BirthDateSheet, { step: 'ask', onClose: () => {}, onDone: () => {} });
+    await fill('2012');
+    expect(text()).toMatch(/That makes you 1\d\./);
+    expect(text()).toContain('Be With Me is for people 18 and over. If this date is right, your account will close.');
+    await tap(YES);
+    expect(text()).toContain('Close your account?');
+    expect([...document.querySelectorAll('.q-btn-gold')].map((b) => b.textContent)).toEqual([BACK]);
+    expect(h.calls).toEqual([]);
+    await tap('Close my account');
+    expect(JSON.parse(sent('POST /api/age')[0].slice('POST /api/age'.length))).toMatchObject({ year: 2012, sure: true, closes: true });
+    expect(closed).toHaveBeenCalled();
+    expect(sessionStorage.getItem('bwm:closed-pass')).toBe('t'); // to delete it with, on the page that follows
+  });
+
+  it('going back sends nothing, and an adult date never says "closes"', async () => {
+    h.replies = { 'POST /api/age': status('adult') };
+    await open(BirthDateSheet, { step: 'ask', onClose: () => {}, onDone: () => {} });
+    await fill('2012');
+    await tap(YES);
+    await tap(BACK);
+    await fill('1992');
+    expect(text()).not.toContain('will close');
+    await tap(YES);
+    expect(h.calls).toHaveLength(1);
+    expect(h.calls[0]).not.toContain('closes');
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it('when the server counts them younger than this phone does, they are told before it is sent again', async () => {
+    h.replies = { 'POST /api/age': [400, { closes: true, error: { message: 'x', code: 'BIRTH_DATE_INVALID' } }] };
+    await open(BirthDateSheet, { step: 'ask', onClose: () => {}, onDone: () => {} });
+    await fill('1992');
+    await tap(YES);
+    expect(text()).toContain('your account will close');
+    await tap(YES);
+    expect(text()).toContain('Close your account?');
+    expect(sent('POST /api/age')).toHaveLength(1);
+  });
+
+  it('an owner is warned before a date that closes an account, and told when one opens it', async () => {
+    const save = vi.fn(async () => {});
+    const form = (closes: boolean) => ({ step: 'ask', onClose: () => {}, onDone: () => {}, correct: { name: 'Sam', closed: closes, save } });
+    await open(BirthDateSheet, form(false));
+    await fill('2012');
+    expect(text()).toContain('saving it closes their account');
+    expect([...document.querySelectorAll('.q-btn-gold')].map((b) => b.textContent)).toEqual(['Change it']);
+    await tap('Close account');
+    expect(save).toHaveBeenLastCalledWith({ year: 2012, month: 7, day: 4 }, true);
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    await open(BirthDateSheet, form(true));
+    await fill('1992');
+    expect(text()).toContain('their account opens again');
+    await tap(YES);
+    expect(save).toHaveBeenLastCalledWith({ year: 1992, month: 7, day: 4 }, false);
+  });
+
+  it('any refused request says the account is closed, whoever asked', async () => {
+    h.replies = { 'GET /api/anything': CLOSED, 'GET /api/other': NEEDED };
+    const { apiFetch, fetchWithTimeout } = await import('../../client/src/utils/api');
+    await expect(apiFetch('/api/other')).rejects.toMatchObject({ code: 'BIRTH_DATE_NEEDED' });
+    expect(closed).not.toHaveBeenCalled();
+    await expect(apiFetch('/api/anything')).rejects.toMatchObject({ code: 'ACCOUNT_CLOSED' });
+    expect((await (await fetchWithTimeout('http://x/api/anything')).json()).error.code).toBe('ACCOUNT_CLOSED'); // still readable
+    expect(closed).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the closed page', () => {
+  const DELETE = 'DELETE /api/users/me';
+  const show = async (pass?: string) => {
+    localStorage.clear();
+    sessionStorage.clear();
+    if (pass) sessionStorage.setItem('bwm:closed-pass', pass);
+    await open(ClosedPage);
+  };
+  it('says why, how to write in, and lets them delete the account after asking once more', async () => {
+    h.replies = { [DELETE]: [200, { deleted: true }] };
+    await show('pass');
+    expect(text()).toContain('Be With Me is for people 18 and over');
+    expect(document.querySelector('a[href^="mailto:support@bewithme.live"]')).toBeTruthy();
+    await tap('Delete account');
+    expect(h.calls).toEqual([]);
+    await tap('Delete');
+    expect(sent(DELETE)).toHaveLength(1);
+    expect(text()).toContain('Your account is deleted');
+    expect(sessionStorage.getItem('bwm:closed-pass')).toBeNull();
+  });
+  it('without a pass, or with one that ran out, it asks them to log in first', async () => {
+    await show();
+    expect(button('Delete account')).toBeUndefined();
+    expect(document.querySelector('a[href="/auth/login"]')).toBeTruthy();
+    await act(async () => root.unmount());
+    root = createRoot(box);
+    h.replies = { [DELETE]: [401, { error: { message: 'Invalid or expired token' } }] };
+    await show('old');
+    await tap('Delete account');
+    await tap('Delete');
+    expect(text()).toContain('Log in again');
+    expect(document.querySelector('a[href="/auth/login"]')).toBeTruthy();
   });
 });
 
@@ -225,12 +345,12 @@ describe('an invite on camera', () => {
   const no = vi.fn();
   const invited = (ms = 60_000) => { no.mockClear(); return open(SuiteInviteModal, { streamId: 's1', isOpen: true, onAccept: () => {}, onDecline: () => no(), expiresAt: new Date(Date.now() + ms).toISOString() }); };
 
-  it('closes for good after an answer under 18, which has already ended it', async () => {
-    h.replies = { [RESPOND]: [NEEDED, [400, { error: { message: 'This invite has ended.' } }]], 'POST /api/age': status('under_18') };
+  it('closes for good for an owner who once answered under 18', async () => {
+    h.replies = { [RESPOND]: [NEEDED, [400, { error: { message: 'This invite has ended.' } }]], 'POST /api/age': status('under_18'), 'GET /api/age': status('under_18') };
     await invited();
     await tap('Join');
     await fill('2012');
-    await tap(/Yes, that's right/);
+    await yesClose();
     await tap('OK');
     expect(no).toHaveBeenCalledTimes(1);
   });
@@ -392,8 +512,9 @@ describe('opening the app', () => {
     h.replies['POST /api/age'] = status('under_18');
     await openApp();
     await pass(5000);
+    h.replies[AGE] = status('under_18');
     await fill('2010');
-    await tap(/Yes, that's right/);
+    await yesClose();
     expect(text()).toContain('You can go live at 18');
     expect(text()).not.toContain("You can't go live yet");
   });

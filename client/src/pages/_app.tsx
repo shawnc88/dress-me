@@ -1,7 +1,7 @@
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/router';
+import Router, { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
 import { Inter, Bricolage_Grotesque } from 'next/font/google';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -18,7 +18,8 @@ import { captureFirstTouch } from '@/lib/analytics';
 import { GiftReplayHost } from '@/components/spectacle/GiftReplayHost';
 import { useBackNavigation } from '@/lib/back';
 import { useStoredReminder } from '@/hooks/useReminder';
-import { useReturnAfterSignIn } from '@/lib/signIn';
+import { forgetReturn, useReturnAfterSignIn } from '@/lib/signIn';
+import { ACCOUNT_CLOSED } from '@/lib/closedAccount';
 import '@/styles/globals.css';
 
 // App-wide overlays. None of them draws anything at first paint (a banner that
@@ -53,6 +54,7 @@ const TAB_BAR_HIDDEN = new Set([
   '/auth/forgot-password',
   '/auth/reset-password',
   '/onboarding',
+  '/closed',
   '/stream/[id]',
   '/suite/[streamId]',
   '/admin',
@@ -115,6 +117,16 @@ function WholeApp({ Component, pageProps }: AppProps) {
     }
     window.addEventListener('bwm:plus-paywall', onPaywall);
     return () => window.removeEventListener('bwm:plus-paywall', onPaywall);
+  }, []);
+  // Their account is closed: signed out here, and told why.
+  useEffect(() => {
+    function onClosed() {
+      forgetReturn();
+      useAuthStore.getState().logout();
+      if (Router.pathname !== '/closed') void Router.replace('/closed');
+    }
+    window.addEventListener(ACCOUNT_CLOSED, onClosed);
+    return () => window.removeEventListener(ACCOUNT_CLOSED, onClosed);
   }, []);
   // Hydrate identity once for the whole app: seeds from the localStorage
   // snapshot for instant paint, then refreshes from /api/auth/me.

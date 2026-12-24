@@ -323,7 +323,7 @@ export default function PublicProfile({ og }: { og: OgProfile | null }) {
             </div>
 
             <h1 className="font-display text-3xl font-[750] leading-[1.05] text-white mb-1 animate-rise opacity-0">{user.displayName}</h1>
-            <p className="text-secondary text-sm mb-3 animate-rise opacity-0" style={{ animationDelay: '60ms' }}>@{user.username}</p>
+            <p className="text-secondary text-sm mb-3 animate-rise opacity-0" style={{ animationDelay: '60ms' }}>@{user.username}{user.closed && <span className="text-live"> · Account closed, only owners see this</span>}</p>
 
             {/* Live / next-show status — the appointment-viewing hook, above everything */}
             {liveStream ? (
