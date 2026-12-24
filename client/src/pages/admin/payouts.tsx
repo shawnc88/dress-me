@@ -16,7 +16,7 @@ const idCheckWords = ({ status, at, by, ageRead }: IdCheck) => {
   if (status === 'checked') return `ID checked${when}${ageRead ? '' : '. Age checked by Stripe only'}`;
   if (status === 'by_hand') return `Checked by hand${by ? ` by @${by}` : ''}${when}`;
   if (status === 'under_18') return `The ID says under 18${when}`;
-  if (status === 'age_refused') return `Stripe turned them away because of their age${when}`;
+  if (status === 'age_refused') return `Stripe turned them away${when} because of their age`;
   return 'ID not checked';
 };
 const mayBePaid = ({ status }: IdCheck) => status === 'checked' || status === 'by_hand';
@@ -124,7 +124,8 @@ export default function AdminPayouts() {
   return (
     <div className="min-h-screen bg-ink-950 text-white">
       <Head><title>Payouts - Admin</title></Head>
-      <div className="max-w-[720px] mx-auto px-4 py-6 pb-24 safe-area-pb space-y-6">
+      {/* safe-area-pb cancels pb-24, which would leave the hand-check button under the tab bar. */}
+      <div className={`max-w-[720px] mx-auto px-4 py-6 space-y-6 ${idCheckOn ? 'pb-[calc(6rem+env(safe-area-inset-bottom,0px))]' : 'pb-24 safe-area-pb'}`}>
         <div className="flex items-center gap-3">
           <Link href="/admin" onClick={(e) => { e.preventDefault(); goBack('/admin'); }} className="w-10 h-10 rounded-full bg-white/[0.05] border border-white/10 flex items-center justify-center text-primary hover:text-white transition-colors">
             <ChevronLeft className="w-5 h-5" />
