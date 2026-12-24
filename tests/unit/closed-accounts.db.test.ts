@@ -65,6 +65,8 @@ describe.skipIf(!isLocal)('closed accounts (database)', async () => {
   const push = await import('../../server/src/services/pushNotifications');
   const { setupChatSocket } = await import('../../server/src/services/streaming/chat');
 
+  await import('../../server/src/index'); // the stand-in, loaded before several at once ask for it
+
   // Same order as server/src/index.ts.
   const MOUNTS = [
     ['auth', 'authRouter', '/auth'], ['users', 'userRouter', '/users'], ['streams', 'streamRouter', '/streams'], ['subscriptions', 'subscriptionRouter', '/subscriptions'],
