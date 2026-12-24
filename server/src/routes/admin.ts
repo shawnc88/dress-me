@@ -633,7 +633,8 @@ adminRouter.post('/payouts/:id/paid', async (req: Request, res: Response, next: 
         if (req.body?.acknowledgedNoIdCheck !== idCheck.status) {
           throw new AppError(409, idCheck.status === 'under_18'
             ? "Stripe's ID check says this creator is under 18. Look into it before paying."
-            : "This creator's ID has not been checked. Look into it before paying.")
+            : idCheck.status === 'age_refused' ? 'Stripe turned this creator away because of their age. Look into it before paying.'
+              : "This creator's ID has not been checked. Look into it before paying.")
             .withCode('ID_CHECK_MISSING', { idCheck: idCheck.status });
         }
         logger.info(`Payout ${reqRow.id} paid without an ID check by owner ${req.user!.userId}`);
@@ -695,34 +696,38 @@ adminRouter.post('/payouts/:id/reject', async (req: Request, res: Response, next
 
 // ─── ID check before a payout ──────────────────────────────────────────────
 
-const creatorByUsername = async (username: string) => {
-  const creator = await prisma.creatorProfile.findFirst({
-    where: { user: { username: { equals: username.trim().replace(/^@/, ''), mode: 'insensitive' }, deletedAt: null } },
-    select: { id: true, user: { select: { username: true, displayName: true } } },
-  });
-  if (!creator) throw new AppError(404, 'No creator has that username.');
-  return creator;
+const idCheckOf = async (creatorId: string) => {
+  const { user } = await prisma.creatorProfile.findUniqueOrThrow({ where: { id: creatorId }, select: { user: { select: { username: true, displayName: true } } } });
+  return { creatorId, ...user, idCheck: (await idChecksForOwner([creatorId])).get(creatorId) };
 };
 
 // GET /api/admin/id-checks/:username — whether this creator may be paid. Only the result, nothing from the ID.
 adminRouter.get('/id-checks/:username', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (req.user!.role !== 'ADMIN') return res.status(403).json({ error: 'Admin only' });
-    const { id, user } = await creatorByUsername(req.params.username);
-    res.json({ ...user, idCheck: (await idChecksForOwner([id])).get(id) });
+    const username = req.params.username.trim().replace(/^@/, '');
+    const named = (name: object) => prisma.creatorProfile.findMany({ where: { user: { username: name, deletedAt: null } }, select: { id: true }, take: 2 });
+    // Two people's names can differ only in capitals. The exact one wins, and a guess between two is never made.
+    let found = await named({ equals: username });
+    // Ignoring capitals makes the database read _ and % as "anything", so they are escaped.
+    if (!found.length) found = await named({ equals: username.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' });
+    if (!found.length) throw new AppError(404, 'No creator has that username.');
+    if (found.length > 1) throw new AppError(409, 'More than one creator has that name. Type it with the same capital letters they use.');
+    res.json(await idCheckOf(found[0].id));
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/admin/id-checks/:username — mark them checked by hand. Kept with who did it and when.
-adminRouter.post('/id-checks/:username', async (req: Request, res: Response, next: NextFunction) => {
+// POST /api/admin/id-checks/:creatorId — mark the person the owner was shown as checked by hand. Kept with who did it and when.
+adminRouter.post('/id-checks/:creatorId', async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (req.user!.role !== 'ADMIN') return res.status(403).json({ error: 'Admin only' });
     if (!payoutIdCheckOn()) throw new AppError(409, 'The ID check is switched off.');
-    const { id, user } = await creatorByUsername(req.params.username);
-    await approveByHand(id, req.user!.userId, req.body?.acknowledgedUnder18 === true);
-    res.json({ ...user, idCheck: (await idChecksForOwner([id])).get(id) });
+    const { creatorId } = req.params;
+    if (!(await prisma.creatorProfile.count({ where: { id: creatorId, user: { deletedAt: null } } }))) throw new AppError(404, 'That creator is not here any more.');
+    await approveByHand(creatorId, req.user!.userId, req.body?.acknowledgedAgeRefused === true);
+    res.json(await idCheckOf(creatorId));
   } catch (err) {
     next(err);
   }

@@ -22,6 +22,10 @@ const pastedSecret = (name: string) =>
       return value || undefined;
     });
 
+/** A whole number. Left empty in the dashboard means the usual one, not zero. */
+const limit = (usual: number) =>
+  z.preprocess((raw) => (typeof raw === 'string' && !raw.trim() ? undefined : raw), z.coerce.number().int().min(0).default(usual));
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().default(3001),
@@ -43,8 +47,8 @@ const envSchema = z.object({
   // Off unless this is the literal 'true' and there is a STRIPE_SECRET_KEY. Each
   // check costs money, so both limits are kept in the database.
   PAYOUT_ID_CHECK_ENABLED: z.string().optional().transform((raw) => raw?.trim()),
-  PAYOUT_ID_CHECK_MONTHLY_MAX: z.coerce.number().int().min(0).default(25),
-  PAYOUT_ID_CHECK_MAX_TRIES: z.coerce.number().int().min(0).default(3),
+  PAYOUT_ID_CHECK_MONTHLY_MAX: limit(25),
+  PAYOUT_ID_CHECK_MAX_TRIES: limit(3),
   // Optional restricted key (rk_). Only it can read the age on an ID.
   STRIPE_IDENTITY_KEY: pastedSecret('STRIPE_IDENTITY_KEY'),
 

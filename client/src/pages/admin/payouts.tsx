@@ -9,16 +9,20 @@ import { apiFetch } from '@/utils/api';
 import { getStoredUser } from '@/utils/authUser';
 
 /** Sent only while creators are asked for ID before they are paid. */
-interface IdCheck { status: 'checked' | 'by_hand' | 'under_18' | 'not_checked'; at: string | null; by: string | null; ageRead: boolean }
+interface IdCheck { status: 'checked' | 'by_hand' | 'under_18' | 'age_refused' | 'not_checked'; at: string | null; by: string | null; ageRead: boolean }
 
 const idCheckWords = ({ status, at, by, ageRead }: IdCheck) => {
   const when = at ? ` on ${new Date(at).toLocaleDateString()}` : '';
   if (status === 'checked') return `ID checked${when}${ageRead ? '' : '. Age checked by Stripe only'}`;
   if (status === 'by_hand') return `Checked by hand${by ? ` by @${by}` : ''}${when}`;
   if (status === 'under_18') return `The ID says under 18${when}`;
+  if (status === 'age_refused') return `Stripe turned them away because of their age${when}`;
   return 'ID not checked';
 };
-const idCheckColor = ({ status }: IdCheck) => (status === 'checked' || status === 'by_hand' ? 'text-accent-green' : status === 'under_18' ? 'text-red-400' : 'text-accent-amber');
+const mayBePaid = ({ status }: IdCheck) => status === 'checked' || status === 'by_hand';
+/** The refusal in a sentence about them, or nothing when there was none. */
+const ageRefusal = ({ status }: IdCheck, who: string) => (status === 'under_18' ? `Stripe's ID check says ${who} is under 18.` : status === 'age_refused' ? `Stripe turned ${who} away because of their age.` : '');
+const idCheckColor = (check: IdCheck) => (mayBePaid(check) ? 'text-accent-green' : check.status === 'not_checked' ? 'text-accent-amber' : 'text-red-400');
 
 interface PayoutRow {
   id: string;
@@ -77,9 +81,10 @@ export default function AdminPayouts() {
 
   async function markPaid(row: PayoutRow) {
     const { id } = row;
-    const unchecked = row.idCheck?.status === 'not_checked' || row.idCheck?.status === 'under_18' ? row.idCheck.status : undefined;
-    if (unchecked && !confirm(unchecked === 'under_18'
-      ? `Stripe's ID check says this creator is under 18. Mark $${(row.amountCents / 100).toFixed(2)} as paid anyway?`
+    const unchecked = row.idCheck && !mayBePaid(row.idCheck) ? row.idCheck : undefined;
+    const refusal = unchecked && ageRefusal(unchecked, 'this creator');
+    if (unchecked && !confirm(refusal
+      ? `${refusal} Mark $${(row.amountCents / 100).toFixed(2)} as paid anyway?`
       : `Nobody has checked this creator's ID. Mark $${(row.amountCents / 100).toFixed(2)} as paid without a check?`,
     )) return;
     const flagged = row.needsReview ? row.reviewAmountCents ?? 0 : null;
@@ -91,7 +96,7 @@ export default function AdminPayouts() {
     try {
       await apiFetch(`/api/admin/payouts/${id}/paid`, {
         method: 'POST',
-        body: JSON.stringify({ reference: refInputs[id] || undefined, acknowledgedReviewCents: flagged ?? undefined, acknowledgedNoIdCheck: unchecked }),
+        body: JSON.stringify({ reference: refInputs[id] || undefined, acknowledgedReviewCents: flagged ?? undefined, acknowledgedNoIdCheck: unchecked?.status }),
       });
     } catch (err: any) {
       setError(err?.message || 'That did not save. Check the request and try again.');
@@ -226,7 +231,7 @@ export default function AdminPayouts() {
           </div>
         ))}
 
-        {idCheckOn && !loading && <CheckByHand onDone={load} />}
+        {idCheckOn && <CheckByHand onDone={load} />}
 
         {settled.length > 0 && (
           <div>
@@ -260,36 +265,48 @@ export default function AdminPayouts() {
   );
 }
 
+interface Found { creatorId: string; username: string; displayName: string; idCheck: IdCheck }
+
 /** For a creator who can't or won't use the face check and wrote to support. */
 function CheckByHand({ onDone }: { onDone: () => void }) {
   const [name, setName] = useState('');
-  const [found, setFound] = useState<{ username: string; displayName: string; idCheck: IdCheck } | null>(null);
+  const [found, setFound] = useState<Found | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  async function send(method: 'GET' | 'POST', username: string, body?: object) {
+  const find = (username: string) => apiFetch<Found>(`/api/admin/id-checks/${encodeURIComponent(username)}`);
+
+  async function look() {
     setBusy(true);
     setError('');
+    setFound(null);
     try {
-      setFound(await apiFetch(`/api/admin/id-checks/${encodeURIComponent(username)}`, { method, ...(body && { body: JSON.stringify(body) }) }));
-      if (method === 'POST') onDone();
+      setFound(await find(name.trim()));
     } catch (err: any) {
-      if (method === 'GET') setFound(null);
       setError(err?.message || 'That did not work. Try again.');
     }
     setBusy(false);
   }
-  function mark() {
-    if (!found) return;
-    const under = found.idCheck.status === 'under_18';
-    if (!confirm(under
-      ? `Stripe's ID check says @${found.username} is under 18. Only go on if you have seen proof that this is wrong. Mark them as checked?`
-      : `Mark @${found.username} as checked by hand? They can then ask for payouts. Your name and the date are kept, and you can't undo it here.`)) return;
-    send('POST', found.username, { acknowledgedUnder18: under });
+  async function mark(who: Found) {
+    const refusal = ageRefusal(who.idCheck, `@${who.username}`);
+    if (!confirm(refusal
+      ? `${refusal} Only go on if you have seen proof that they are 18 or over. Mark them as checked?`
+      : `Mark @${who.username} as checked by hand? They can then ask for payouts. Your name and the date are kept, and you can't undo it here.`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      setFound(await apiFetch<Found>(`/api/admin/id-checks/${who.creatorId}`, { method: 'POST', body: JSON.stringify({ acknowledgedAgeRefused: !!refusal }) }));
+      onDone();
+    } catch (err: any) {
+      setError(err?.message || 'That did not work. Try again.');
+      // Stripe may have answered since they were looked up: show what is true now.
+      await find(who.username).then(setFound).catch(() => {});
+    }
+    setBusy(false);
   }
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !busy) send('GET', name.trim()); }} className="bg-white/[0.03] rounded-3xl border border-white/[0.08] p-4 space-y-3">
+    <form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !busy) look(); }} className="bg-white/[0.03] rounded-3xl border border-white/[0.08] p-4 space-y-3">
       <div>
         <label htmlFor="id-check-name" className="text-white font-bold text-base">Check someone&apos;s ID by hand</label>
         <p className="text-tertiary text-[13px] mt-0.5">For a creator who can&apos;t use the face check and wrote to support. Look at their ID first, and don&apos;t save a copy here.</p>
@@ -313,8 +330,8 @@ function CheckByHand({ onDone }: { onDone: () => void }) {
             <p className="text-white text-sm font-semibold break-words">{found.displayName} <span className="text-tertiary font-medium">@{found.username}</span></p>
             <p className={`text-sm font-bold ${idCheckColor(found.idCheck)}`}>{idCheckWords(found.idCheck)}</p>
           </div>
-          {found.idCheck.status !== 'checked' && found.idCheck.status !== 'by_hand' && (
-            <button type="button" onClick={mark} disabled={busy} className="w-full min-h-[44px] rounded-full bg-accent-green text-ink-950 text-sm font-bold disabled:opacity-50">
+          {!mayBePaid(found.idCheck) && (
+            <button type="button" onClick={() => mark(found)} disabled={busy} className="w-full min-h-[44px] rounded-full bg-accent-green text-ink-950 text-sm font-bold disabled:opacity-50">
               {busy ? 'Saving…' : 'Mark as checked by hand'}
             </button>
           )}

@@ -1683,7 +1683,7 @@ model HelperSpend {
 // off. Read it only through services/payoutIdCheck.ts.
 model PayoutIdCheck {
   creatorId    String    @id // CreatorProfile.id
-  state        String    @default("new") // new | requires_input | processing | canceled | verified | refused (the ID says under 18)
+  state        String    @default("new") // new | requires_input | processing | canceled | verified | refused (too young)
   reason       String? // Stripe's code for what went wrong
   sessionId    String?   @unique
   sessionNo    Int       @default(0) // names the next session, so two taps can't make two
@@ -1695,6 +1695,7 @@ model PayoutIdCheck {
   approvedById String? // the owner who marked them checked by hand
   approvedAt   DateTime?
   checkedAt    DateTime? // when it was verified or refused
+  ownersToldAt DateTime? // the owners were alerted about a refusal
   version      Int       @default(0) // goes up with every change, so an old answer never replaces a newer one
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @default(now()) @updatedAt

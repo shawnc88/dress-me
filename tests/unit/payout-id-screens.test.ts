@@ -119,6 +119,7 @@ describe('Earnings with the ID check', () => {
     ['no_tries', 'document_expired', 'it may not be your fault', false],
     ['full', null, "It's not about you", false],
     ['refused', 'under_18', 'You need to be 18 or over to be paid', false],
+    ['refused', 'under_supported_age', "couldn't check your ID because of your age", false],
   ])('%s (%s) is said in plain words', async (state, reason, words, mayAsk) => {
     idCheck = check(state, reason, 1);
     await open();
@@ -126,5 +127,17 @@ describe('Earnings with the ID check', () => {
     if (reason) expect(text()).not.toContain(reason);
     expect(!!button(/Pay me/)).toBe(mayAsk);
     if (['no_tries', 'full', 'refused'].includes(state)) expect(document.querySelector('a.q-btn[href="mailto:support@bewithme.live"]')).toBeTruthy();
+  });
+
+  it.each([
+    ['consent_declined', "You said no to Stripe's check"],
+    ['country_not_supported', 'Have an ID from another country?'],
+  ])('%s is not counted against them or sent straight into the same wall', async (reason, words) => {
+    idCheck = check('failed', reason, 2);
+    await open();
+    expect(text()).toContain(words);
+    expect(text()).not.toMatch(/tries left|try again/);
+    expect(text()).toContain('support@bewithme.live');
+    if (reason === 'consent_declined') expect(text()).not.toContain("didn't go through");
   });
 });

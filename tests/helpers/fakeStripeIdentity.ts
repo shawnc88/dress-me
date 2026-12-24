@@ -12,7 +12,7 @@ export async function startFakeStripe(listen = 0) {
   const sessions = new Map<string, any>();
   const byKey = new Map<string, { status: number; body: any }>();
   const calls: { method: string; path: string; key: string; idempotencyKey?: string; body: URLSearchParams }[] = [];
-  const control = { down: false, refuseCreate: false, badIdentityKey: false, slowMs: 0 };
+  const control = { down: false, refuseCreate: false, breakCreate: false, badIdentityKey: false, slowMs: 0 };
   let n = 0;
 
   const read = (req: IncomingMessage) => new Promise<string>((done) => {
@@ -34,6 +34,7 @@ export async function startFakeStripe(listen = 0) {
   function answer(method: string, path: string, key: string, body: URLSearchParams, expand: string[]) {
     const [, id, action] = path.match(/^\/v1\/identity\/verification_sessions(?:\/([^/]+)(?:\/(\w+))?)?$/) ?? [];
     if (method === 'POST' && path === '/v1/identity/verification_sessions') {
+      if (control.breakCreate) return problem(500, 'api_error', 'Something went wrong at Stripe.');
       if (control.refuseCreate) return problem(400, 'identity_not_active', 'Your account is not set up to use Identity.');
       const s = {
         id: `vs_${Date.now()}_${++n}`, object: 'identity.verification_session', status: 'requires_input' as Status, type: body.get('type'),

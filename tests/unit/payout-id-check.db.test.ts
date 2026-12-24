@@ -12,7 +12,7 @@ const isLocal = !!url && /@(localhost|127\.0\.0\.1)[:/]/.test(url);
 if (isLocal) process.env.DATABASE_URL = url;
 Object.assign(process.env, { STRIPE_SECRET_KEY: 'sk_test_x', STRIPE_WEBHOOK_SECRET: 'whsec_test' });
 
-const out = vi.hoisted(() => ({ stripe: null as any, alerts: [] as any[] }));
+const out = vi.hoisted(() => ({ stripe: null as any, alerts: [] as any[], alertsDown: false }));
 vi.mock('../../server/node_modules/stripe/esm/stripe.esm.node.js', async (real) => {
   const { startFakeStripe } = await import('../helpers/fakeStripeIdentity');
   const Real = ((await real()) as any).default;
@@ -21,7 +21,7 @@ vi.mock('../../server/node_modules/stripe/esm/stripe.esm.node.js', async (real) 
 });
 vi.mock('../../server/src/index', () => ({ io: { to: () => ({ emit: () => {} }) } }));
 vi.mock('../../server/src/services/email', () => ({ sendModerationAlert: async () => {}, sendOwnerEmail: async () => {} }));
-vi.mock('../../server/src/services/ownerAlerts', () => ({ alertOwners: async (a: unknown) => { out.alerts.push(a); } }));
+vi.mock('../../server/src/services/ownerAlerts', () => ({ alertOwners: async (a: unknown) => { if (!out.alertsDown) out.alerts.push(a); return !out.alertsDown; } }));
 
 describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
   if (!isLocal) return;
@@ -37,7 +37,7 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
   const { adminRouter } = await import('../../server/src/routes/admin');
   const { userRouter } = await import('../../server/src/routes/users');
   const { moderationRouter } = await import('../../server/src/routes/moderation');
-  const { eraseIdChecksOfDeleted } = await import('../../server/src/services/payoutIdCheck');
+  const { eraseIdChecksOfDeleted, sweepIdChecks } = await import('../../server/src/services/payoutIdCheck');
   const stripe = out.stripe as FakeStripe;
 
   let server: any;
@@ -122,9 +122,10 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
   });
   beforeEach(async () => {
     Object.assign(env, { PAYOUT_ID_CHECK_ENABLED: 'true', PAYOUT_ID_CHECK_MONTHLY_MAX: 1000, PAYOUT_ID_CHECK_MAX_TRIES: 3, STRIPE_IDENTITY_KEY: undefined, STRIPE_SECRET_KEY: 'sk_test_x' });
-    Object.assign(stripe.control, { down: false, refuseCreate: false, badIdentityKey: false, slowMs: 0 });
+    Object.assign(stripe.control, { down: false, refuseCreate: false, breakCreate: false, badIdentityKey: false, slowMs: 0 });
     stripe.calls.length = 0;
     out.alerts.length = 0;
+    out.alertsDown = false;
     await prisma.payoutIdMonth.deleteMany();
   });
 
@@ -416,6 +417,42 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
       expect(await failsOnce(c, 'under_supported_age')).toMatchObject({ state: 'refused' });
       expect(out.alerts).toHaveLength(1);
       expect(stripe.sessions.get(await sessionOf(c)).status).toBe('canceled');
+      // Stripe does not say "under 18", so neither do we.
+      expect(out.alerts[0].body).toContain('turned');
+      expect(out.alerts[0].body).not.toContain('18');
+      expect((await call(await newUser('ADMIN'), 'GET', `/admin/id-checks/${c.user.username}`)).body.idCheck.status).toBe('age_refused');
+    });
+
+    it('tells the owner about a refusal later when the alert could not be saved', async () => {
+      const c = await newCreator();
+      out.alertsDown = true;
+      await failsOnce(c, 'under_supported_age');
+      expect(await row(c)).toMatchObject({ state: 'refused', ownersToldAt: null });
+      out.alertsDown = false;
+      await sweepIdChecks(); // too soon: it may be on its way
+      const mine = () => out.alerts.filter((a) => a.aboutUserId === c.user.id);
+      expect(mine()).toHaveLength(0);
+      await prisma.payoutIdCheck.update({ where: { creatorId: c.id }, data: { checkedAt: new Date(Date.now() - 3_600_000) } });
+      env.PAYOUT_ID_CHECK_ENABLED = undefined;
+      await sweepIdChecks();
+      expect(mine()).toHaveLength(0);
+      env.PAYOUT_ID_CHECK_ENABLED = 'true';
+      await sweepIdChecks();
+      await sweepIdChecks();
+      expect(mine()).toHaveLength(1);
+      expect((await row(c)).ownersToldAt).toBeTruthy();
+    });
+
+    it('hears about a refusal even when the message was lost and nobody came back', async () => {
+      const c = await newCreator();
+      await start(c);
+      const id = await sessionOf(c);
+      stripe.submit(id);
+      await event('processing', id);
+      stripe.finish(id, { code: 'under_supported_age' });
+      await sweepIdChecks();
+      expect(await row(c)).toMatchObject({ state: 'refused' });
+      expect(out.alerts.filter((a) => a.aboutUserId === c.user.id)).toHaveLength(1);
     });
   });
 
@@ -435,6 +472,50 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
       expect(await row(c)).toMatchObject({ attempts: 1, attemptOpen: true });
       expect(await balance(c)).toBe(4200);
     });
+
+    it('gives the place in the month back when Stripe refuses to open a check, and only then', async () => {
+      env.PAYOUT_ID_CHECK_MONTHLY_MAX = 2;
+      stripe.control.refuseCreate = true;
+      stripe.control.slowMs = 30;
+      const early = [await newCreator(), await newCreator()];
+      for (const c of early) await Promise.all([start(c), start(c), start(c)]);
+      expect(await people()).toBe(0);
+      Object.assign(stripe.control, { refuseCreate: false, slowMs: 0 });
+      const third = await newCreator();
+      expect((await start(third)).body.url).toBeTruthy();
+      // No answer is not a refusal: a check may have been opened.
+      stripe.control.down = true;
+      expect((await start(early[0])).status).toBe(503);
+      stripe.control.down = false;
+      expect(await people()).toBe(2);
+      stripe.control.breakCreate = true; // nor is trouble at Stripe
+      expect((await start(early[0])).status).toBe(503);
+      stripe.control.breakCreate = false;
+      expect(await people()).toBe(2);
+      expect((await start(early[1])).body.idCheck.state).toBe('full');
+      expect((await start(early[0])).body.url).toBeTruthy();
+      expect(await row(early[0])).toMatchObject({ attempts: 1, attemptOpen: true });
+      expect(await people()).toBe(2);
+    });
+
+    it('keeps the place of someone whose check already cost money', async () => {
+      const c = await newCreator();
+      await failsOnce(c);
+      stripe.sessions.get(await sessionOf(c)).status = 'canceled';
+      stripe.control.refuseCreate = true;
+      expect((await start(c)).status).toBe(503);
+      expect(await people()).toBe(1);
+    });
+  });
+
+  it('lets one person ask Stripe only so often', async () => {
+    const [c, other] = [await newCreator(), await newCreator()];
+    await start(c);
+    const all = await Promise.all(Array.from({ length: 40 }, () => call(c.user, 'POST', '/threads/payout-check/refresh')));
+    expect(all.filter((r) => r.status === 200)).toHaveLength(29);
+    const no = await start(c);
+    expect(no).toMatchObject({ status: 429, body: { error: { message: expect.stringContaining('Try again in a minute') } } });
+    expect((await start(other)).body.url).toBeTruthy();
   });
 
   describe('owner', () => {
@@ -447,8 +528,9 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
       await passes(checked);
       await start(byHand);
       const path = `/admin/id-checks/${byHand.user.username}`;
-      expect((await call(admin, 'GET', path)).body).toMatchObject({ username: byHand.user.username, idCheck: { status: 'not_checked' } });
-      expect((await call(admin, 'POST', `/admin/id-checks/@${byHand.user.username.toUpperCase()}`)).body.idCheck).toMatchObject({ status: 'by_hand', by: admin.username, at: expect.any(String) });
+      expect((await call(admin, 'GET', `/admin/id-checks/@${byHand.user.username.toUpperCase()}`)).body.creatorId).toBe(byHand.id);
+      expect((await call(admin, 'GET', path)).body).toMatchObject({ creatorId: byHand.id, username: byHand.user.username, idCheck: { status: 'not_checked' } });
+      expect((await call(admin, 'POST', `/admin/id-checks/${byHand.id}`)).body.idCheck).toMatchObject({ status: 'by_hand', by: admin.username, at: expect.any(String) });
       expect(await row(byHand)).toMatchObject({ approvedById: admin.id, approvedAt: expect.any(Date) });
       expect(stripe.sessions.get(await sessionOf(byHand)).status).toBe('canceled');
       expect(await event('canceled', await sessionOf(byHand))).toBe(200);
@@ -470,17 +552,81 @@ describe.skipIf(!isLocal)('ID check before a payout (database)', async () => {
       expect((await pay(waiting)).body.error.code).toBe('ALREADY_SETTLED');
     });
 
-    it('needs a second yes when the ID says under 18, and only an owner may do it', async () => {
+    it('needs a second yes after a refusal for age, and only an owner may do it', async () => {
       const admin = await newUser('ADMIN');
       const mod = await newUser('MODERATOR');
       const c = await newCreator();
       await failsOnce(c, 'under_supported_age');
-      const path = `/admin/id-checks/${c.user.username}`;
+      const path = `/admin/id-checks/${c.id}`;
       for (const who of [mod, c.user]) for (const m of ['GET', 'POST']) expect((await call(who, m, path)).status).toBe(403);
-      expect((await call(admin, 'POST', path)).body.error.code).toBe('ID_SAYS_UNDER_18');
-      expect((await call(admin, 'POST', path, { acknowledgedUnder18: true })).body.idCheck.status).toBe('by_hand');
+      expect((await call(admin, 'POST', path)).body.error.code).toBe('ID_AGE_REFUSED');
+      expect((await call(admin, 'POST', path, { acknowledgedAgeRefused: true })).body.idCheck.status).toBe('by_hand');
       expect((await ask(c)).status).toBe(200);
-      expect((await call(admin, 'POST', '/admin/id-checks/nobody_here')).status).toBe(404);
+      for (const m of ['GET', 'POST']) expect((await call(admin, m, '/admin/id-checks/nobody_here')).status).toBe(404);
+    });
+
+    it('finds the person who was typed, never someone with a name that looks alike', async () => {
+      const admin = await newUser('ADMIN');
+      const t = `${Date.now()}`.slice(-8);
+      const named = async (username: string) => {
+        const c = await newCreator();
+        await prisma.user.update({ where: { id: c.user.id }, data: { username } });
+        return c;
+      };
+      const look = async (name: string) => { const r = await call(admin, 'GET', `/admin/id-checks/${encodeURIComponent(name)}`); return r.body.creatorId ?? r.status; };
+      const wrong = await named(`annaXlee${t}`);
+      expect([await look(`anna_lee${t}`), await look(`ANNA_LEE${t}`), await look(`anna%${t}`), await look('%')]).toEqual([404, 404, 404, 404]);
+      const right = await named(`anna_lee${t}`);
+      expect([await look(`anna_lee${t}`), await look(`Anna_Lee${t}`)]).toEqual([right.id, right.id]);
+      const [big, small] = [await named(`Mia${t}`), await named(`mia${t}`)];
+      expect([await look(`Mia${t}`), await look(`mia${t}`), await look(`MIA${t}`)]).toEqual([big.id, small.id, 409]);
+      await call(admin, 'POST', `/admin/id-checks/${right.id}`);
+      expect([(await ask(right)).status, (await ask(wrong)).status]).toEqual([200, 403]);
+    });
+
+    it('still hears that someone is under 18 after marking them by hand while Stripe was looking', async () => {
+      env.STRIPE_IDENTITY_KEY = 'rk_test_x';
+      const admin = await newUser('ADMIN');
+      const c = await newCreator();
+      await start(c);
+      const id = await sessionOf(c);
+      stripe.submit(id);
+      await event('processing', id);
+      const path = `/admin/id-checks/${c.id}`;
+      expect((await call(admin, 'POST', path)).body.idCheck.status).toBe('by_hand');
+      expect((await ask(c)).status).toBe(200); // asked before Stripe was done
+      stripe.finish(id, { dob: { year: new Date().getUTCFullYear() - 12, month: 1, day: 1 } });
+      expect(await event('verified', id)).toBe(200);
+      expect(out.alerts).toHaveLength(1);
+      expect(out.alerts[0].body).toContain('look at any payout that is waiting');
+      const waiting = (await call(admin, 'GET', '/admin/payouts')).body.requests.find((r: any) => r.creatorId === c.id);
+      expect(waiting.idCheck).toMatchObject({ status: 'under_18', by: null, ageRead: true });
+      expect((await call(admin, 'POST', `/admin/payouts/${waiting.id}/paid`, {})).body.error.code).toBe('ID_CHECK_MISSING');
+      expect((await payouts(c)).idCheck.state).toBe('refused');
+      // Now they know, and may decide again.
+      expect((await call(admin, 'POST', path)).body.error.code).toBe('ID_AGE_REFUSED');
+      expect((await call(admin, 'POST', path, { acknowledgedAgeRefused: true })).body.idCheck).toMatchObject({ status: 'by_hand', by: admin.username });
+      expect((await payouts(c)).idCheck.state).toBe('passed');
+    });
+
+    it('reads an answer that never reached us before marking by hand, and is not stopped by Stripe being down', async () => {
+      const admin = await newUser('ADMIN');
+      const c = await newCreator();
+      await start(c);
+      stripe.finish(await sessionOf(c), { code: 'under_supported_age' });
+      expect((await call(admin, 'POST', `/admin/id-checks/${c.id}`)).body.error.code).toBe('ID_AGE_REFUSED');
+      const other = await newCreator();
+      await start(other);
+      stripe.control.down = true;
+      expect((await call(admin, 'POST', `/admin/id-checks/${other.id}`)).body.idCheck.status).toBe('by_hand');
+      // The link they still had is closed once Stripe is back.
+      stripe.control.down = false;
+      const id = await sessionOf(other);
+      expect(stripe.sessions.get(id).status).toBe('requires_input');
+      await sweepIdChecks();
+      expect(stripe.sessions.get(id).status).toBe('canceled');
+      expect((await payouts(other)).idCheck.state).toBe('passed');
+      expect((await start(other)).body.url).toBeUndefined();
     });
   });
 

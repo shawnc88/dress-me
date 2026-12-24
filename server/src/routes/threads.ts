@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import Stripe from 'stripe';
 import { prisma } from '../utils/prisma';
@@ -867,8 +868,18 @@ threadRouter.get('/payout-check', (_req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store').json({ on: payoutIdCheckOn() });
 });
 
+// Each of these asks Stripe, on the same account that takes card payments. The page asks every 8 seconds at most.
+const idCheckLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => (req as Request).user!.userId,
+  message: { error: { message: 'That was a lot at once. Try again in a minute.' } },
+});
+
 // POST /api/threads/payout-check/start — a fresh link to Stripe's check, only when a payout could go out now.
-threadRouter.post('/payout-check/start', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+threadRouter.post('/payout-check/start', authenticate, idCheckLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     if (!payoutIdCheckOn()) throw new AppError(409, 'You don\'t need an ID check right now. Ask for your payout again.').withCode('ID_CHECK_OFF');
     const { creator } = await readyForPayout(prisma, req.user!.userId);
@@ -879,7 +890,7 @@ threadRouter.post('/payout-check/start', authenticate, async (req: Request, res:
 });
 
 // POST /api/threads/payout-check/refresh — ask Stripe how the check went, in case its message never came.
-threadRouter.post('/payout-check/refresh', authenticate, async (req: Request, res: Response, next: NextFunction) => {
+threadRouter.post('/payout-check/refresh', authenticate, idCheckLimiter, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const creator = await prisma.creatorProfile.findUnique({ where: { userId: req.user!.userId }, select: { id: true } });
     if (!creator) throw new AppError(403, 'Creator profile required');

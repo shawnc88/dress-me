@@ -49,7 +49,7 @@ import { noteRouter } from './routes/notes';
 import { fanClubRouter } from './routes/fanClub';
 import { playbookRouter } from './routes/playbook';
 import { callRouter } from './routes/calls';
-import { eraseIdChecksOfDeleted } from './services/payoutIdCheck';
+import { sweepIdChecks } from './services/payoutIdCheck';
 import { ageRouter } from './routes/age';
 import { helperRouter } from './routes/helper';
 import { sweepWelcomes } from './services/welcome';
@@ -305,8 +305,8 @@ httpServer.listen(env.PORT, () => {
     openAllowedShows().catch(() => {});
   }, 5 * 60 * 1000);
 
-  // ID checks of deleted accounts that Stripe has not been told to erase yet.
-  setInterval(() => { eraseIdChecksOfDeleted().catch(() => {}); }, 60 * 60 * 1000);
+  // ID checks: what a lost message from Stripe or a restart left undone.
+  setInterval(() => { sweepIdChecks().catch(() => {}); }, 60 * 60 * 1000);
 
   // People who close the app without leaving drop out of the viewer counts.
   setInterval(() => { sweepViewerCounts().catch(() => {}); }, 15 * 1000);

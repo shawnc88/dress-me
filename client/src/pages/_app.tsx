@@ -67,6 +67,7 @@ const TAB_BAR_HIDDEN = new Set([
   '/messages/[id]',
   '/payment/success',
   '/payment/cancel',
+  '/payment/id-check',
   // Wave 2 flow surfaces: the gift composer, the unwrap ceremony, the replay player
   '/gift/plus',
   '/claim/[code]',

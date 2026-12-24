@@ -16,11 +16,11 @@ const SELFIE = "Stripe couldn't match your selfie with the photo on your ID. Fin
 const PHOTO = "Stripe couldn't read your ID well enough. Lay it flat in good light, with the whole ID in the picture.";
 /** Stripe's codes in our words. Anything new gets the last line. */
 const REASONS: Record<string, string> = {
-  consent_declined: "You said no to Stripe's check. That's fine. You can still do it, or write to us for another way.",
+  consent_declined: "That's fine, and it didn't use up a try.",
   document_expired: 'That ID is out of date. Use one that still counts today.',
   document_type_not_supported: "Stripe can't use that kind of ID. Try a passport, a driver's license or a national ID card.",
   document_unverified_other: PHOTO,
-  country_not_supported: "Stripe can't check IDs from that country yet. Write to us and a person will help you another way.",
+  country_not_supported: "Stripe can't check IDs from that country yet. A person can help you another way.",
   device_not_supported: "The camera didn't work there. Open bewithme.live on another phone and try from your Earnings page.",
   selfie_document_missing_photo: 'That ID has no clear photo of you. Use one that does.',
   selfie_face_mismatch: SELFIE,
@@ -28,6 +28,12 @@ const REASONS: Record<string, string> = {
   selfie_unverified_other: SELFIE,
 };
 const reasonOf = (code: string | null) => (code && REASONS[code]) || "The check didn't work this time. It may not be your fault.";
+
+/** Where another go with the same ID would end the same way, or nothing went wrong, a count of tries is no help. */
+const NEXT: Record<string, string> = {
+  consent_declined: 'If you change your mind, tap the button.',
+  country_not_supported: 'Have an ID from another country? Tap the button to use that one.',
+};
 
 const Mail = () => <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>;
 
@@ -85,17 +91,19 @@ export function IdCheckNote({ check, back }: { check: IdCheck; back: boolean }) 
   const [title, detail] = {
     open: ["Your ID check isn't finished", 'Tap the button to carry on where you left off.'],
     processing: ['Stripe is checking your ID', 'This usually takes a few minutes. You can leave and come back. Your money is safe here.'],
-    failed: ["Your ID check didn't go through", reasonOf(check.reason)],
+    failed: [check.reason === 'consent_declined' ? "You said no to Stripe's check" : "Your ID check didn't go through", reasonOf(check.reason)],
     no_tries: ["Your ID check didn't go through", "That was the last try here, and it may not be your fault. A person can help you another way. Your money is safe."],
     full: ["We can't start more ID checks this month", "It's not about you: we can only do so many each month. A person can help you sooner. Your money is safe."],
-    refused: ["We can't pay you yet", 'You need to be 18 or over to be paid. Was your ID read wrong? Write to us and a person will look at it.'],
+    refused: ["We can't pay you yet", check.reason === 'under_supported_age'
+      ? "Stripe couldn't check your ID because of your age. You need to be 18 or over to be paid. If you are, write to us and a person will look at it."
+      : 'You need to be 18 or over to be paid. Was your ID read wrong? Write to us and a person will look at it.'],
     passed: ['Your ID is checked', 'Tap the button to send us your payout request. You won\'t be asked for ID again.'],
   }[check.state];
   return (
     <div role="status" className="mt-5 rounded-2xl bg-ink-900 p-4">
       <p className="t-name">{title}</p>
       <p className="mt-1 text-body text-secondary">{detail}</p>
-      {check.state === 'failed' && <p className="mt-1 text-body text-secondary">{check.triesLeft === 1 ? 'You have 1 try left.' : `You have ${check.triesLeft} tries left.`} Tap the button to try again, or write to <Mail />.</p>}
+      {check.state === 'failed' && <p className="mt-1 text-body text-secondary">{NEXT[check.reason ?? ''] ?? `You have ${check.triesLeft} ${check.triesLeft === 1 ? 'try' : 'tries'} left. Tap the button to try again.`} Or write to <Mail />.</p>}
       {needsSupport(check) && (
         <>
           <a href="mailto:support@bewithme.live" className="q-btn q-btn-lg q-btn-gold mt-4 w-full">Email support</a>

@@ -71,8 +71,10 @@ export default function Privacy() {
               <p className="mb-2"><strong>ID check before a payout.</strong> Before we pay a creator,
               we check once who they are. Stripe does this for us: with your agreement it collects
               photos of your government ID, a selfie and the details on the ID, and uses the shape
-              of your face to check that the two match. We keep only the result, when it happened,
-              how many tries it took and Stripe&apos;s reference number. We do not keep your ID, its
+              of your face to check that the two match. We keep only the result, a short
+              code for what went wrong if it didn&apos;t work, when it happened, how many tries it took,
+              Stripe&apos;s reference numbers and, if a person here checked you instead, who did that and when.
+              We do not keep your ID, its
               details or the pictures. If your ID gives your age, we compare it with 18 and keep
               only whether you are old enough. If you would rather not use a face check, write to{' '}
               <a href="mailto:support@bewithme.live" className="text-primary underline underline-offset-2">support@bewithme.live</a>{' '}

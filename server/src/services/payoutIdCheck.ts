@@ -26,9 +26,11 @@ const connect = (key: string) => new Stripe(key, { apiVersion: '2025-03-31.basil
 let client: Stripe | undefined;
 const sessions = () => (client ??= connect(env.STRIPE_SECRET_KEY!)).identity.verificationSessions;
 
-const passed = (row: PayoutIdCheck | null) => !!row && (row.state === 'verified' || !!row.approvedAt);
-/** Nothing Stripe says from here on changes it. */
-const settled = (row: PayoutIdCheck) => passed(row) || row.state === 'refused';
+/** An owner's word counts over a refusal they had seen, not over one that came in after it. */
+const byHand = (row: PayoutIdCheck) => !!row.approvedAt && (row.state !== 'refused' || row.approvedAt >= row.checkedAt!);
+const passed = (row: PayoutIdCheck | null) => !!row && (row.state === 'verified' || byHand(row));
+/** Stripe has given its final answer. Being marked by hand is not one: Stripe may still say they are too young. */
+const settled = (row: PayoutIdCheck) => row.state === 'verified' || row.state === 'refused';
 const outOfTries = (row: PayoutIdCheck) => !row.attemptOpen && row.attempts >= env.PAYOUT_ID_CHECK_MAX_TRIES;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 const find = (creatorId: string, db: Db = prisma) => db.payoutIdCheck.findUnique({ where: { creatorId } });
@@ -45,7 +47,7 @@ export interface IdCheckView {
    * failed      it did not work, and they may try again
    * no_tries    it did not work, and there are no tries left
    * full        this month's limit for everyone is reached
-   * refused     the ID says they are under 18
+   * refused     too young: the ID says under 18, or Stripe turned them away for their age
    * passed      they can be paid
    */
   state: 'needed' | 'open' | 'processing' | 'failed' | 'no_tries' | 'full' | 'refused' | 'passed';
@@ -158,9 +160,9 @@ async function recheck(creatorId: string): Promise<{ row: PayoutIdCheck | null; 
     const same = Object.entries(data).every(([k, v]) => row[k as keyof PayoutIdCheck] === v);
     const next = same ? row : await change(row, data);
     if (!next) continue; // someone else was faster: ask Stripe again, so the older answer never wins
-    if (next.state === 'refused') await tellOwnersRefused(creatorId);
-    // No more tries: close it, so an old link can't start another paid check.
-    if (session?.status === 'requires_input' && (next.state === 'refused' || outOfTries(next))) await close(session.id);
+    if (next.state === 'refused' && !next.ownersToldAt) await tellOwnersRefused(next);
+    // No more tries, or no need for one: close it, so an old link can't start another paid check.
+    if (session?.status === 'requires_input' && (next.state === 'refused' || passed(next) || outOfTries(next))) await close(session.id);
     return { row: next, session };
   }
   throw busy();
@@ -170,21 +172,46 @@ async function close(sessionId: string): Promise<void> {
   await sessions().cancel(sessionId).catch((err) => logger.warn(`Payout ID check: ${sessionId} not closed (${said(err)})`));
 }
 
-async function tellOwnersRefused(creatorId: string): Promise<void> {
+/** Noted only once the alert is saved. Until then sweepIdChecks tries again. */
+async function tellOwnersRefused({ creatorId, reason, approvedAt }: PayoutIdCheck): Promise<void> {
   const creator = await prisma.creatorProfile.findUnique({
     where: { id: creatorId },
-    select: { user: { select: { id: true, username: true, displayName: true } } },
+    select: { user: { select: { id: true, username: true, displayName: true, deletedAt: true } } },
   });
-  if (!creator) return;
+  if (!creator || creator.user.deletedAt) return;
   const { id, username, displayName } = creator.user;
-  await alertOwners({
+  const why = reason === 'under_18' ? `Stripe's ID check says @${username} is under 18` : `Stripe turned @${username} away because of their age`;
+  const told = await alertOwners({
     type: 'owner_age',
     title: `${displayName} was refused a payout`,
-    body: `Stripe's ID check says @${username} is under 18, so they can't be paid. Nothing else about their account has changed. Decide what to do next under Users.`,
+    body: `${why}, so they can't ask for a payout. ${approvedAt ? 'They had been marked as checked by hand before this came in, so look at any payout that is waiting. ' : ''}Nothing else about their account has changed. Decide what to do next under Users.`,
     path: `/admin/users?search=${encodeURIComponent(username)}`,
     action: 'Open Users',
     aboutUserId: id,
   });
+  if (told) await prisma.payoutIdCheck.updateMany({ where: { creatorId }, data: { ownersToldAt: new Date() } });
+}
+
+/**
+ * Every hour: what a lost webhook or a restart left undone. Erases checks of
+ * deleted accounts, tells the owners about a refusal they never heard of, and
+ * reads checks nobody came back for.
+ */
+export async function sweepIdChecks(): Promise<void> {
+  await eraseIdChecksOfDeleted();
+  if (!payoutIdCheckOn()) return;
+  const gone = (err: any) => logger.warn(`Payout ID check not swept (${said(err)})`);
+  const untold = await prisma.payoutIdCheck.findMany({
+    // Not the ones being told right now.
+    where: { state: 'refused', ownersToldAt: null, checkedAt: { lt: new Date(Date.now() - 5 * 60_000) } },
+    orderBy: { checkedAt: 'desc' }, take: 50,
+  });
+  for (const row of untold) await tellOwnersRefused(row).catch(gone);
+  const waiting = await prisma.payoutIdCheck.findMany({
+    where: { sessionId: { not: null }, OR: [{ state: 'processing' }, { state: 'requires_input', approvedAt: { not: null } }] },
+    orderBy: { updatedAt: 'desc' }, take: 50, select: { creatorId: true },
+  });
+  for (const { creatorId } of waiting) await recheck(creatorId).catch(gone);
 }
 
 /** How it stands now. Stripe not answering is no reason to show an error: the last known state is shown. */
@@ -221,7 +248,7 @@ async function takeTry(creatorId: string): Promise<PayoutIdCheck | null> {
   const changed = new Error('changed');
   for (let i = 0; i < TRIES; i++) {
     const row = await find(creatorId);
-    if (!row || settled(row) || outOfTries(row)) return null;
+    if (!row || settled(row) || passed(row) || outOfTries(row)) return null;
     if (row.attemptOpen && row.month === month) return row;
     try {
       return await prisma.$transaction(async (tx) => {
@@ -257,7 +284,7 @@ export async function startIdCheck(creatorId: string): Promise<{ idCheck: IdChec
   await prisma.payoutIdCheck.createMany({ data: [{ creatorId }], skipDuplicates: true });
   try {
     const { row: before, session } = await recheck(creatorId);
-    const row = before && !settled(before) && before.state !== 'processing' ? await takeTry(creatorId) : null;
+    const row = before && !settled(before) && !passed(before) && before.state !== 'processing' ? await takeTry(creatorId) : null;
     if (!row) return { idCheck: await idCheckView(creatorId) };
     if (row.sessionId !== before!.sessionId) return startIdCheck(creatorId); // another tap got here first: use its session
     const url = session?.status === 'requires_input' && !session.redaction ? session.url : await newSession(row, session);
@@ -285,9 +312,7 @@ async function newSession(row: PayoutIdCheck, old: Session | null): Promise<stri
     return_url: `${env.CLIENT_URL}/payment/id-check`,
   }, { idempotencyKey: `payout_id_${creatorId}_${sessionNo}` }).catch(async (err) => {
     // Stripe repeats a refusal for a day when it gets the same key, so the next go needs a new one.
-    if (err?.statusCode && err.statusCode !== 409 && err.statusCode !== 429) {
-      await prisma.payoutIdCheck.updateMany({ where: { creatorId, sessionNo, sessionId: null }, data: { sessionNo: sessionNo + 1, version: { increment: 1 } } });
-    }
+    if (err?.statusCode && err.statusCode !== 409 && err.statusCode !== 429) await refusedByStripe(row, err.statusCode < 500);
     throw err;
   });
   // Two taps at once get the same session from Stripe, and either may save it.
@@ -302,10 +327,28 @@ async function newSession(row: PayoutIdCheck, old: Session | null): Promise<stri
   return made.url;
 }
 
+/**
+ * No session was made. When Stripe said a clear no, nothing was opened and
+ * nothing can cost money, so the place in the month goes to someone else.
+ * Not for a person with a result already: that one was paid for.
+ */
+async function refusedByStripe({ creatorId, sessionNo, month, reportId }: PayoutIdCheck, clearNo: boolean): Promise<void> {
+  const giveBack = clearNo && !reportId && !!month;
+  await prisma.$transaction(async (tx) => {
+    const { count } = await tx.payoutIdCheck.updateMany({
+      where: { creatorId, sessionNo, sessionId: null },
+      data: { sessionNo: sessionNo + 1, version: { increment: 1 }, ...(giveBack ? { month: null } : {}) },
+    });
+    // Of several taps at once, only the first one through here gives it back.
+    if (count && giveBack) await tx.payoutIdMonth.updateMany({ where: { month, people: { gt: 0 } }, data: { people: { decrement: 1 } } });
+  });
+}
+
 // ─── The owner ────────────────────────────────────────────────────────────
 
 export interface IdCheckForOwner {
-  status: 'checked' | 'by_hand' | 'under_18' | 'not_checked';
+  /** under_18: we read it on the ID. age_refused: Stripe turned them away for their age and did not say more. */
+  status: 'checked' | 'by_hand' | 'under_18' | 'age_refused' | 'not_checked';
   at: Date | null;
   /** Username of the owner who marked them checked. */
   by: string | null;
@@ -321,26 +364,36 @@ export async function idChecksForOwner(creatorIds: string[]): Promise<Map<string
   });
   return new Map(creatorIds.map((id) => {
     const row = rows.find((r) => r.creatorId === id);
+    const hand = !!row && byHand(row);
     return [id, {
-      status: row?.approvedAt ? 'by_hand' : row?.state === 'verified' ? 'checked' : row?.state === 'refused' ? 'under_18' : 'not_checked',
-      at: row?.approvedAt ?? row?.checkedAt ?? null,
-      by: owners.find((o) => o.id === row?.approvedById)?.username ?? null,
+      status: hand ? 'by_hand' : row?.state === 'verified' ? 'checked'
+        : row?.state === 'refused' ? (row.reason === 'under_18' ? 'under_18' : 'age_refused') : 'not_checked',
+      at: (hand ? row.approvedAt : row?.checkedAt) ?? null,
+      by: (hand && owners.find((o) => o.id === row.approvedById)?.username) || null,
       ageRead: !!row?.ageRead,
     }];
   }));
 }
 
-/** For someone who can't or won't use a face check. `sure` = the owner was told the ID says under 18. */
+/** For someone who can't or won't use a face check. `sure` = the owner was told about the refusal for their age. */
 export async function approveByHand(creatorId: string, ownerId: string, sure: boolean): Promise<void> {
   await prisma.payoutIdCheck.createMany({ data: [{ creatorId }], skipDuplicates: true });
+  // Stripe may have an answer that has not reached us. Its being slow or down must not stop the owner.
+  await Promise.race([
+    recheck(creatorId).catch((err) => logger.warn(`Payout ID check of ${creatorId} not read before it was marked by hand (${said(err)})`)),
+    new Promise((done) => setTimeout(done, 5000)),
+  ]);
   for (let i = 0; i < TRIES; i++) {
     const row = await find(creatorId);
     if (!row) break;
     if (passed(row)) return;
-    if (row.state === 'refused' && !sure) {
-      throw new AppError(409, "Stripe's ID check says this person is under 18.").withCode('ID_SAYS_UNDER_18');
+    const refused = row.state === 'refused';
+    if (refused && !sure) {
+      throw new AppError(409, row.reason === 'under_18' ? "Stripe's ID check says this person is under 18." : 'Stripe turned this person away because of their age.')
+        .withCode('ID_AGE_REFUSED');
     }
-    if (!(await change(row, { approvedById: ownerId, approvedAt: new Date() }))) continue;
+    const now = new Date();
+    if (!(await change(row, { approvedById: ownerId, approvedAt: now, ...(refused ? { ownersToldAt: now } : {}) }))) continue;
     logger.info(`Payout ID check of ${creatorId} marked by hand by owner ${ownerId}`);
     // Nobody should pay for a check that is no longer needed.
     if (row.sessionId && row.state === 'requires_input') await close(row.sessionId);
