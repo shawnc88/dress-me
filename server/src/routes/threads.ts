@@ -37,7 +37,7 @@ import { getViewerFlair } from '../services/viewerFlair';
 import { sendModerationAlert } from '../services/email';
 import { OFFLIVE_HOLD_DAYS, isPlus, scoreMultiplierFor } from '../services/plus';
 import { mayGetGifts } from '../services/ageCheck';
-import { accountClosed, closedAsDeleted, isClosedNow, isThere } from '../services/closedAccounts';
+import { accountClosed, closedAsDeleted, closedCreatorIds, isClosedNow } from '../services/closedAccounts';
 // The iOS gift rail is a CONSUMABLE verified through the coin path below.
 import {
   APPLE_PLUS_GIFT_PRODUCT,
@@ -409,10 +409,10 @@ threadRouter.post('/gift', authenticate, async (req: Request, res: Response, nex
     if (data.streamId) {
       const found = await prisma.stream.findUnique({
         where: { id: data.streamId },
-        select: { id: true, creatorId: true, status: true, creator: { select: { userId: true } } },
+        select: { id: true, creatorId: true, status: true },
       });
       // Live path unchanged — same guard, same message.
-      if (!found || !(await isThere(req.user, found.creator.userId)) || (surface === 'live' && found.status !== 'LIVE')) {
+      if (!found || (await closedCreatorIds()).has(found.creatorId) || (surface === 'live' && found.status !== 'LIVE')) {
         throw new AppError(400, 'Stream not found or not live');
       }
       stream = found;

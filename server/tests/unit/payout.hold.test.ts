@@ -23,6 +23,7 @@ vi.mock('../../src/middleware/auth', () => ({
     req.user = h.caller;
     next();
   },
+  authenticateEvenClosed: (_req: any, _res: any, next: any) => next(),
   optionalAuth: (_req: any, _res: any, next: any) => next(),
   requireRole: () => (_req: any, _res: any, next: any) => next(),
 }));

@@ -70,6 +70,8 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
   const { todayIn } = await import('../../server/src/utils/age');
   const { notifyCreatorLive } = await import('../../server/src/services/smartPush');
   const { correctBirthDate } = await import('../../server/src/services/birthDate');
+  const { closedAccountsChanged } = await import('../../server/src/services/closedAccounts');
+  const { stopVideoCalls } = await import('../../server/src/routes/calls');
   const { muxWebhookRouter } = await import('../../server/src/routes/muxWebhook');
   const routes = await Promise.all([
     ['age', 'ageRouter', '/age'], ['calls', 'callRouter', '/calls'], ['creators', 'creatorRouter', '/creators'], ['users', 'userRouter', '/users'],
@@ -103,7 +105,14 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
   const get = (as: string | null, path: string) => req('GET', as, path);
   const post = (as: string, path: string, body: object = {}) => req('POST', as, path, body);
   const year = todayIn('UTC').year;
-  const teen = (as: string) => post(as, '/age', { year: year - 15, month: 5, day: 1 });
+  const teen = (as: string) => post(as, '/age', { year: year - 15, month: 5, day: 1, closes: true });
+  /** Owners are never closed, so one who answered before accounts closed still has an account, with no video calls. */
+  const ownerTeen = async (userId: string) => {
+    await prisma.user.update({ where: { id: userId }, data: { role: 'ADMIN' } });
+    await prisma.ageCheck.create({ data: { userId, birthDate: new Date(Date.UTC(year - 15, 4, 1)) } });
+    closedAccountsChanged();
+    await stopVideoCalls(userId);
+  };
   const adult = (as: string) => post(as, '/age', { year: 1990, month: 5, day: 1 });
   /** Two people who may call each other. */
   const pair = async () => {
@@ -148,7 +157,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
   describe('video calls', () => {
     it('someone under 18 cannot start one and is told politely; nobody can start one to them, and is not told why', async () => {
       const [a, b] = await pair();
-      await teen(a);
+      await ownerTeen(a);
       const mine = await start(a, b, 'video');
       expect([mine.status, mine.body.error.message]).toEqual([403, ME]);
       const theirs = await start(b, a, 'video');
@@ -162,7 +171,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
       const [a, b] = await pair();
       const both = { allowed: true, reason: null };
       expect((await get(b, `/calls/can-call/${a}`)).body).toEqual({ ...both, video: both });
-      await teen(a);
+      await ownerTeen(a);
       expect((await get(a, `/calls/can-call/${b}`)).body).toEqual({ ...both, video: { allowed: false, reason: ME } });
       expect((await get(b, `/calls/can-call/${a}`)).body).toEqual({ ...both, video: { allowed: false, reason: THEM } });
       // Someone who may not call at all learns nothing new.
@@ -187,7 +196,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
 
     it('a voice call works as before, but LiveKit takes no camera from either side', async () => {
       const [a, b] = await pair();
-      await teen(a);
+      await ownerTeen(a);
       for (const [from, to] of [[a, b], [b, a]]) {
         const s = await start(from, to, 'audio');
         expect(s.status).toBe(201);
@@ -203,7 +212,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
       for (const under of ['caller', 'callee'] as const) {
         const [a, b] = await pair();
         const who = under === 'caller' ? a : b;
-        await teen(who);
+        await ownerTeen(who);
         const c = await prisma.call.create({ data: { callerId: a, calleeId: b, kind: 'video', roomName: `r_${run}_${++n}` } });
         const r = await post(b, `/calls/${c.id}/accept`);
         expect([r.status, r.body.error.message]).toEqual([403, who === b ? ME : THEM]);
@@ -220,7 +229,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         const s = await start(a, b, 'video');
         const id = s.body.call.id;
         if (answered) await post(b, `/calls/${id}/accept`);
-        expect((await teen(b)).body).toEqual({ status: 'under_18' });
+        await ownerTeen(b);
         expect((await call(id)).status).toBe(answered ? 'ENDED' : 'DECLINED');
         expect(told(b, 'call:ended')).toEqual([expect.objectContaining({ callId: id, message: ME })]);
         expect(told(a, 'call:ended')).toEqual([expect.objectContaining({ callId: id, message: THEM })]);
@@ -232,7 +241,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
 
     it('an answer that lands while the call is being placed stops it before it rings', async () => {
       const [a, b] = await pair();
-      out.whenRoomMade = () => teen(b);
+      out.whenRoomMade = () => ownerTeen(b);
       expect((await start(a, b, 'video')).status).toBe(409);
       expect(told(b, 'call:incoming')).toEqual([]);
       expect(await prisma.call.count({ where: { callerId: a, status: { in: ['RINGING', 'ACTIVE'] } } })).toBe(0);
@@ -246,7 +255,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         return { a, b, id };
       };
       const calm = await voice();
-      await teen(calm.a);
+      await ownerTeen(calm.a);
       expect((await call(calm.id)).status).toBe('ACTIVE');
       expect(new Set(out.micOnly)).toEqual(new Set([calm.a, calm.b]));
       expect(told(calm.a, 'call:camera')[0]).toEqual({ callId: calm.id, noCamera: ME });
@@ -256,7 +265,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         Object.assign(out, { camera: false, micOnlyWorks: true });
         const c = await voice();
         Object.assign(out, state);
-        await teen(c.b);
+        await ownerTeen(c.b);
         expect((await call(c.id)).status).toBe('ENDED');
         // Talk of video only where there was a camera.
         const words = state.camera ? [THEM, ME] : ['Call ended', 'Call ended'];
@@ -353,9 +362,9 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         expect(await has(path, unknown.userId), path).toBe(true);
       }
       expect(await featured()).toEqual([unknown.id]);
-      // Typing the name, and their own page, still work.
-      expect((await get(viewer, `/search?q=${no.userId}`)).text).toContain(no.userId);
-      expect((await get(viewer, `/users/profile/${no.userId}`)).status).toBe(200);
+      // Nor by typing the name or opening their page: the account is closed.
+      expect((await get(viewer, `/search?q=${no.userId}`)).text).not.toContain(`Person ${no.userId}`);
+      expect((await get(viewer, `/users/profile/${no.userId}`)).status).toBe(404);
     });
   });
 
@@ -415,7 +424,7 @@ describe.skipIf(!isLocal)('under 18: calls, suggestions and live alerts (databas
         const birthDate = new Date(Date.UTC(year - 15, 4, 1));
         out.onSecondLook = how === 'only the date is saved yet'
           ? () => prisma.ageCheck.update({ where: { userId: b.userId }, data: { birthDate } })
-          : () => correctBirthDate(b.userId, { year: year - 15, month: 5, day: 1 }, 'owner');
+          : () => correctBirthDate(b.userId, { year: year - 15, month: 5, day: 1 }, 'owner', true);
         await mux('video.live_stream.active', { id: b.key, ...(named && { active_asset_id: 'cut' }) });
         expect(out.onSecondLook).toBeNull(); // it did land there
         expect((await b.show()).status).toBe('ENDED');

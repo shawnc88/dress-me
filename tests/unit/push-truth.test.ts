@@ -19,6 +19,8 @@ vi.mock('../../server/node_modules/@parse/node-apn', () => ({
 vi.mock('../../server/src/services/email', () => ({ sendModerationAlert: async () => {} }));
 vi.mock('../../server/src/utils/prisma', () => ({
   prisma: {
+    ageCheck: { findMany: async () => [] },
+    user: { findMany: async () => [] },
     pushDevice: { findMany: async () => h.phones, updateMany: async () => ({}) },
     pushSubscription: { findMany: async () => h.browsers, delete: async () => ({}) },
   },

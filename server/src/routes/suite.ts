@@ -7,6 +7,7 @@ import { AppError } from '../middleware/error';
 import { env } from '../config/env';
 import { logger } from '../utils/logger';
 import { assertMayBeOnAir } from '../services/ageCheck';
+import { isClosed } from '../services/closedAccounts';
 import { generateGuestToken, isLivekitConfigured, layoutPageOn, showsGuests } from '../services/streaming/livekit';
 import {
   buildCandidateList,
@@ -221,7 +222,7 @@ suiteRouter.post(
         where: { username },
         select: { id: true, displayName: true, username: true },
       });
-      if (!user) throw new AppError(404, 'User not found');
+      if (!user || (await isClosed(user.id))) throw new AppError(404, 'User not found');
 
       const [invite] = await inviteGuests(req.params.streamId, [user.id]);
 

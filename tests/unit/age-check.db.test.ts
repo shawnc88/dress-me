@@ -64,6 +64,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
   const { logger } = await import('../../server/src/utils/logger');
   const { errorHandler } = await import('../../server/src/middleware/error');
   const { ageStatus } = await import('../../server/src/services/ageCheck');
+  const { closedAccountsChanged } = await import('../../server/src/services/closedAccounts');
   const { todayIn } = await import('../../server/src/utils/age');
   const { closePool, resolveExpiredPool } = await import('../../server/src/services/pools');
   const { openAllowedShows } = await import('../../server/src/services/birthDate');
@@ -126,7 +127,15 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
   const thisYear = todayIn('UTC').year;
   const TEEN = { year: thisYear - 15, month: 5, day: 1 };
   const TEEN_MARKS = [`${TEEN.year}-05-01`, 'birthDate'];
-  const give = (as: string, date: object = ADULT) => post(as, '/age', { ...date, timeZone: 'America/New_York' });
+  // The app as it is now: someone under 18 was told their account closes and said yes.
+  const give = (as: string, date: object = ADULT) => post(as, '/age', { ...date, timeZone: 'America/New_York', closes: true });
+  const CLOSED = { status: 403, body: { code: 'ACCOUNT_CLOSED' } };
+  /** Owners are never closed, so one who answered before accounts closed is held to the older rules. */
+  const ownerUnder18 = async (userId: string) => {
+    await prisma.user.update({ where: { id: userId }, data: { role: 'ADMIN' } });
+    await prisma.ageCheck.create({ data: { userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+    closedAccountsChanged();
+  };
   const settle = () => new Promise((r) => setTimeout(r, 150));
 
   beforeAll(async () => {
@@ -164,7 +173,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
     it('an under-18 answer stays, however often it is typed again', async () => {
       const { userId } = await newCreator();
       expect((await give(userId, TEEN)).body).toEqual({ status: 'under_18' });
-      expect((await give(userId, ADULT)).body).toEqual({ status: 'under_18' });
+      expect(await give(userId, ADULT)).toMatchObject(CLOSED);
       expect((await prisma.ageCheck.findUniqueOrThrow({ where: { userId } })).birthDate.getUTCFullYear()).toBe(TEEN.year);
     });
 
@@ -172,14 +181,18 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       const { userId } = await newCreator();
       expect((await req('GET', userId, '/age')).text).toBe('{"status":"not_given","onAir":false}');
       await give(userId, TEEN);
-      expect((await req('GET', userId, '/age')).text).toBe('{"status":"under_18","onAir":false}');
+      expect(await req('GET', userId, '/age')).toMatchObject(CLOSED);
+      const owner = await newCreator();
+      await ownerUnder18(owner.userId);
+      expect((await req('GET', owner.userId, '/age')).text).toBe('{"status":"under_18","onAir":false}');
       expect((await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/age`)).status).toBe(401);
     });
 
     it('two answers at the same moment save one', async () => {
       const { userId } = await newCreator();
       const all = await Promise.all([give(userId, TEEN), give(userId, ADULT), give(userId, TEEN)]);
-      expect(new Set(all.map((r) => r.body.status)).size).toBe(1);
+      // One that arrives after a birthday under 18 is saved finds the account closed.
+      expect(new Set(all.map((r) => (r.body.code === 'ACCOUNT_CLOSED' ? 'under_18' : r.body.status))).size).toBe(1);
       expect(await prisma.ageCheck.count({ where: { userId } })).toBe(1);
     });
 
@@ -209,7 +222,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       await give(userId, TEEN);
       await give(userId, TEEN);
       await settle();
-      const rows = await prisma.notification.findMany({ where: { userId: owner, type: 'owner_age', body: { contains: `@${userId} ` } } });
+      const rows = await prisma.notification.findMany({ where: { userId: owner, type: 'owner_closed', body: { contains: `@${userId} ` } } });
       expect(rows).toHaveLength(1);
       const said = rows.map((r: any) => r.title + r.body + JSON.stringify(r.data)).join() + out.emails.join() + out.sent.join() + logs.join();
       expect(out.emails.join()).toContain('under 18');
@@ -218,14 +231,16 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       const adult = await newCreator();
       await give(adult.userId);
       await settle();
-      expect(await prisma.notification.count({ where: { type: 'owner_age', body: { contains: `@${adult.userId} ` } } })).toBe(0);
+      expect(await prisma.notification.count({ where: { type: 'owner_closed', body: { contains: `@${adult.userId} ` } } })).toBe(0);
     });
 
-    it('the account stays: signed in, listed and not hidden', async () => {
+    it('nothing in the account is changed, only who can open it', async () => {
       const { userId } = await newCreator();
+      const row = () => prisma.user.findUniqueOrThrow({ where: { id: userId }, include: { creatorProfile: true } });
+      const before = await row();
       await give(userId, TEEN);
-      expect(await prisma.user.findUniqueOrThrow({ where: { id: userId } })).toMatchObject({ role: 'CREATOR', hiddenFromPublic: false, deletedAt: null });
-      expect((await req('GET', userId, `/users/profile/${userId}`)).status).toBe(200);
+      expect(JSON.stringify(await row())).toBe(JSON.stringify(before));
+      expect((await req('GET', userId, `/users/profile/${userId}`)).status).toBe(404);
     });
   });
 
@@ -235,6 +250,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       return req('POST', 'nobody', '/auth/register', { email: `${name}@test.local`, username: name, displayName: name, password: 'long-enough', ...extra }).then((r) => ({ ...r, name }));
     };
     const made = (username: string) => prisma.user.count({ where: { username } });
+    beforeAll(settle); // owners are still being told about the accounts closed above
     const zone = { timeZone: 'America/New_York' };
 
     it('accepts an app that does not send one, and leaves it not given', async () => {
@@ -321,7 +337,10 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       expect((await ways[way](c)).status).toBeLessThan(300);
       const teen = await newCreator();
       await give(teen.userId, TEEN);
-      expect(await ways[way](teen)).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
+      expect(await ways[way](teen)).toMatchObject(CLOSED);
+      const owner = await newCreator();
+      await ownerUnder18(owner.userId);
+      expect(await ways[way](owner)).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
       expect(out.made).toBeLessThanOrEqual(before + 1);
     });
 
@@ -474,6 +493,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       await openAllowedShows();
       expect(out.on).not.toContain(s.muxStreamId);
       await prisma.ageCheck.update({ where: { userId: c.userId }, data: { birthDate: new Date('1990-05-01') } });
+      closedAccountsChanged(); // noticed within seconds; no need to wait here
       if (how === 'the go-live call') expect((await post(c.userId, `/streams/${s.id}/live`)).status).toBe(200);
       else await openAllowedShows();
       expect(out.on).toEqual([s.muxStreamId]);
@@ -554,14 +574,17 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       await suite(host.userId, 'invite', { userIds: [guest] });
       await suite(guest, 'respond', { accept: false });
       await give(guest, TEEN);
-      for (const r of [await suite(host.userId, 'invite', { userIds: [guest] }), await suite(host.userId, 'invite-by-username', { username: guest })]) {
-        expect(r).toMatchObject({ status: 403, body: { error: { message: "This person can't join your show." } } });
-        expect(r.text).not.toMatch(/18|\bage\b|birth/i);
+      const ask = async (id: string) => [await suite(host.userId, 'invite', { userIds: [id] }), await suite(host.userId, 'invite-by-username', { username: id })].map((r) => r.text);
+      const [byId, byName] = await ask(guest);
+      expect(byName).toBe((await ask('nobody_at_all'))[1]);
+      for (const text of [byId, byName]) {
+        expect(text).toMatch(/isn't here any more|not found/);
+        expect(text).not.toMatch(/18|\bage\b|birth/i);
       }
       await prisma.suiteInvite.updateMany({ where: { userId: guest }, data: { status: 'PENDING', expiresAt: new Date(Date.now() + 6e4) } });
-      expect(await suite(guest, 'respond', { accept: true })).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
+      expect(await suite(guest, 'respond', { accept: true })).toMatchObject(CLOSED);
       await prisma.suiteInvite.updateMany({ where: { userId: guest }, data: { status: 'ACCEPTED', joinedAt: new Date() } });
-      expect(await suite(guest, 'join-token')).toMatchObject({ status: 403, body: { code: 'UNDER_18' } });
+      expect(await suite(guest, 'join-token')).toMatchObject(CLOSED);
     });
 
     it('a guest on camera from before stays and may reconnect; one who says under 18 goes off', async () => {
@@ -584,7 +607,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
     /** A creator with a live room. `teen` answered; the other never did. */
     const room = async (teen: boolean) => {
       const c = await newCreator();
-      if (teen) await prisma.ageCheck.create({ data: { userId: c.userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+      if (teen) await ownerUnder18(c.userId);
       return { ...c, live: await newShow(c.id, { status: 'LIVE', startedAt: new Date() }) };
     };
 
@@ -632,7 +655,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       const c = await room(false);
       const other = await club(c);
       const { pool } = (await post(other, '/pools', { streamId: c.live.id, giftType: 'crown' })).body;
-      await prisma.ageCheck.create({ data: { userId: c.userId, birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+      await ownerUnder18(c.userId);
       expect(await post(other, `/pools/${pool.id}/chip`, { threads: 100 })).toMatchObject(NEUTRAL);
       expect(await coins(other)).toBe(1000);
       await closePool(pool.id, other);
@@ -740,7 +763,9 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       expect((await post(c.userId, '/streams', { title: 't' })).status).toBe(201);
       expect(await prisma.ageCheck.findUniqueOrThrow({ where: { userId: c.userId } })).toMatchObject({ correctedById: owner });
       await prisma.stream.update({ where: { id: s.id }, data: { status: 'LIVE' } });
-      expect((await fix(owner, TEEN)).body).toEqual({ ageStatus: 'under_18' });
+      expect(await fix(owner, TEEN)).toMatchObject({ status: 400, body: { code: 'BIRTH_DATE_INVALID', closes: true } });
+      expect(await ageStatus(c.userId)).toBe('adult');
+      expect((await fix(owner, { ...TEEN, closes: true })).body).toEqual({ ageStatus: 'under_18' });
       expect((await show(s.id)).status).toBe('ENDED');
     });
   });
@@ -777,7 +802,7 @@ describe.skipIf(!isLocal)('birth date check (database)', async () => {
       await give(c.userId);
       expect((await req('DELETE', c.userId, path, { confirm: 'DELETE' })).status).toBe(200);
       expect(await prisma.ageCheck.count({ where: { userId: c.userId } })).toBe(0);
-      expect((await give(c.userId)).status).toBe(404);
+      expect((await give(c.userId)).status).toBe(401);
     });
 
     it('is deleted when an owner removes the account', async () => {

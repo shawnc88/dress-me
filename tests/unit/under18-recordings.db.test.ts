@@ -22,6 +22,7 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
   const { env } = await import('../../server/src/config/env');
   const { prisma } = await import('../../server/src/utils/prisma');
   const { errorHandler } = await import('../../server/src/middleware/error');
+  const { closedAccountsChanged } = await import('../../server/src/services/closedAccounts');
   const { todayIn } = await import('../../server/src/utils/age');
   const { correctBirthDate, giveBirthDate } = await import('../../server/src/services/birthDate');
   const { streamReplayRouter } = await import('../../server/src/routes/replays');
@@ -106,11 +107,11 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     expect((await call(`/users/profile/${host}`)).body.pastLives.map((l: any) => l.id)).toEqual([open, old]);
     expect((await call(`/streams/${members}/replay`, member)).status).toBe(200);
 
-    await giveBirthDate(host, TEEN, 'UTC', true); // no waiting: the very next read is right
+    await giveBirthDate(host, TEEN, 'UTC', true, true); // no waiting: the very next read is right
     for (const as of [undefined, fan, member, mod]) {
       for (const path of [...LISTS(host), ...(as ? SIGNED_IN : [])]) {
         const r = await call(path, as);
-        expect(r.status, path).toBe(200);
+        expect(r.status, path).toBe(path.startsWith('/users/profile/') ? 404 : 200);
         for (const mark of [open, old, members, bare, ...marks]) expect(r.text, `${path} as ${as}`).not.toContain(mark);
       }
       for (const id of [open, old, members]) {
@@ -118,32 +119,38 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
         const gone = await missing(as);
         expect([r.status, r.text]).toEqual([gone.status, gone.text]); // not "members only", not "Plus"
         if (as) expect((await call(`/streams/${id}/like`, as, 'POST')).text).toBe((await call('/streams/no-such-show/like', as, 'POST')).text);
-        const page = await call(`/streams/${id}`, as);
-        expect(page.status).toBe(200);
-        for (const mark of marks) expect(page.text).not.toContain(mark);
-        expect(page.body).toMatchObject({ playbackUrl: null, tokens: null });
-        expect(page.text).not.toMatch(/under.?18|birth/i);
+        expect((await call(`/streams/${id}`, as)).text).toBe((await call('/streams/no-such-show', as)).text);
       }
     }
     expect(await prisma.streamLike.count({ where: { streamId: { in: [open, old, members] } } })).toBe(0);
     expect(await prisma.replayView.count({ where: { streamId: open } })).toBe(0);
-    // A member is not told their membership is gone: the room reads that from a missing field.
+    // Someone held back but not closed, an owner: a member is not told their membership is gone, which the room reads from a missing field.
+    await prisma.user.update({ where: { id: host }, data: { role: 'ADMIN' } });
+    closedAccountsChanged();
+    for (const as of [undefined, fan, member, mod]) for (const id of [open, old, members]) {
+      const page = await call(`/streams/${id}`, as);
+      expect(page.status).toBe(200);
+      for (const mark of marks) expect(page.text).not.toContain(mark);
+      expect(page.body).toMatchObject({ playbackUrl: null, tokens: null });
+      expect(page.text).not.toMatch(/under.?18|birth/i);
+    }
     expect((await call(`/streams/${members}`, member)).body.stream).toHaveProperty('muxPlaybackId', null);
   });
 
-  it('they still see their own, and owners see everything', async () => {
-    await giveBirthDate(host, TEEN, 'UTC', true);
-    for (const as of [host, owner]) {
-      for (const id of [open, old, members]) {
-        expect((await call(`/streams/${id}/replay`, as)).body.replayUrl).toContain(marks[0]);
-        expect((await call(`/streams/${id}`, as)).body.stream.replayUrl).toContain(marks[0]);
-      }
-      expect((await call(`/users/profile/${host}`, as)).body.pastLives.map((l: any) => l.id)).toEqual([open, old]);
-      expect((await call('/replays?following=1&limit=60', as)).text).toContain(open);
-      expect((await call('/replays/recent', as)).text).toContain(open);
-      expect((await call('/streams?status=ARCHIVED&limit=100', as)).text).toContain(open);
+  it('owners still see everything, by link and on the page; nobody else does, not even them while the account is closed', async () => {
+    await giveBirthDate(host, TEEN, 'UTC', true, true);
+    for (const id of [open, old, members]) {
+      expect((await call(`/streams/${id}/replay`, owner)).body.replayUrl).toContain(marks[0]);
+      expect((await call(`/streams/${id}`, owner)).body.stream.replayUrl).toContain(marks[0]);
+      expect((await call(`/streams/${id}/replay`, host)).status).toBe(404);
+      expect((await call(`/streams/${id}`, host)).status).toBe(404);
     }
-    expect((await call(`/streams/${open}/like`, host, 'POST')).status).toBe(200);
+    const page = (await call(`/users/profile/${host}`, owner)).body;
+    expect(page.pastLives.map((l: any) => l.id)).toEqual([open, old]);
+    expect(page.user.closed).toBe(true);
+    // Lists are for what everybody can open, so owners don't find it there either.
+    for (const path of ['/replays/recent', '/streams?status=ARCHIVED&limit=100']) expect((await call(path, owner)).text).not.toContain(open);
+    expect(await call(`/streams/${open}/like`, host, 'POST')).toMatchObject({ status: 403, body: { code: 'ACCOUNT_CLOSED' } });
   });
 
   it('changes nothing stored, and a corrected date or an eighteenth birthday brings them back', async () => {
@@ -151,19 +158,19 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     const before = await rows();
     const seen = async () => [
       (await call(`/streams/${open}/replay`)).status, (await call('/replays/recent')).text.includes(open),
-      (await call(`/users/profile/${host}`)).body.pastLives.length, !!(await call(`/streams/${open}`)).body.stream.replayUrl,
+      (await call(`/users/profile/${host}`)).body.pastLives?.length, !!(await call(`/streams/${open}`)).body.stream?.replayUrl,
     ];
     expect(await seen()).toEqual([200, true, 2, true]);
-    await giveBirthDate(host, TEEN, 'UTC', true);
-    expect(await seen()).toEqual([404, false, 0, false]);
+    await giveBirthDate(host, TEEN, 'UTC', true, true);
+    expect(await seen()).toEqual([404, false, undefined, false]);
     await correctBirthDate(host, ADULT, owner);
     expect(await seen()).toEqual([200, true, 2, true]);
 
     const today = todayIn('UTC');
     const eighteen = Date.UTC(today.year - 18, today.month - 1, today.day);
-    const born = (ms: number) => prisma.ageCheck.update({ where: { userId: host }, data: { birthDate: new Date(ms), timeZone: 'UTC' } });
+    const born = (ms: number) => prisma.ageCheck.update({ where: { userId: host }, data: { birthDate: new Date(ms), timeZone: 'UTC' } }).then(closedAccountsChanged);
     await born(eighteen + 2 * DAY);
-    expect(await seen()).toEqual([404, false, 0, false]);
+    expect(await seen()).toEqual([404, false, undefined, false]);
     await born(eighteen);
     expect(await seen()).toEqual([200, true, 2, true]);
     expect(await rows()).toEqual(before);
@@ -173,7 +180,7 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     const other = await newUser('CREATOR');
     const otherCreator = (await prisma.creatorProfile.create({ data: { userId: other } })).id;
     const theirs = await newShow(otherCreator, `o${n}`);
-    await giveBirthDate(host, TEEN, 'UTC', true);
+    await giveBirthDate(host, TEEN, 'UTC', true, true);
     const check = async () => {
       const r = await call('/replays/recent', fan);
       expect(r.text).toContain(theirs);
@@ -187,10 +194,14 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     await check();
   });
 
-  it('the account, the profile, clips and booked shows stay as they were', async () => {
+  it('the account, clips and booked shows are not there while closed, and are as they were once it opens', async () => {
     const reel = await prisma.reel.create({ data: { creatorId, videoUrl: 'x', hashtags: [] } });
     const booked = await newShow(creatorId, `b${n}`, { status: 'SCHEDULED', replayUrl: null, startedAt: null, endedAt: null, scheduledFor: new Date(Date.now() + DAY) });
-    await giveBirthDate(host, TEEN, 'UTC', true);
+    await giveBirthDate(host, TEEN, 'UTC', true, true);
+    expect((await call(`/users/profile/${host}`, fan)).status).toBe(404);
+    for (const path of ['/streams?status=SCHEDULED&limit=100', '/reels?limit=50']) expect((await call(path, fan)).text).not.toContain(creatorId);
+    expect((await call(`/streams/${booked}`, fan)).status).toBe(404);
+    await correctBirthDate(host, ADULT, owner);
     const page = await call(`/users/profile/${host}`, fan);
     expect(page.body).toMatchObject({ user: { id: host, reelCount: 1, followerCount: 3 }, reels: [{ id: reel.id }], nextShow: { id: booked } });
     expect((await call('/streams?status=SCHEDULED&limit=100', fan)).text).toContain(booked);
@@ -208,8 +219,11 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
       return all;
     };
     expect(await both()).toContain(marks[0]);
-    // Straight into the table: ending the show, as the real answer does, is not what this is about.
+    // An owner who answered before accounts closed: never closed, only the recordings are held back.
+    await prisma.user.update({ where: { id: host }, data: { role: 'ADMIN' } });
+    roles.set(host, 'ADMIN');
     await prisma.ageCheck.create({ data: { userId: host, timeZone: 'UTC', birthDate: new Date(Date.UTC(TEEN.year, 4, 1)) } });
+    closedAccountsChanged();
     for (const as of [undefined, fan, member]) {
       const all = await both(as);
       expect(all).toContain(open);
@@ -221,13 +235,13 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
   });
 
   it('nothing says a recording is being held back', async () => {
-    await giveBirthDate(host, TEEN, 'UTC', true);
+    await giveBirthDate(host, TEEN, 'UTC', true, true);
     for (const as of [undefined, fan, member]) {
       for (const id of [open, members]) {
         for (const path of ['', '/status', '/diagnostics']) expect((await call(`/streams/${id}${path}`, as)).text, path).not.toContain('ARCHIVED');
       }
     }
-    for (const as of [host, owner]) expect((await call(`/streams/${open}`, as)).body.stream.status).toBe('ARCHIVED');
+    expect((await call(`/streams/${open}`, owner)).body.stream.status).toBe('ARCHIVED');
   });
 
   it('hidden ones never make a page short, and pages follow on from each other', async () => {
@@ -241,7 +255,7 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     // More hidden ones than are read at a time, all ahead of the ones to show.
     await prisma.stream.createMany({ data: Array.from({ length: 230 }, (_, i) => show(creatorId, i, 9_000_000, 0)) });
     await prisma.stream.createMany({ data: Array.from({ length: 5 }, (_, i) => show(otherCreator, i, 8_000_000, 500)) });
-    await giveBirthDate(host, TEEN, 'UTC', true);
+    await giveBirthDate(host, TEEN, 'UTC', true, true);
     const page = async (q: string) => (await call(`/streams?status=ARCHIVED&${q}`, fan)).body.streams.map((s: any) => s.id);
     const five = await page('limit=5');
     expect(await prisma.stream.count({ where: { id: { in: five }, creatorId: otherCreator } })).toBe(5);
@@ -257,11 +271,12 @@ describe.skipIf(!isLocal)('under 18: recordings (database)', async () => {
     const crowd = Array.from({ length: 33_000 }, (_, i) => ({ userId: `ur_crowd_${i}`, birthDate, timeZone: 'UTC' }));
     try {
       for (let i = 0; i < crowd.length; i += 8000) await prisma.ageCheck.createMany({ data: crowd.slice(i, i + 8000) });
-      await giveBirthDate(host, TEEN, 'UTC', true);
+      await giveBirthDate(host, TEEN, 'UTC', true, true);
       // More than one question to the database can carry.
-      for (const path of ['/replays/recent', '/replays', `/users/profile/${host}`, '/streams?status=ARCHIVED', '/streams?status=LIVE', `/streams/${open}`]) {
+      for (const path of ['/replays/recent', '/replays', `/users/profile/${owner}`, '/streams?status=ARCHIVED', '/streams?status=LIVE']) {
         expect((await call(path, fan)).status, path).toBe(200);
       }
+      for (const path of [`/users/profile/${host}`, `/streams/${open}`]) expect((await call(path, fan)).status, path).toBe(404);
     } finally {
       await prisma.ageCheck.deleteMany({ where: { userId: { startsWith: 'ur_crowd_' } } });
     }
