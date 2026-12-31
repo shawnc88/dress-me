@@ -41,6 +41,7 @@ export function HomeSeoIntro() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   const [hidden, setHidden] = useState(false);
+  const [open, setOpen] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
 
   useIsoLayoutEffect(() => {
@@ -81,9 +82,11 @@ export function HomeSeoIntro() {
       onWheel={stop}
       onClick={stop}
     >
-      <details ref={details}>
+      <details ref={details} onToggle={(e) => setOpen(e.currentTarget.open)}>
         <summary>About Be With Me</summary>
-        <div className={styles.homeBody} role="dialog" aria-label="About Be With Me">
+        {/* A dialog only while it is open: the feed's arrow keys stand down
+            whenever a dialog is on the page, and a closed panel must not stop them. */}
+        <div className={styles.homeBody} role={open ? 'dialog' : undefined} aria-label="About Be With Me">
           <h2>Watch live shows, or start your own</h2>
           {intro.map((p, i) => <p key={i}><Rich text={p} /></p>)}
           <nav aria-label="Be With Me guides">
