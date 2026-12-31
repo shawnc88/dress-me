@@ -1,4 +1,6 @@
 import Head from 'next/head';
+import { SeoHead } from '@/components/seo/SeoHead';
+import { HomeSeoIntro, HOME_H1 } from '@/components/seo/HomeSeoIntro';
 import { useRouter } from 'next/router';
 import { memo, useEffect, useLayoutEffect, useMemo, useState, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
@@ -832,9 +834,11 @@ export default function Home() {
   if (loading) {
     return (
       <>
-        <Head><title>Be With Me</title></Head>
+        <SeoHead path="/" />
         <main className="fixed inset-0 flex items-center justify-center bg-ground">
-          <h1 className="t-h1 text-primary">Be With Me</h1>
+          <div className="t-h1 text-primary">Be With Me</div>
+          <h1 className="sr-only">{HOME_H1}</h1>
+          <HomeSeoIntro />
         </main>
       </>
     );
@@ -849,8 +853,8 @@ export default function Home() {
 
   return (
     <>
+      <SeoHead path="/" />
       <Head>
-        <title>Be With Me</title>
         <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
       </Head>
 
@@ -882,7 +886,8 @@ export default function Home() {
             onWheel={onFeedWheel}
             {...away(page !== PAGE_FEED)}
           >
-            <h1 className="sr-only">Be With Me</h1>
+            <h1 className="sr-only">{HOME_H1}</h1>
+            <HomeSeoIntro />
             {items.length > 0 ? (
               <motion.div ref={feedColRef} style={{ y }} className="absolute inset-x-0 top-0 will-change-transform">
                 {items.map((item, index) => (

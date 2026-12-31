@@ -23,17 +23,29 @@ const nextConfig = {
       { source: '/explore', destination: '/search', permanent: false },
     ];
   },
+  async headers() {
+    // Keep non-production Vercel deployments out of search results.
+    if (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== 'production') {
+      return [{ source: '/:path*', headers: [{ key: 'X-Robots-Tag', value: 'noindex' }] }];
+    }
+    return [];
+  },
   async rewrites() {
+    const seoRewrites = [
+      { source: '/robots.txt', destination: '/api/seo/robots' },
+      { source: '/sitemap.xml', destination: '/api/seo/sitemap' },
+    ];
     // Only proxy in development
     if (process.env.NODE_ENV === 'development') {
       return [
+        ...seoRewrites,
         {
           source: '/api/:path*',
           destination: 'http://localhost:3001/api/:path*',
         },
       ];
     }
-    return [];
+    return seoRewrites;
   },
 };
 

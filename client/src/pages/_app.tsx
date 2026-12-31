@@ -1,5 +1,6 @@
 import type { AppProps } from 'next/app';
 import Head from 'next/head';
+import { EXISTING_CANONICAL_PATHS } from '@/lib/seoPaths';
 import React, { useEffect, useState } from 'react';
 import Router, { useRouter } from 'next/router';
 import dynamic from 'next/dynamic';
@@ -63,6 +64,8 @@ const TAB_BAR_HIDDEN = new Set([
   '/admin/effects',
   '/become-creator',
   '/founding',
+  '/live-streaming-app-that-pays-creators',
+  '/get-paid-to-go-live-with-few-followers',
   '/maren',
   '/feed',
   '/invite/[code]',
@@ -156,6 +159,11 @@ function WholeApp({ Component, pageProps }: AppProps) {
 
   return (
     <>
+      {EXISTING_CANONICAL_PATHS.includes(router.pathname) && (
+        <Head>
+          <link rel="canonical" href={'https://bewithme.live' + router.pathname} />
+        </Head>
+      )}
       <Head>
         {/* Viewport: disable zoom, enable safe areas, mobile-optimized */}
         <meta

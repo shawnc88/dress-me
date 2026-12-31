@@ -1,4 +1,5 @@
 import Head from 'next/head';
+import { SeoGuideLinks } from '@/components/seo/SeoGuideLinks';
 import Link from 'next/link';
 import { ReactNode } from 'react';
 import { Layout } from '@/components/layout/Layout';
@@ -63,6 +64,7 @@ export default function Support() {
           <Row title="Privacy" href="/privacy" />
           <Row title="Safety" href="/safety" />
         </div>
+        <SeoGuideLinks />
       </div>
     </Layout>
   );

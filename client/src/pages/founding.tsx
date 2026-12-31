@@ -15,6 +15,7 @@
  *   - No pricing table, no checkmark grid, no three-column feature row.
  */
 import Head from 'next/head';
+import { SeoGuideLinks } from '@/components/seo/SeoGuideLinks';
 import { BackButton } from '@/components/ui/BackButton';
 import Link from 'next/link';
 import { useState } from 'react';
@@ -199,6 +200,7 @@ export default function Founding() {
           Already have an account?{' '}
           <Link href="/become-creator" className="inline-flex min-h-[44px] items-center font-semibold text-primary">Set up your page</Link>
         </p>
+        <SeoGuideLinks />
       </div>
     </main>
   );
